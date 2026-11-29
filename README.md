@@ -509,6 +509,16 @@ results. They need a deterministic test suite, a checkout with history
 (`fetch-depth: 0`), and a test command that works in a fresh checkout apart from
 `node_modules`. Only the root `node_modules` is linked.
 
+### Mutation mode
+
+`okproof revert-check --mutate [--max-mutants 20] [--allow-survivors]` also mutates
+the lines the PR added or changed (flipped comparisons and booleans, `+`/`-`,
+`return` values) and re-runs the tests per mutant. A criterion whose tests let a
+mutant survive in code it depends on is `weakly-covered`, and the gate fails
+unless `--allow-survivors`. Result: `.okproof/mutate-<issue>.json`. See
+[docs/mutation-and-revert-check.md](docs/mutation-and-revert-check.md), which also
+says how to use Stryker or PIT instead.
+
 ## Keep criteria in sync with the issue
 
 The GitHub issue is the source of truth. Instead of copying its checkboxes by hand:
@@ -528,6 +538,13 @@ This writes `.okproof/142.md` (or the `[dir]` you pass; it must be inside the cu
 - The file is rewritten from the issue, so hand-added notes in it are lost. An edited checkbox counts as one removed and one added.
 - With `--body-file` the title comes from `--title`, else the first heading that is not "Acceptance criteria", else the file's current title.
 - `--check` fails with "proof file is out of date with issue #n; run okproof sync".
+
+`okproof sync --issue 142 --push` (opt-in) first appends criteria that only the
+proof file has to the issue body (append only; needs `issues: write`), then syncs.
+
+Tags may carry a text hash, `[okproof:142.3#a1b2]` (`okproof tag-hash 142.3` prints
+it). If the criterion text is edited later, the gate and `okproof lint` report
+"criterion text changed since this test was tagged". Tags without a hash work as before.
 
 In the Action, `sync: check` (the default) does this on every run. It uses the `issue` input, or else the issues the PR body closes ("Closes #N", "Fixes #N", "Resolves #N" in the same repo, ignoring code blocks and HTML comments) that already have a proof file in `dir`. `sync: write` only rewrites the files in the workspace; committing them is up to your workflow. `sync: off` skips it.
 
@@ -721,6 +738,10 @@ against the live API**; its request and response shapes follow the SDK docs
 and are checked against a fake client only. Known limits: broken-link checks
 send no cookies; the key set is Enter, Tab, Escape, Backspace and arrows; one
 tab, no file uploads or dialogs.
+
+`--concurrency <1-8>` (default 1) runs criteria in parallel on the probe-first path.
+Each probe still runs once, the model is made once, and results, files and log keep
+criterion order.
 
 ### Keeping verifier cost low
 

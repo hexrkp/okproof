@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- MCP Registry listing: `mcpName` in package.json, `server.json` at the repository root, `scripts/check-server-json.mjs` (run by the tests and `npm run smoke`), an optional `mcp-registry` release job (off unless the repository variable `MCP_REGISTRY` is `true`), and docs/mcp-registry.md and docs/mcp-directories.md. `server.json` is not shipped in the npm tarball.
+- `editors/vscode/`: a small VS Code extension (diagnostics for malformed and unknown `[okproof:id]` tags, CodeLens with claiming-test counts on criterion lines, go to definition from a tag). A separate package, not part of the npm tarball; its logic is tested from the root.
+- `okproof revert-check --mutate [--max-mutants n] [--allow-survivors]`: deterministic mutation of the lines a PR changed, one test run per mutant in a temporary worktree. Criteria with surviving mutants are `weakly-covered` and fail the gate unless allowed. Writes `.okproof/mutate-<issue>.json`. See docs/mutation-and-revert-check.md.
+- Optional tag text hash `[okproof:142.3#a1b2]` and `okproof tag-hash <id>`: the gate and `okproof lint` report a hashed tag whose criterion text changed. Tags without a hash are unchanged.
+- `okproof sync --push` (opt-in): appends criteria only the proof file has to the issue body with a validated GitHub API PATCH; never edits or removes existing text.
+- `okproof verify --concurrency <1-8>`: criteria run in parallel on the probe-first path, with a shared probe cache and one lazily made model; results, files and log keep criterion order.
+
 ## [0.3.0] - 2026-11-25
 
 ### Added

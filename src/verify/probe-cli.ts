@@ -18,6 +18,8 @@ export interface ProbesCliOptions {
   strictDetectors: boolean;
   /** Per-criterion token budget for the model part (0: none). */
   budgetTokens?: number;
+  /** Criteria run at once, 1 to 8 (default 1). */
+  concurrency?: number;
   /** Test hook: stands in for the Anthropic adapter. */
   makeModel?: () => ModelClient;
   log?: (line: string) => void;
@@ -37,6 +39,7 @@ export async function runProbesCli(o: ProbesCliOptions): Promise<number> {
     maxSteps: o.maxSteps,
     strictDetectors: o.strictDetectors,
     budgetTokens: o.budgetTokens,
+    concurrency: o.concurrency,
     ...o.auth,
     ...(o.mode === 'first' ? { model: makeModel } : {}),
     log: out,
