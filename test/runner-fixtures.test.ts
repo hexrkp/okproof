@@ -122,3 +122,20 @@ test('B-05: a huge numeric character reference does not crash, and hex reference
 test('B-06: single-quoted attributes are read', () => {
   assert.equal(parseJUnit("<testcase name='a [okproof:1.1]'/>")[0]!.title, 'a [okproof:1.1]');
 });
+
+// E-16: the fuzz generators in fuzz.test.ts never produced entities, comments or CDATA; this one does.
+import fc from 'fast-check';
+
+test('property: JUnit with entities, comments and CDATA never throws, and decoys inside them never count', () => {
+  const piece = fc.constantFrom('&amp;', '&lt;', '&#65;', '&#x41;', '&#99999999;', '&bogus;', '<!-- <testcase name="d [okproof:9.9]"/> -->', '<![CDATA[<testcase name="d [okproof:9.9]"/>]]>', '<?pi x?>', ' ', 'a', '"', "'");
+  fc.assert(
+    fc.property(fc.array(piece, { maxLength: 12 }), fc.array(piece, { maxLength: 12 }), (inName, between) => {
+      const name = inName.filter((p) => !p.startsWith('<') && p !== '"').join('');
+      const xml = `<testsuite>${between.join('')}<testcase name="${name} [okproof:1.1]"/>${between.join('')}</testsuite>`;
+      const out = parseJUnit(xml);
+      assert.equal(out.length, 1);
+      assert.ok(!out.some((o) => o.title.includes('9.9')));
+    }),
+    { numRuns: 150 },
+  );
+});
