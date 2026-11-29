@@ -6,6 +6,7 @@ import { parseProof, type ProofFile } from '../proof.js';
 import { parseJUnit } from '../junit.js';
 import { finalize } from '../finalize.js';
 import { lintTests } from '../lint.js';
+import { renderSuggestions, suggestTests } from '../suggest.js';
 import type { Ledger, LedgerEntry, Verdict } from '../ledger.js';
 import { evaluateGate, staleness } from '../gate.js';
 import { DEFAULT_MIN_LEVEL, asLevel, formatLevel, requiredLevel, shortfall } from '../evidence.js';
@@ -386,7 +387,34 @@ const okproof_lint: ToolDefinition = {
   },
 };
 
-export const tools: ToolDefinition[] = [okproof_criteria, okproof_status, okproof_ingest_junit, okproof_add_criterion, okproof_lint];
+const okproof_suggest: ToolDefinition = {
+  name: 'okproof_suggest',
+  description:
+    'For each criterion no tagged test claims, lists existing untagged tests whose names share key words with it (advisory only: it never edits a test, and a similar name is not proof). ' +
+    'Read a candidate before tagging it [okproof:<id>]. English-only keyword matching. Paths must stay inside the working directory.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      dir: { type: 'string', description: 'Proof folder, relative to the working directory. Default ".okproof".' },
+      tests: { type: 'string', description: 'Limit the scan to this directory, file or simple glob of test sources.' },
+      max: { type: 'number', description: 'Candidates per criterion, 1 to 20. Default 3.' },
+    },
+    additionalProperties: false,
+  },
+  async handler(args, ctx) {
+    const { shown } = dirArg(args, ctx);
+    const tests = optString(args, 'tests');
+    if (tests !== undefined) resolveInside(ctx.cwd, tests.replace(/[*?].*$/, ''), 'tests');
+    const max = typeof args.max === 'number' && Number.isInteger(args.max) && args.max >= 1 && args.max <= 20 ? args.max : 3;
+    try {
+      return renderSuggestions(await suggestTests({ dirs: [shown], tests, cwd: ctx.cwd, max })).join('\n');
+    } catch (e) {
+      throw new ToolFailure((e as Error).message);
+    }
+  },
+};
+
+export const tools: ToolDefinition[] = [okproof_criteria, okproof_status, okproof_ingest_junit, okproof_add_criterion, okproof_lint, okproof_suggest];
 
 /** Run a tool; handler failures become isError results, never throw. */
 export async function runTool(tool: ToolDefinition, args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {

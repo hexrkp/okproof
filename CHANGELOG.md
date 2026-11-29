@@ -6,6 +6,23 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Several results files: `--results` takes repeated values and globs for `ingest` and `gate`; outcomes merge (file, classname, suite, name), the worst status and lowest assertion count win across files; ledgers record `results: [{path, sha256}]` and `run: {id, sha, timestamp}`.
+- Monorepos: repeatable `--dir` and the Action's `proof-dirs` input; each folder is gated on its own ledgers, one comment section per folder.
+- Check run: `okproof gate --checks` and the Action's `checks` input publish one `okproof` check run with annotations; a token that cannot write checks falls back to the job summary.
+- Flaky verdict (not met, shown apart from `failed`) and `<dir>/quarantine.json` with `--allow-quarantined`.
+- `--tag-scope suite`; lint reads Java, Kotlin and C# tests and warns about a tag only on a describe, suite or class.
+- `--json` for `check`, `gate` and `lint`; `okproof explain <id>`; `okproof suggest` and the `okproof_suggest` MCP tool. See docs/json-output.md.
+- Ingest and gate warn about tests that claim a criterion no proof file lists.
+- README guides for runners and languages, and the Cypress per-spec `[hash]` recipe.
+
+### Changed
+
+- A criterion whose tests passed only on retry is now `flaky` instead of `failed` (still not met).
+- The job summary is written even when the pull request comment is off. Comments are cut at a table row with a "N more criteria" footer, and evidence links to the CI run.
+- `buildLedger` indexes outcomes by claimed id: linear instead of criteria times outcomes.
+
 ## [0.3.0] - 2026-11-25
 
 ### Added

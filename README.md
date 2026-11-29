@@ -72,9 +72,75 @@ Write JUnit XML (or CTRF JSON), then `npx okproof ingest <file>`.
 | Vitest | `npx vitest run --reporter=junit --outputFile=junit.xml` | `npx okproof ingest junit.xml` |
 | Jest | `npx jest --reporters=default --reporters=jest-junit` (needs `jest-junit`) | `npx okproof ingest junit.xml` |
 | pytest | `python -m pytest --junitxml=junit.xml` | `npx okproof ingest junit.xml` |
-| Cypress | `npx cypress run --reporter junit --reporter-options mochaFile=junit.xml` | `npx okproof ingest junit.xml` |
+| Cypress | `npx cypress run --reporter junit --reporter-options mochaFile=results/junit-[hash].xml` (one file per spec) | `npx okproof ingest --results 'results/*.xml'` |
 | Go | `gotestsum --junitfile junit.xml ./...` (needs gotestsum) | `npx okproof ingest junit.xml` |
 | Anything with CTRF | a CTRF reporter writing `ctrf-report.json` | `npx okproof ingest ctrf-report.json` |
+
+## Several results files, several proof folders
+
+Sharded Playwright runs, Cypress (one file per spec), Jest projects and monorepos write more than one results file.
+`--results` takes repeated values and globs (quote the glob so your shell does not expand it):
+
+```bash
+npx okproof ingest --results 'results/*.xml' --results extra/ctrf.json
+npx okproof gate --results 'results/*.xml' --require-issues 142
+```
+
+- The original form `okproof ingest <file> [dir]` still works, and its file may be a glob. A glob that matches nothing is an error.
+- Outcomes are merged. The same test (file, classname, suite and name) reported by two different files counts once, and the worse status and the lower assertion count win, so a failure in one shard is never hidden by a pass in another. Identical outcomes inside one file are kept.
+- Each ledger records `results: [{path, sha256}]` and `run: {id, sha, timestamp}` (from `GITHUB_RUN_ID`, `GITHUB_SHA`). `results_sha256` is the hash of the one file, or of the sorted `path:sha256` lines.
+- Monorepo: `--dir` is repeatable (`okproof ingest --results 'r/*.xml' --dir packages/a/.okproof --dir packages/b/.okproof`). Each folder is gated on its own ledgers, an issue may have a proof file in only one folder, and the PR comment has one section per folder. The Action takes the same list in the `proof-dirs` input (one folder per line).
+- Test names that claim a criterion no proof file lists are reported as warnings by `ingest` and `gate`.
+
+## Flaky tests
+
+A criterion whose claiming tests pass only after a retry has its own verdict, **flaky**. It is not met (the gate fails), and it is shown apart from `failed` so a flaky test is not mistaken for a real regression. A failed test still wins over a flaky one.
+
+To keep a known flaky test from blocking merges while it is fixed, list it in `<proof folder>/quarantine.json`:
+
+```json
+[{ "test": "checkout totals [okproof:142.2]", "owner": "payments-team", "expires": "2026-12-31" }]
+```
+
+- `test` is the exact title the runner reports. `owner` and `expires` (an ISO date or datetime) are both required.
+- Quarantine applies only with `--allow-quarantined` (Action input `allow-quarantined`), on both `ingest` and `gate --results`, so the comment and the gate always agree.
+- Only flaky tests can be quarantined. A quarantined test is set aside: it never counts as evidence, so a criterion still needs another clean, asserting passing test. It stays listed in the ledger and the comment with its owner and expiry.
+- Entries that are past their date, or whose date does not parse, are ignored and reported.
+- **Protect this file with CODEOWNERS**, like the proof files. It decides what the gate may ignore; if a pull request can edit it, the pull request can quarantine its own flaky failures.
+
+A skipped test is still "not met". If a test is legitimately skipped on one platform, tag a different test for that criterion rather than expecting the skip to count.
+
+## Runner and language guides
+
+A test claims a criterion by carrying `[okproof:<id>]` in the title the runner reports. Runners report the leaf test title, so tag the test, not its describe block (`okproof lint` warns about a tag that is only on a describe or suite). If your runner reports suite or class names and you want a tag there, pass `--tag-scope suite`: tags in the JUnit classname, the testsuite name or the CTRF suite then also claim the tests inside. It is off by default.
+
+| Stack | How to tag and export |
+| --- | --- |
+| pytest | The tag must be in the test id. Use `@pytest.mark.parametrize("x", [...], ids=["case a [okproof:1.1]", ...])`, or a function name with the tag in a `pytest.param(..., id="... [okproof:1.1]")`. A tag only in a docstring or comment is not in the JUnit name. Set `junit_family=xunit1` (in `pytest.ini`) so `classname` and `file` are written. |
+| Go | `gotestsum --junitfile junit.xml ./...` and `t.Run("works [okproof:1.1]", ...)`; subtests report as `Test/works_[okproof:1.1]` and still carry the tag. |
+| JUnit 5 (Java, Kotlin) | `@DisplayName("signs in [okproof:1.1]")` (the Surefire report shows the display name; enable `reportNameFormat` or use the Gradle JUnit XML). Kotlin may name the method in backticks. |
+| .NET | `dotnet test --logger "junit;LogFilePath=junit.xml"` (the JUnit logger package) or convert a `.trx` file with a JUnit converter first. `[Fact(DisplayName = "signs in [okproof:1.1]")]`. |
+| RSpec | `rspec --format RspecJunitFormatter --out junit.xml` (the `rspec_junit_formatter` gem); put the tag in the `it "..."` string. |
+| Cypress | `--reporter junit --reporter-options mochaFile=results/junit-[hash].xml`, then `--results 'results/*.xml'`. A single `mochaFile=junit.xml` is overwritten by each spec. |
+| Playwright | Shards write one file each; ingest them with a glob. The okproof reporter counts `expect` steps. |
+
+`okproof lint` scans JavaScript, TypeScript, Python, Go, Java, Kotlin and C# test files. For Java, Kotlin and C# the tag normally sits in an annotation or attribute; lint judges the next method body. A method with no block body (an abstract method, a Kotlin or C# expression body) is not judged. Assertion words it recognises: `assertEquals`, `assertThat`, `Assert.`, `Assertions.`, `.Should()` and the other assertion words listed above.
+
+### Limits worth knowing
+
+- The Playwright reporter counts `expect` steps only. Assertions made with `node:assert` or chai inside a Playwright test are not steps, so such a test reports 0 assertions (it can be unproven with strict assertions). Passes cannot be counted from them; use `expect`, or let lint find the assertion.
+- Relevance matching (lint, `suggest`) stems English words only. Criteria and test names in other languages get weaker relevance signals.
+- `okproof suggest` is advisory. It never edits a test.
+
+## Command output as JSON
+
+`okproof check`, `gate`, `lint`, `explain` and `suggest` accept `--json`: stdout is exactly one JSON document and everything else goes to stderr. Every document has `schemaVersion` (currently `1`) and `command`. Fields are documented in [docs/json-output.md](docs/json-output.md); new fields may be added, existing ones keep their meaning within a schema version.
+
+`okproof explain 142.3 [--results 'results/*.xml']` shows the tests that claim a criterion, what each one did and why the criterion is in its state. `okproof suggest` ranks existing untagged tests for each untested criterion (also the `okproof_suggest` MCP tool).
+
+## Check run
+
+With `--checks` (Action input `checks`, default `true`) `okproof gate` publishes one check run named `okproof` on the pull request head commit: a summary table and annotations on the test file and line (or the proof file line) of every criterion that is not met, plus dangling tags. It is built from the same problem list that decides the exit code. It needs `checks: write`; when the token cannot write checks (a fork's read-only token, a missing permission) okproof falls back to the job summary with a one-line note and never fails the run. The pull request comment stays controlled by `comment`. Evidence cells in the comment and summary link to the CI run.
 
 ## Install
 
