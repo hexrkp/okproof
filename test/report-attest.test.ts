@@ -49,7 +49,7 @@ test('report: static, escaped, no script or external asset, counts and history',
   assert.match(html, /History \(2 runs, oldest first\)/);
   assert.match(html, /#8 /);
   const c = countEntries(ledger('7', ['met', 'failed', 'unproven', 'untested', 'insufficient']).entries);
-  assert.deepEqual(c.verdicts, { met: 1, failed: 1, unproven: 1, untested: 1, insufficient: 1 });
+  assert.deepEqual(c.verdicts, { met: 1, failed: 1, unproven: 1, untested: 1, insufficient: 1, flaky: 0 });
   assert.equal(c.flaky, 1);
   assert.match(html, /1 flaky test result/);
 });

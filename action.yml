@@ -7,7 +7,7 @@ branding:
 
 inputs:
   results:
-    description: 'Path to a JUnit XML or CTRF JSON file from your test run in this job. Required unless allow-committed-ledgers is true; without it the gate would trust committed ledger files, which anyone who can commit can forge.'
+    description: 'Path to a JUnit XML or CTRF JSON file from your test run in this job. Several files or globs are allowed, one per line (for example results/*.xml for sharded runs). Required unless allow-committed-ledgers is true; without it the gate would trust committed ledger files, which anyone who can commit can forge.'
     required: false
     default: ''
   allow-committed-ledgers:
@@ -18,6 +18,22 @@ inputs:
     description: Folder holding the proof files and ledgers.
     required: false
     default: .okproof
+  proof-dirs:
+    description: 'Monorepo: several proof folders, one per line. When set it replaces dir for ingest, check and gate (each folder is gated on its own ledgers, and the comment has one section per folder). Issue sync and the changed-proof-file link check still use dir.'
+    required: false
+    default: ''
+  checks:
+    description: 'Publish one check run named okproof with a summary table and annotations on the failing criteria, from the gate step. Needs checks: write; on a fork or without the permission it falls back to the job summary with a note. "true" (default) or "false".'
+    required: false
+    default: 'true'
+  allow-quarantined:
+    description: 'Let flaky tests listed (with an owner and an unexpired date) in the proof folder quarantine.json stop blocking. They never count as evidence. Protect that file with CODEOWNERS. "true" or "false".'
+    required: false
+    default: 'false'
+  tag-scope:
+    description: '"test" (default) or "suite": with suite, tags in a JUnit classname or suite name (or a CTRF suite) also claim the tests inside it.'
+    required: false
+    default: test
   gate:
     description: Fail the step unless every criterion is proven. "true" or "false".
     required: false
@@ -185,7 +201,10 @@ runs:
       shell: bash
       env:
         DIR: ${{ inputs.dir }}
-      run: node "$GITHUB_ACTION_PATH/dist/src/cli.js" check "$DIR"
+        PROOF_DIRS: ${{ inputs.proof-dirs }}
+      run: |
+        dirargs=(); while IFS= read -r d; do [ -n "$d" ] && dirargs+=(--dir "$d"); done <<< "${PROOF_DIRS:-$DIR}"
+        node "$GITHUB_ACTION_PATH/dist/src/cli.js" check "${dirargs[@]}"
 
     - name: Compare proof folder with the base branch
       id: base
@@ -235,13 +254,17 @@ runs:
         BASE_MATCH: ${{ steps.base.outputs.matches }}
         RESULTS: ${{ inputs.results }}
         DIR: ${{ inputs.dir }}
+        PROOF_DIRS: ${{ inputs.proof-dirs }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
         OKPROOF_NO_COMMENT: ${{ inputs.comment == 'true' && '0' || '1' }}
+        OKPROOF_ALLOW_QUARANTINED: ${{ inputs.allow-quarantined == 'true' && '1' || '0' }}
+        OKPROOF_TAG_SCOPE: ${{ inputs.tag-scope }}
       run: |
+        dirargs=(); while IFS= read -r d; do [ -n "$d" ] && dirargs+=(--dir "$d"); done <<< "${PROOF_DIRS:-$DIR}"
         level=(--min-level "${MIN_LEVEL:-E2}")
         [ "$BASE_MATCH" = "true" ] && level+=(--proof-matches-base)
         if [ -n "$RESULTS" ]; then
-          node "$GITHUB_ACTION_PATH/dist/src/cli.js" ingest "$RESULTS" "$DIR" "${level[@]}"
+          node "$GITHUB_ACTION_PATH/dist/src/cli.js" ingest --results "$RESULTS" "${dirargs[@]}" "${level[@]}"
         else
           echo "No results input; using ledgers already in $DIR (allow-committed-ledgers)."
         fi
@@ -251,6 +274,7 @@ runs:
       shell: bash
       env:
         DIR: ${{ inputs.dir }}
+        DIRS: ${{ inputs.proof-dirs }}
         RESULTS: ${{ inputs.results }}
         MIN_LEVEL: ${{ inputs.min-level }}
       run: node "$GITHUB_ACTION_PATH/scripts/action-outputs.mjs"
@@ -272,7 +296,13 @@ runs:
         REQUIRED: ${{ steps.issues.outputs.required }}
         MIN_LEVEL: ${{ inputs.min-level }}
         BASE_MATCH: ${{ steps.base.outputs.matches }}
+        PROOF_DIRS: ${{ inputs.proof-dirs }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        OKPROOF_CHECKS: ${{ inputs.checks == 'true' && '1' || '0' }}
+        OKPROOF_ALLOW_QUARANTINED: ${{ inputs.allow-quarantined == 'true' && '1' || '0' }}
+        OKPROOF_TAG_SCOPE: ${{ inputs.tag-scope }}
       run: |
+        dirargs=(); while IFS= read -r d; do [ -n "$d" ] && dirargs+=(--dir "$d"); done <<< "${PROOF_DIRS:-$DIR}"
         # Gate from the results ingested in THIS job, never from a committed ledger.
         # Every issue the PR links must have its own proof file.
         if [ "$GATE" = "true" ]; then
@@ -282,10 +312,10 @@ runs:
           [ "$OKPROOF_REQUIRE_VERIFY" = "1" ] && extra+=(--require-verify)
           if [ -n "$RESULTS" ]; then
             [ "$BASE_MATCH" = "true" ] && extra+=(--proof-matches-base)
-            node "$GITHUB_ACTION_PATH/dist/src/cli.js" gate --results "$RESULTS" "${extra[@]}" "$DIR"
+            node "$GITHUB_ACTION_PATH/dist/src/cli.js" gate --results "$RESULTS" "${extra[@]}" "${dirargs[@]}"
           else
             echo "::warning::okproof: allow-committed-ledgers is on and no results input was given, so the ledger is not bound to a test run in this job. The gate is trusting committed ledger files, which anyone who can commit can forge. Set the results input to your JUnit or CTRF file."
-            node "$GITHUB_ACTION_PATH/dist/src/cli.js" gate "${extra[@]}" "$DIR"
+            node "$GITHUB_ACTION_PATH/dist/src/cli.js" gate "${extra[@]}" "${dirargs[@]}"
           fi
         fi
 

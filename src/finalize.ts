@@ -29,6 +29,8 @@ export interface FinalizeOptions {
   minLevel?: EvidenceLevel;
   /** The .okproof/ folder is identical to the base branch (the Action sets it); with a results file this allows E4. */
   proofMatchesBase?: boolean;
+  /** Which results files were read and where the run came from; written into each ledger. */
+  ledgerExtra?: Pick<Ledger, 'results' | 'run'>;
 }
 
 export interface FinalizeResult {
@@ -50,7 +52,7 @@ export async function finalize(outcomes: TestOutcome[], options: FinalizeOptions
     const proof = parseProof(proofText);
     const adversarial = await readAdversarial(dir, proof);
     const ci = { resultsBound: options.resultsSha256 !== undefined, proofMatchesBase: options.proofMatchesBase === true };
-    let ledger: Ledger = { ...buildLedger(proof, outcomes, { strictAssertions: strict, minLevel: options.minLevel, adversarial, ci }), ...(options.resultsSha256 ? { results_sha256: options.resultsSha256 } : {}), proof_sha256: sha256Hex(proofText) };
+    let ledger: Ledger = { ...buildLedger(proof, outcomes, { strictAssertions: strict, minLevel: options.minLevel, adversarial, ci }), ...(options.resultsSha256 ? { results_sha256: options.resultsSha256 } : {}), proof_sha256: sha256Hex(proofText), ...(options.ledgerExtra ?? {}) };
     // A criterion the verifier refuted (and replay confirmed) fails regardless of tests.
     const verified = await readVerifyFile(dir, ledger.issue);
     if (verified && verified.criteriaHash === criteriaHash(proof)) ledger = applyVerifyFile(ledger, verified);

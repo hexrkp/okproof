@@ -30,7 +30,7 @@ test('untested and flaky never count as proven', () => {
     { title: 'upgrade [okproof:142.1]', status: 'passed', evidence: 'traces/1.zip' },
     { title: 'preview [okproof:142.2]', status: 'flaky' },
   ]);
-  assert.deepEqual(ledger.entries.map((e) => e.verdict), ['met', 'failed', 'untested']);
+  assert.deepEqual(ledger.entries.map((e) => e.verdict), ['met', 'flaky', 'untested']);
   assert.equal(ledger.proven, false);
   assert.match(renderLedgerMarkdown(ledger), /Not proven: 1 of 3 criteria met/);
 });

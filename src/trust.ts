@@ -5,15 +5,15 @@
 // memory from this job's test results (`okproof gate --results`) and ignore
 // whatever is committed. This file also holds the checks that stop a proof file
 // from being renamed or swapped for a different issue's.
-import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseCTRF } from './ctrf.js';
 import { evaluateGate } from './gate.js';
 import { buildLedger, type Ledger, type TestOutcome } from './ledger.js';
-import { parseJUnit } from './junit.js';
-import { readResultsFile } from './results-file.js';
-import { lintOutcomes } from './lint.js';
+import { proofDirs } from './args.js';
+import { loadResults, parseResults, runIdentity, sha256Hex, splitResultsSpec, type LoadedResults, type RunIdentity } from './results-merge.js';
+import type { LintResult } from './lint.js';
+import { prepareOutcomes } from './prepare.js';
+import type { TagScope } from './tag-scope.js';
 import { parseProof } from './proof.js';
 import { applyVerifyFile, readVerifyFile } from './verify/ledger.js';
 import { readAdversarial, type EvidenceLevel } from './evidence.js';
@@ -29,14 +29,7 @@ export interface LintRequest {
   maxClaims?: number;
 }
 
-export const sha256Hex = (text: string): string => createHash('sha256').update(text).digest('hex');
-
-/** Parses a results file; the format is guessed from the extension and first character unless given. */
-export function parseResults(text: string, file: string, format?: string): TestOutcome[] {
-  if (format !== undefined && format !== 'junit' && format !== 'ctrf') throw new Error(`Unknown --format "${format}". Use junit or ctrf.`);
-  const kind = format ?? (file.toLowerCase().endsWith('.json') || text.trimStart().startsWith('{') ? 'ctrf' : 'junit');
-  return kind === 'ctrf' ? parseCTRF(text) : parseJUnit(text);
-}
+export { parseResults, sha256Hex };
 
 async function proofNames(dir: string): Promise<string[]> {
   try {
@@ -46,24 +39,38 @@ async function proofNames(dir: string): Promise<string[]> {
   }
 }
 
+/** Everything `ledgersFromResults` and `okproof ingest` share about how outcomes become evidence. */
+export interface FromResultsOptions {
+  format?: string;
+  strictAssertions?: boolean;
+  lint?: LintRequest;
+  report?: (line: string) => void;
+  minLevel?: EvidenceLevel;
+  proofMatchesBase?: boolean;
+  tagScope?: TagScope;
+  allowQuarantined?: boolean;
+  /** Results already read (several proof folders share one run). */
+  loaded?: LoadedResults;
+  /** Called with the lint run, so a caller can point at file:line. */
+  onLint?: (lint: LintResult) => void;
+  /** Called with the outcomes after tag scope, lint and quarantine. */
+  onOutcomes?: (outcomes: TestOutcome[]) => void;
+  run?: RunIdentity;
+}
+
 /**
- * Builds every ledger from the proof files and one results file, in memory.
- * Nothing is read from, or written to, a committed ledger.
+ * Builds every ledger from the proof files and the results files (one path, a
+ * list, or globs), in memory. Nothing is read from, or written to, a committed ledger.
  */
-export async function ledgersFromResults(
-  dir: string,
-  resultsFile: string,
-  opts: { format?: string; strictAssertions?: boolean; lint?: LintRequest; report?: (line: string) => void; minLevel?: EvidenceLevel; proofMatchesBase?: boolean } = {},
-): Promise<Ledger[]> {
-  const text = await readResultsFile(resultsFile);
-  let outcomes = parseResults(text, resultsFile, opts.format);
-  if (opts.lint) {
-    const l = await lintOutcomes(outcomes, { dir: '.', tests: opts.lint.tests, proofDir: dir, strictRelevance: opts.lint.strictRelevance, maxClaims: opts.lint.maxClaims });
-    outcomes = l.outcomes;
-    for (const line of l.lines) opts.report?.(line);
-    if (!l.ok) throw new Error('okproof lint: a tagged test is possibly unrelated to its criterion, or claims too many criteria (--strict-relevance).');
-  }
-  const results_sha256 = sha256Hex(text);
+export async function ledgersFromResults(dir: string, results: string | string[], opts: FromResultsOptions = {}): Promise<Ledger[]> {
+  const loaded = opts.loaded ?? (await loadResults(splitResultsSpec(Array.isArray(results) ? results : [results]), { format: opts.format }));
+  const prepared = await prepareOutcomes(loaded.outcomes, { dir, tagScope: opts.tagScope, lint: opts.lint, allowQuarantined: opts.allowQuarantined, report: opts.report });
+  if (prepared.lint) opts.onLint?.(prepared.lint);
+  if (!prepared.lintOk) throw new Error('okproof lint: a tagged test is possibly unrelated to its criterion, or claims too many criteria (--strict-relevance).');
+  const outcomes = prepared.outcomes;
+  opts.onOutcomes?.(outcomes);
+  const results_sha256 = loaded.digest;
+  const run = opts.run ?? runIdentity();
   const ledgers: Ledger[] = [];
   for (const name of await proofNames(dir)) {
     const source = await readFile(join(dir, name), 'utf8');
@@ -80,7 +87,7 @@ export async function ledgersFromResults(
       adversarial: await readAdversarial(dir, proof),
       ci: { resultsBound: true, proofMatchesBase: opts.proofMatchesBase === true },
     });
-    let ledger: Ledger = { ...built, results_sha256, proof_sha256: sha256Hex(source) };
+    let ledger: Ledger = { ...built, results_sha256, proof_sha256: sha256Hex(source), results: loaded.files, run };
     // A confirmed verifier refutation can only make a criterion fail, never pass.
     const verified = await readVerifyFile(dir, ledger.issue);
     if (verified) ledger = applyVerifyFile(ledger, verified);
@@ -148,19 +155,24 @@ export async function unboundLedgerWarnings(dir: string): Promise<string[]> {
 }
 
 export interface GateArgs {
-  dir: string;
-  results?: string;
+  /** Proof folders: every --dir, then the positional folder; default [".okproof"]. */
+  dirs: string[];
+  /** Results files or globs: every --results value. */
+  results: string[];
   requireIssues: string[];
   allowEmpty: boolean;
   allowPreexisting: boolean;
   allowUncovered: boolean;
   requireVerify: boolean;
+  allowQuarantined: boolean;
+  json: boolean;
 }
 
-/** Parses the arguments after `okproof gate`. `--format` is handled by the caller. */
+/** Parses the arguments after `okproof gate`. `--format` and `--lint` are handled by the caller. */
 export function parseGateArgs(list: string[]): GateArgs {
-  const out: GateArgs = { dir: '.okproof', requireIssues: [], allowEmpty: false, allowPreexisting: false, allowUncovered: false, requireVerify: false };
-  let dirSet = false;
+  const out: GateArgs = { dirs: [], results: [], requireIssues: [], allowEmpty: false, allowPreexisting: false, allowUncovered: false, requireVerify: false, allowQuarantined: false, json: false };
+  const dirFlags: string[] = [];
+  let positional: string | undefined;
   const need = (flag: string, v: string | undefined): string => {
     if (v === undefined || v.startsWith('--')) throw new Error(`${flag} needs a value.`);
     return v;
@@ -171,49 +183,19 @@ export function parseGateArgs(list: string[]): GateArgs {
     else if (a === '--allow-preexisting') out.allowPreexisting = true;
     else if (a === '--allow-uncovered') out.allowUncovered = true;
     else if (a === '--require-verify') out.requireVerify = true;
-    else if (a === '--results') out.results = need(a, list[++i]);
-    else if (a.startsWith('--results=')) out.results = a.slice('--results='.length);
+    else if (a === '--allow-quarantined') out.allowQuarantined = true;
+    else if (a === '--json') out.json = true;
+    else if (a === '--results') out.results.push(need(a, list[++i]));
+    else if (a.startsWith('--results=')) out.results.push(a.slice('--results='.length));
+    else if (a === '--dir') dirFlags.push(need(a, list[++i]));
+    else if (a.startsWith('--dir=')) dirFlags.push(a.slice('--dir='.length));
     else if (a === '--require-issues') out.requireIssues.push(...parseIssueList(need(a, list[++i])));
     else if (a.startsWith('--require-issues=')) out.requireIssues.push(...parseIssueList(a.slice('--require-issues='.length)));
     else if (a.startsWith('--')) throw new Error(`Unknown option ${a} for okproof gate.`);
-    else if (!dirSet) {
-      out.dir = a;
-      dirSet = true;
-    }
+    else if (positional === undefined) positional = a;
+    else throw new Error(`Unexpected argument "${a}". Give each proof folder with --dir, and quote a results glob.`);
   }
+  out.dirs = proofDirs(dirFlags, positional);
+  out.results = splitResultsSpec(out.results);
   return out;
-}
-
-/** `okproof gate`: returns the exit code. */
-export async function runGate(list: string[], opts: { format?: string; strictAssertions?: boolean; lint?: LintRequest; minLevel?: EvidenceLevel; proofMatchesBase?: boolean }): Promise<number> {
-  let a: GateArgs;
-  try {
-    a = parseGateArgs(list);
-  } catch (e) {
-    console.error((e as Error).message);
-    return 2;
-  }
-  if (opts.lint && a.results === undefined) {
-    console.error('--lint needs --results: lint marks tests from a test run, and there is no run to mark.');
-    return 2;
-  }
-  if (opts.proofMatchesBase && a.results === undefined) {
-    console.error('--proof-matches-base needs --results: E4 is only attested for a ledger rebuilt from the test results of this job.');
-    return 2;
-  }
-  let ledgers: Ledger[] | undefined;
-  if (a.results !== undefined) {
-    try {
-      ledgers = await ledgersFromResults(a.dir, a.results, { ...opts, report: (l) => console.log(l) });
-    } catch (e) {
-      console.error(`Could not read test results from ${a.results}: ${(e as Error).message}`);
-      return 2;
-    }
-  }
-  const result = await evaluateGate(a.dir, { allowEmpty: a.allowEmpty, requireVerify: a.requireVerify, ledgers, allowPreexisting: a.allowPreexisting, allowUncovered: a.allowUncovered, minLevel: opts.minLevel });
-  const extra = [...(await proofNameProblems(a.dir)), ...(await requiredIssueProblems(a.dir, a.requireIssues))];
-  for (const n of result.notes) console.log(n);
-  if (a.results === undefined) for (const w of await unboundLedgerWarnings(a.dir)) console.error(w);
-  for (const p of [...result.problems, ...extra]) console.error(p);
-  return result.ok && extra.length === 0 ? 0 : 1;
 }

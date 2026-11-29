@@ -89,14 +89,14 @@ test('runner-specific evidence: Surefire flaky and rerun are flaky, PHPUnit asse
   assert.equal(ctrf[1]!.evidence, 'test-results/signs-out/trace.zip', 'a trace attachment is the evidence');
 });
 
-test('ledgers built from the fixtures follow the rules: one failing parameter case fails the criterion; flaky and skipped never count', () => {
+test('ledgers built from the fixtures follow the rules: one failing parameter case fails the criterion; flaky and skipped never count as met', () => {
   const pytest = parseJUnit(load('pytest-xunit2.xml'));
   const l1 = buildLedger(parseProof('## #1 Auth\n- [ ] sign in\n- [ ] sign out\n- [ ] reset\n'), pytest);
   assert.deepEqual(l1.entries.map((e) => e.verdict), ['met', 'failed', 'failed']);
 
   const ctrf = parseCTRF(load('ctrf-retries.json'));
   const l2 = buildLedger(parseProof('## #11 T\n- [ ] a\n- [ ] b\n- [ ] c\n- [ ] d\n- [ ] e\n- [ ] f\n'), ctrf);
-  assert.deepEqual(l2.entries.map((e) => e.verdict), ['met', 'failed', 'failed', 'failed', 'failed', 'failed']);
+  assert.deepEqual(l2.entries.map((e) => e.verdict), ['met', 'flaky', 'failed', 'failed', 'failed', 'flaky']);
 
   const php = parseJUnit(load('phpunit-assertions.xml'));
   const l3 = buildLedger(parseProof('## #8 T\n- [ ] a\n- [ ] b\n- [ ] c\n'), php);

@@ -16,6 +16,7 @@ interface CtrfTest {
   flaky?: boolean;
   retries?: number;
   filePath?: string;
+  suite?: unknown;
   attachments?: CtrfAttachment[];
   extra?: { assertions?: unknown };
 }
@@ -64,6 +65,15 @@ export function parseCTRF(input: string | object): TestOutcome[] {
     const status = statusOf(t);
     const n = t.extra?.assertions;
     const assertions = typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : undefined;
-    return { title: t.name ?? '', status, evidence: evidenceOf(t, status), ...(assertions !== undefined ? { assertions } : {}) };
+    // CTRF carries the suite as a string (older readers) or an array of names, outermost first.
+    const suite = Array.isArray(t.suite) ? t.suite.filter((s): s is string => typeof s === 'string' && s !== '').join(' > ') : typeof t.suite === 'string' ? t.suite : '';
+    return {
+      title: t.name ?? '',
+      status,
+      evidence: evidenceOf(t, status),
+      ...(assertions !== undefined ? { assertions } : {}),
+      ...(typeof t.filePath === 'string' && t.filePath !== '' ? { file: t.filePath } : {}),
+      ...(suite !== '' ? { suite } : {}),
+    };
   });
 }

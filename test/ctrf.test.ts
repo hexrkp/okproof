@@ -72,7 +72,7 @@ test('okproof ingest reads a .json file as CTRF and writes a ledger', async () =
   const run = spawnSync(process.execPath, [cli, 'ingest', file, dir], { cwd: dir, encoding: 'utf8', env: { ...process.env, GITHUB_ACTIONS: '' } });
   assert.equal(run.status, 0, run.stderr);
   const ledger = JSON.parse(await readFile(join(dir, 'ledger-900.json'), 'utf8'));
-  assert.deepEqual(ledger.entries.map((e: { verdict: string }) => e.verdict), ['met', 'failed']);
+  assert.deepEqual(ledger.entries.map((e: { verdict: string }) => e.verdict), ['met', 'flaky']);
   assert.equal(ledger.proven, false);
 
   const bad = spawnSync(process.execPath, [cli, 'ingest', file, dir, '--format', 'bogus'], { cwd: dir, encoding: 'utf8' });

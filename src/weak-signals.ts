@@ -9,7 +9,7 @@ import { removeTrivial } from './relevance.js';
 
 /** Anything that counts as an assertion. Applied to code with strings and comments blanked out. */
 export const ASSERTION =
-  /\bexpect\s*[.(]|\bassert|\.should\b|\bshould\s*\(|\bt\.(?:Error|Fatal)|\brequire\.|\.not\.to|\.to(?:Be|Equal|Have|Match|Throw|Contain|StrictEqual)|\bpytest\.raises/;
+  /\bexpect\s*[.(]|\bassert|\.should\b|\bshould\s*\(|\bt\.(?:Error|Fatal)|\brequire\.|\.not\.to|\.to(?:Be|Equal|Have|Match|Throw|Contain|StrictEqual)|\bpytest\.raises|\bAssert\.|\bAssertions\.|\.Should\w*\b/;
 
 /** Objects that exist in every test and say nothing about the app: asserting they are defined proves nothing. */
 export const FIXTURE_NAMES = new Set(['page', 'browser', 'context', 'browserContext', 'driver', 'app', 'client', 'request', 'server']);

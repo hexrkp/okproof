@@ -22,6 +22,8 @@ export interface LintOptions {
   strictRelevance?: boolean;
   /** A test claiming more criteria than this is flagged (an error with strictRelevance). Default 3. */
   maxClaims?: number;
+  /** 'suite': the runner's suite or class names count as tag sites (--tag-scope suite), so suite-level tags are not warned about. */
+  tagScope?: 'test' | 'suite';
 }
 
 /** Default for LintOptions.maxClaims. */
@@ -70,6 +72,8 @@ export interface LintResult {
   unrelated: RelevanceFinding[];
   /** Tags naming a criterion that no proof file lists. One finding per tag. */
   dangling: LintFinding[];
+  /** Tags on a describe/suite/class with no tagged test inside it: runners report leaf test titles, so these claim nothing. Advisory. */
+  suiteTagged: LintFinding[];
   /** Criterion ids no tagged test claims. */
   untested: { id: string; text: string }[];
   filesScanned: number;
@@ -91,8 +95,10 @@ const MAX_LIT_CHARS = 2000;
 const MAX_PY_BLOCK_LINES = 2000;
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', '.git']);
-const SOURCE_EXT = new Set(['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts', 'py', 'go']);
-const TEST_NAME = /(?:\.(?:test|spec|e2e)\.[a-z]{2,3}|(?:^|\/)test_[^/]*\.py|_test\.(?:py|go))$/;
+const SOURCE_EXT = new Set(['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts', 'py', 'go', 'java', 'kt', 'cs']);
+/** Languages whose tests are methods in classes, with braces for bodies. */
+const CLIKE_EXT = new Set(['java', 'kt', 'cs']);
+const TEST_NAME = /(?:\.(?:test|spec|e2e)\.[a-z]{2,3}|(?:^|\/)test_[^/]*\.py|_test\.(?:py|go)|(?:Tests?|Spec|IT)\.(?:java|kt|cs)|(?:^|\/)Test[^/]*\.(?:java|kt|cs))$/;
 
 // ---------------------------------------------------------------------------
 // Scanners
@@ -286,6 +292,10 @@ interface FoundTest {
   name: string;
   /** Words (and stems) of the body, for the relevance check. */
   words: Set<string>;
+  /** The tag is on a describe/suite/class, not on a leaf test. */
+  suite?: boolean;
+  /** Tags found inside the body of a suite-level tag. */
+  inner?: number;
 }
 interface FileFindings {
   tests: FoundTest[];
@@ -320,7 +330,148 @@ function lineText(src: string, idx: number): string {
   return src.slice(start, idx + (nl === -1 ? after.length : nl)).trim();
 }
 
-export function analyzeSource(src: string, python: boolean): FileFindings {
+
+// ---------------------------------------------------------------------------
+// Java, Kotlin and C#: the tag sits in an annotation or attribute ahead of the
+// method (@DisplayName("... [okproof:1.1]")), so the body is the next brace block,
+// not the call that encloses the tag. A declaration with no block body (abstract
+// method, Kotlin or C# expression body, interface member) has nothing to judge.
+
+interface CScan {
+  code: string;
+  lits: string[];
+  end: number;
+  /** Text between the tag and the opening brace (annotations, modifiers, the declaration). */
+  header: string;
+}
+
+const MAX_HEADER_CHARS = 2000;
+
+/** End of the string literal that starts at src[i] (a double quote); verbatim C# strings double their quotes. */
+function cStringEnd(src: string, i: number): number {
+  const n = src.length;
+  if (src.startsWith('"""', i)) {
+    const end = src.indexOf('"""', i + 3);
+    return end === -1 ? n : end + 3;
+  }
+  const verbatim = src[i - 1] === '@';
+  let j = i + 1;
+  while (j < n) {
+    const ch = src[j]!;
+    if (verbatim) {
+      if (ch === '"') {
+        if (src[j + 1] === '"') j += 2;
+        else return j + 1;
+      } else j++;
+    } else if (ch === '\\') j += 2;
+    else if (ch === '"') return j + 1;
+    else if (ch === '\n') return j;
+    else j++;
+  }
+  return n;
+}
+
+/** End of the char literal that starts at src[i] (a single quote), or i + 1 when it is not one. */
+function cCharEnd(src: string, i: number): number {
+  const j = src[i + 1] === '\\' ? i + 3 : i + 2;
+  return src[j] === "'" ? j + 1 : i + 1;
+}
+
+/** Index after the comment that starts at src[i], or -1 when src[i] does not start one. */
+function cCommentEnd(src: string, i: number): number {
+  if (src[i] !== '/') return -1;
+  if (src[i + 1] === '/') {
+    const nl = src.indexOf('\n', i);
+    return nl === -1 ? src.length : nl;
+  }
+  if (src[i + 1] === '*') {
+    const close = src.indexOf('*/', i + 2);
+    return close === -1 ? src.length : close + 2;
+  }
+  return -1;
+}
+
+export function scanCLike(src: string, tagIdx: number): CScan | undefined {
+  const n = src.length;
+  let depth = 0;
+  let bodyStart = -1;
+  const headerLimit = Math.min(n, tagIdx + MAX_HEADER_CHARS);
+  for (let i = tagIdx; i < headerLimit; ) {
+    const c = src[i]!;
+    const cm = cCommentEnd(src, i);
+    if (cm !== -1) i = cm;
+    else if (c === '"') i = cStringEnd(src, i);
+    else if (c === "'") i = cCharEnd(src, i);
+    else {
+      if (c === '(' || c === '[') depth++;
+      else if (c === ')' || c === ']') depth = Math.max(0, depth - 1);
+      else if (depth === 0 && c === '{') {
+        bodyStart = i;
+        break;
+      } else if (depth === 0 && (c === ';' || c === '=' || c === '}')) return undefined;
+      i++;
+    }
+  }
+  if (bodyStart === -1) return undefined;
+  const limit = Math.min(n, bodyStart + MAX_BODY_CHARS);
+  const parts: string[] = [];
+  const lits: string[] = [];
+  let codeStart = bodyStart;
+  let braces = 0;
+  let i = bodyStart;
+  const blank = (to: number): void => {
+    parts.push(src.slice(codeStart, i), ' ');
+    i = to;
+    codeStart = to;
+  };
+  while (i < limit) {
+    const c = src[i]!;
+    const cm = cCommentEnd(src, i);
+    if (cm !== -1) blank(cm);
+    else if (c === '"') {
+      const end = cStringEnd(src, i);
+      if (lits.length < MAX_LITS) lits.push(src.slice(i + 1, Math.min(end, i + 1 + MAX_LIT_CHARS)));
+      blank(end);
+    } else if (c === "'") blank(cCharEnd(src, i));
+    else {
+      i++;
+      if (c === '{') braces++;
+      else if (c === '}' && --braces === 0) break;
+    }
+  }
+  const end = Math.min(i, n);
+  parts.push(src.slice(codeStart, end));
+  return { code: parts.join(''), lits, end, header: src.slice(tagIdx, bodyStart) };
+}
+
+/** The text of the string or backtick-quoted name on the tag's own line that contains the tag (the test's display name), or ''. */
+function nameAround(src: string, idx: number): string {
+  const nl = src.lastIndexOf('\n', idx - 1) + 1;
+  for (const q of ['"', '`']) {
+    const b = src.lastIndexOf(q, idx);
+    if (b < nl) continue;
+    const e = src.indexOf(q, idx);
+    const eol = src.indexOf('\n', idx);
+    if (e !== -1 && (eol === -1 || e < eol)) return src.slice(b + 1, e);
+  }
+  return '';
+}
+
+const hasWord = (text: string, word: string): boolean => text.split(/[^A-Za-z0-9_]+/).includes(word);
+
+const SUITE_CALLS = ['describe(', 'describe.', 'suite(', 'context('];
+
+/** True when the tag sits in the title of a describe/suite/context call (JS and TS). */
+function suiteCallBefore(src: string, idx: number): boolean {
+  const lineStart = src.lastIndexOf('\n', idx - 1) + 1;
+  const prefix = src.slice(Math.max(lineStart, idx - PREFIX_WINDOW), idx);
+  return SUITE_CALLS.some((c) => {
+    const at = prefix.lastIndexOf(c);
+    return at !== -1 && (at === 0 || !isIdentChar(prefix[at - 1]) || prefix[at - 1] === '.');
+  });
+}
+
+export function analyzeSource(src: string, python: boolean, clike = false): FileFindings {
   const out: FileFindings = { tests: [], tags: [] };
   const cache = { pos: 0, line: 1, nl: -1 };
   const pyLines = python ? src.split(/\r?\n/) : [];
@@ -364,6 +515,28 @@ export function analyzeSource(src: string, python: boolean): FileFindings {
 
     if (idx < lastEnd && lastTest) {
       if (!lastTest.ids.includes(id)) lastTest.ids.push(id);
+      if (lastTest.suite) lastTest.inner = (lastTest.inner ?? 0) + 1;
+      continue;
+    }
+    if (clike) {
+      const cs = scanCLike(src, idx);
+      if (!cs) {
+        lastTest = undefined;
+        continue; // no block body: nothing to judge
+      }
+      lastEnd = cs.end;
+      const display = nameAround(src, idx);
+      lastTest = {
+        line,
+        title: lineText(src, idx),
+        ids: [id],
+        ...judge(cs.code),
+        name: display === '' ? '' : stripTags(display),
+        words: bodyWords(cs.code, cs.lits.filter((l) => !l.includes('[okproof:'))),
+        ...(hasWord(cs.header, 'class') || hasWord(cs.header, 'interface') || hasWord(cs.header, 'object') ? { suite: true } : {}),
+      };
+      if (lastTest.name === '') lastTest.name = stripTags(lastTest.title);
+      out.tests.push(lastTest);
       continue;
     }
     const window = src.slice(Math.max(0, idx - PREFIX_WINDOW), idx);
@@ -379,6 +552,7 @@ export function analyzeSource(src: string, python: boolean): FileFindings {
       ...judge(scan.code),
       name: own === undefined ? '' : stripTags(own),
       words: bodyWords(scan.code, scan.lits.filter((l) => !l.includes('[okproof:'))),
+      ...(suiteCallBefore(src, idx) ? { suite: true } : {}),
     };
     if (lastTest.name === '') lastTest.name = stripTags(lastTest.title);
     out.tests.push(lastTest);
@@ -481,7 +655,7 @@ export function globMatch(glob: string, path: string): boolean {
   return row[ss.length]!;
 }
 
-async function readCapped(path: string): Promise<string | undefined> {
+export async function readCapped(path: string): Promise<string | undefined> {
   const fh = await open(path, 'r');
   try {
     if ((await fh.stat()).size > MAX_FILE_BYTES) return undefined;
@@ -557,14 +731,14 @@ async function loadCriteria(proofDir: string): Promise<{ id: string; text: strin
 
 // ---------------------------------------------------------------------------
 
-export async function lintTests(options: LintOptions = {}): Promise<LintResult> {
-  const root = resolve(options.dir ?? '.');
+/** Test files under `root`: every test file, or the ones a directory, file or glob names. Notes say when the scan stopped early. */
+export async function discoverTestFiles(root: string, tests?: string): Promise<{ files: string[]; notes: string[] }> {
   const notes: string[] = [];
   let base = root;
   let filter: ((rel: string) => boolean) | undefined;
   let single: string | undefined;
-  if (options.tests !== undefined && options.tests !== '') {
-    const spec = options.tests.split(sep).join('/').replace(/^\.\//, '');
+  if (tests !== undefined && tests !== '') {
+    const spec = tests.split(sep).join('/').replace(/^\.\//, '');
     if (/[*?]/.test(spec)) {
       const segs = spec.split('/');
       const firstGlob = segs.findIndex((s) => /[*?]/.test(s));
@@ -574,7 +748,7 @@ export async function lintTests(options: LintOptions = {}): Promise<LintResult> 
     } else {
       base = resolve(root, spec);
       const fh = await open(base, 'r').catch(() => undefined);
-      if (!fh) throw new Error(`No such test path: ${options.tests}`);
+      if (!fh) throw new Error(`No such test path: ${tests}`);
       try {
         if ((await fh.stat()).isFile()) single = base;
       } finally {
@@ -590,6 +764,12 @@ export async function lintTests(options: LintOptions = {}): Promise<LintResult> 
     files = w.files;
     if (w.truncated) notes.push(`scan stopped early: more than ${MAX_FILES} test files or ${MAX_ENTRIES} entries`);
   }
+  return { files, notes };
+}
+
+export async function lintTests(options: LintOptions = {}): Promise<LintResult> {
+  const root = resolve(options.dir ?? '.');
+  const { files, notes } = await discoverTestFiles(root, options.tests);
 
   const criteria = await loadCriteria(options.proofDir ? resolve(root, options.proofDir) : join(root, '.okproof'));
   const textOf = new Map<string, string>();
@@ -600,6 +780,7 @@ export async function lintTests(options: LintOptions = {}): Promise<LintResult> 
   const maxClaims = options.maxClaims ?? DEFAULT_MAX_CLAIMS;
   const unrelated: RelevanceFinding[] = [];
   const dangling: LintFinding[] = [];
+  const suiteTagged: LintFinding[] = [];
   const seenIds = new Set<string>();
   const pending: { file: string; tags: FileFindings['tags'] }[] = [];
   let scanned = 0;
@@ -616,10 +797,11 @@ export async function lintTests(options: LintOptions = {}): Promise<LintResult> 
       continue;
     }
     scanned++;
-    const found = analyzeSource(src, f.endsWith('.py'));
+    const found = analyzeSource(src, f.endsWith('.py'), CLIKE_EXT.has(f.slice(f.lastIndexOf('.') + 1)));
     for (const t of found.tests) {
       if (t.weak) weak.push({ file: rel, line: t.line, ids: t.ids, title: t.title, reason: t.trivial ? 'trivial' : 'none', name: t.name, ...(t.detail ? { detail: t.detail } : {}) });
       else asserting.push({ file: rel, line: t.line, ids: t.ids, title: t.title, name: t.name });
+      if (t.suite && !t.inner && options.tagScope !== 'suite') suiteTagged.push({ file: rel, line: t.line, ids: t.ids, title: t.title });
       if (t.ids.length > maxClaims) overclaims.push({ file: rel, line: t.line, ids: t.ids, test: t.name, max: maxClaims });
       // A test with no assertions is already reported weak; relevance is about the rest.
       if (t.weak && !t.trivial) continue;
@@ -658,6 +840,7 @@ export async function lintTests(options: LintOptions = {}): Promise<LintResult> 
     lines.push(`UNRELATED ${u.file}:${u.line}  possibly unrelated: test '${u.test}' claims ${u.id} ('${text}') but never mentions ${u.missing.join(', ')}`);
   }
   for (const o of overclaims) lines.push(`OVERCLAIM ${o.file}:${o.line}  test '${o.test}' claims ${o.ids.length} criteria (${o.ids.join(', ')}); more than ${o.max} in one test is rarely real coverage. Split it, or raise --max-claims`);
+  for (const g of suiteTagged) lines.push(`SUITE-TAG ${g.file}:${g.line}  [okproof:${g.ids.join(', ')}] is on a describe/suite/class and no test inside it carries a tag. Runners report test titles, so this claims nothing: tag each test, or use --tag-scope suite if your runner reports suite names`);
   for (const d of dangling) lines.push(`DANGLING  ${d.file}:${d.line}  [okproof:${d.ids[0]}] no such criterion in any proof file`);
   for (const u of untested) lines.push(`UNTESTED  ${u.id}  ${u.text}: no tagged test`);
   for (const n of notes) lines.push(`note: ${n}`);
@@ -666,7 +849,7 @@ export async function lintTests(options: LintOptions = {}): Promise<LintResult> 
   lines.push(
     `okproof lint: ${scanned} test file${scanned === 1 ? '' : 's'} scanned, ${weak.length} weak, ${unrelated.length} possibly unrelated${strictRelevance ? '' : ' (advisory)'}, ${overclaims.length} over-claiming${strictRelevance ? '' : ' (advisory)'}, ${dangling.length} dangling tag${dangling.length === 1 ? '' : 's'}, ${untested.length} untested criteri${untested.length === 1 ? 'on' : 'a'}`,
   );
-  return { weak, asserting, overclaims, unrelated, dangling, untested, filesScanned: scanned, notes, lines, ok };
+  return { weak, asserting, overclaims, unrelated, dangling, suiteTagged, untested, filesScanned: scanned, notes, lines, ok };
 }
 
 // ---------------------------------------------------------------------------
@@ -726,6 +909,7 @@ export interface LintOutcomesOptions {
   proofDir?: string;
   strictRelevance?: boolean;
   maxClaims?: number;
+  tagScope?: 'test' | 'suite';
 }
 
 export interface LintOutcomesResult {
@@ -743,7 +927,7 @@ export interface LintOutcomesResult {
 
 /** Run lint and apply its weak findings to `outcomes`. Relevance stays advisory unless strictRelevance. */
 export async function lintOutcomes(outcomes: TestOutcome[], options: LintOutcomesOptions = {}): Promise<LintOutcomesResult> {
-  const lint = await lintTests({ dir: options.dir, tests: options.tests, proofDir: options.proofDir, strictRelevance: options.strictRelevance, maxClaims: options.maxClaims });
+  const lint = await lintTests({ dir: options.dir, tests: options.tests, proofDir: options.proofDir, strictRelevance: options.strictRelevance, maxClaims: options.maxClaims, tagScope: options.tagScope });
   const applied = applyLintToOutcomes(outcomes, lint.weak, lint.asserting);
   // Remember which criteria lint thinks a test is unrelated to: such a test cannot reach evidence level E2 for them.
   const marked = applied.outcomes.map((o) => {

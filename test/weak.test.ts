@@ -35,7 +35,7 @@ test('ledger: precedence is failed, then unproven, then met', () => {
     { title: 'x [okproof:7.1]', status: 'passed', assertions: 0 },
     { title: 'y [okproof:7.1]', status: 'flaky', assertions: 5 },
   ]);
-  assert.equal(flaky.entries[0].verdict, 'failed');
+  assert.equal(flaky.entries[0].verdict, 'flaky');
 });
 
 test('ledger: unknown counts are not weak unless strict', () => {

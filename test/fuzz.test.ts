@@ -182,7 +182,7 @@ test('fuzz: ledger invariants (met needs a passing non-weak test, failures win, 
           assert.ok(claiming.every((o) => o.status === 'passed'));
           assert.ok(claiming.some((o) => !isWeak(o, strict)));
         }
-        if (claiming.some((o) => o.status !== 'passed')) assert.equal(e.verdict, 'failed');
+        if (claiming.some((o) => o.status !== 'passed')) assert.equal(e.verdict, claiming.every((o) => o.status === 'passed' || o.status === 'flaky') ? 'flaky' : 'failed');
         if (e.verdict === 'unproven') assert.ok(claiming.every((o) => o.status === 'passed' && isWeak(o, strict)));
       }
     }),

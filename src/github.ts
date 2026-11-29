@@ -1,11 +1,11 @@
 // Publishes ledgers on GitHub: always to the job summary, and as one pull
 // request comment that is updated in place on reruns.
 import { appendFile, readFile } from 'node:fs/promises';
-import { renderLedgerMarkdown, type Ledger } from './ledger.js';
+import type { Ledger } from './ledger.js';
+import { COMMENT_MARKER, REPO_PATTERN, renderReport, runUrl, truncateAtRow } from './comment.js';
 import type { GateResult } from './gate.js';
 
-/** Hidden marker a rerun uses to find and update its own comment. */
-export const COMMENT_MARKER = '<!-- okproof-ledger -->';
+export { COMMENT_MARKER };
 
 export interface GitHubEnv {
   GITHUB_ACTIONS?: string;
@@ -16,6 +16,8 @@ export interface GitHubEnv {
   GITHUB_API_URL?: string;
   GITHUB_TOKEN?: string;
   GH_TOKEN?: string;
+  GITHUB_SERVER_URL?: string;
+  GITHUB_RUN_ID?: string;
 }
 
 export interface PublishResult {
@@ -29,19 +31,8 @@ export interface PublishResult {
  * source of truth, so a stale ledger is never "proven"). Without one it is
  * recomputed from the entries, never read from `ledger.proven`.
  */
-export function renderComment(ledgers: Ledger[], gate?: Pick<GateResult, 'ok' | 'problems'>): string {
-  const proven = gate ? gate.ok : ledgers.every((l) => l.entries.length > 0 && l.entries.every((e) => e.verdict === 'met'));
-  const head = proven
-    ? '## okproof: every criterion proven'
-    : '## okproof: not proven yet';
-  const why = gate && !gate.ok && gate.problems.length ? ['', ...gate.problems.map((p) => `- ${p}`)] : [];
-  const unproven = ledgers.flatMap((l) => l.entries.filter((e) => e.verdict === 'unproven').map((e) => `#${l.issue} ${e.id}`));
-  const note = unproven.length
-    ? ['', `Silence is not proof: ${unproven.join(', ')} only passed tests that made no assertions. Add a real assertion to each tagged test.`]
-    : [];
-  const short = ledgers.flatMap((l) => l.entries.filter((e) => e.verdict === 'insufficient').map((e) => `#${l.issue} ${e.id} (E${e.level ?? 0} of E${e.required ?? 0})`));
-  const levelNote = short.length ? ['', `Below the evidence level the criterion requires: ${short.join(', ')}. The Evidence column says what is missing.`] : [];
-  return [COMMENT_MARKER, head, ...why, ...note, ...levelNote, '', ...ledgers.map(renderLedgerMarkdown)].join('\n');
+export function renderComment(ledgers: Ledger[], gate?: Pick<GateResult, 'ok' | 'problems'>, options: { runUrl?: string } = {}): string {
+  return renderReport([{ ledgers }], gate, options);
 }
 
 /** The pull request number from the event payload, or from refs/pull/N/merge. */
@@ -59,15 +50,11 @@ export async function pullRequestNumber(env: GitHubEnv): Promise<number | undefi
   return m ? Number(m[1]) : undefined;
 }
 
-/** owner/name as GitHub allows them. */
-const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
-
 /** GitHub rejects comments over 65,536 characters; stay under it. */
 export const MAX_COMMENT_CHARS = 60_000;
 
 export function capBody(body: string): string {
-  if (body.length <= MAX_COMMENT_CHARS) return body;
-  return body.slice(0, MAX_COMMENT_CHARS) + '\n\n_Ledger truncated. See the job summary or `.okproof/ledger-*.md` for the full table._\n';
+  return truncateAtRow(body, MAX_COMMENT_CHARS, 'the job summary or the check run');
 }
 
 /** The API origin: https only, no credentials, query or fragment. */
@@ -89,11 +76,12 @@ export async function publishToGitHub(
   env: GitHubEnv = process.env as GitHubEnv,
   fetchImpl: typeof fetch = fetch,
   gate?: Pick<GateResult, 'ok' | 'problems'>,
+  opts: { body?: string; comment?: boolean } = {},
 ): Promise<PublishResult> {
   if (env.GITHUB_ACTIONS !== 'true') {
     return { summary: false, comment: 'skipped', reason: 'not running in GitHub Actions' };
   }
-  const body = capBody(renderComment(ledgers, gate));
+  const body = capBody(opts.body ?? renderComment(ledgers, gate, { runUrl: runUrl(env) }));
 
   let summary = false;
   if (env.GITHUB_STEP_SUMMARY) {
@@ -105,13 +93,14 @@ export async function publishToGitHub(
     }
   }
 
+  if (opts.comment === false) return { summary, comment: 'skipped', reason: 'comment is off' };
   const token = env.GITHUB_TOKEN || env.GH_TOKEN;
   if (!token) return { summary, comment: 'skipped', reason: 'no GITHUB_TOKEN' };
 
   // Everything that shapes the request URL is validated, so values read from
   // the environment or the event file can't redirect it.
   const repo = env.GITHUB_REPOSITORY ?? '';
-  if (!REPO.test(repo)) return { summary, comment: 'skipped', reason: 'invalid or missing GITHUB_REPOSITORY' };
+  if (!REPO_PATTERN.test(repo)) return { summary, comment: 'skipped', reason: 'invalid or missing GITHUB_REPOSITORY' };
   const pr = await pullRequestNumber(env);
   if (!pr) return { summary, comment: 'skipped', reason: 'not a pull request' };
   const api = apiBase(env.GITHUB_API_URL);
