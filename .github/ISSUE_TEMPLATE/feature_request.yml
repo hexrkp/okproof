@@ -13,3 +13,17 @@ body:
     id: idea
     attributes:
       label: Your idea
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Acceptance criteria
+      description: >-
+        How will we know this request is done? One checkbox per observable outcome,
+        written so a test could pass or fail on it. okproof asks this of every pull
+        request, so we ask it of its own issues too.
+      placeholder: |
+        - [ ] `okproof ingest` prints a hint when no test carries an [okproof:<id>] tag
+        - [ ] a test covers it and fails without the change
+        - [ ] the README documents it
+    validations:
+      required: true
