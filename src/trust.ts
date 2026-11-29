@@ -154,12 +154,13 @@ export interface GateArgs {
   allowEmpty: boolean;
   allowPreexisting: boolean;
   allowUncovered: boolean;
+  allowSurvivors: boolean;
   requireVerify: boolean;
 }
 
 /** Parses the arguments after `okproof gate`. `--format` is handled by the caller. */
 export function parseGateArgs(list: string[]): GateArgs {
-  const out: GateArgs = { dir: '.okproof', requireIssues: [], allowEmpty: false, allowPreexisting: false, allowUncovered: false, requireVerify: false };
+  const out: GateArgs = { dir: '.okproof', requireIssues: [], allowEmpty: false, allowPreexisting: false, allowUncovered: false, allowSurvivors: false, requireVerify: false };
   let dirSet = false;
   const need = (flag: string, v: string | undefined): string => {
     if (v === undefined || v.startsWith('--')) throw new Error(`${flag} needs a value.`);
@@ -170,6 +171,7 @@ export function parseGateArgs(list: string[]): GateArgs {
     if (a === '--allow-empty') out.allowEmpty = true;
     else if (a === '--allow-preexisting') out.allowPreexisting = true;
     else if (a === '--allow-uncovered') out.allowUncovered = true;
+    else if (a === '--allow-survivors') out.allowSurvivors = true;
     else if (a === '--require-verify') out.requireVerify = true;
     else if (a === '--results') out.results = need(a, list[++i]);
     else if (a.startsWith('--results=')) out.results = a.slice('--results='.length);
@@ -210,7 +212,7 @@ export async function runGate(list: string[], opts: { format?: string; strictAss
       return 2;
     }
   }
-  const result = await evaluateGate(a.dir, { allowEmpty: a.allowEmpty, requireVerify: a.requireVerify, ledgers, allowPreexisting: a.allowPreexisting, allowUncovered: a.allowUncovered, minLevel: opts.minLevel });
+  const result = await evaluateGate(a.dir, { allowEmpty: a.allowEmpty, requireVerify: a.requireVerify, ledgers, allowPreexisting: a.allowPreexisting, allowUncovered: a.allowUncovered, allowSurvivors: a.allowSurvivors, minLevel: opts.minLevel });
   const extra = [...(await proofNameProblems(a.dir)), ...(await requiredIssueProblems(a.dir, a.requireIssues))];
   for (const n of result.notes) console.log(n);
   if (a.results === undefined) for (const w of await unboundLedgerWarnings(a.dir)) console.error(w);

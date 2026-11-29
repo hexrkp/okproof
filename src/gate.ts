@@ -22,6 +22,8 @@ export interface GateOptions {
   allowPreexisting?: boolean;
   /** Accept criteria whose tests stay green when the change is reverted (okproof revert-check). */
   allowUncovered?: boolean;
+  /** Accept criteria with surviving mutants (okproof revert-check --mutate). */
+  allowSurvivors?: boolean;
   /** Evidence level required of a criterion whose proof line names none. Default E2. */
   minLevel?: EvidenceLevel;
 }
