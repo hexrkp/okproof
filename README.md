@@ -11,6 +11,11 @@
 [![npm downloads total](https://img.shields.io/npm/dt/okproof)](https://npm-stat.com/charts.html?package=okproof)
 [![GitHub release downloads](https://img.shields.io/github/downloads/rudr19/okproof/total)](https://github.com/rudr19/okproof/releases)
 [![GitHub stars](https://img.shields.io/github/stars/rudr19/okproof?style=social)](https://github.com/rudr19/okproof)
+<!-- Uncomment once the project is registered at https://www.bestpractices.dev (replace NNNN with the project id):
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/NNNN/badge)](https://www.bestpractices.dev/projects/NNNN)
+-->
+
+![okproof demo: an agent says done 5/5, okproof reports 3 met, 1 failed, 1 untested](docs/assets/demo.svg)
 
 > Browser agents act. Test frameworks run. CI reports. **okproof proves.**
 > [Why okproof](WHY.md) · [Project](#project) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
@@ -802,9 +807,7 @@ API.
 issue to argue for a change.
 
 - Next: more runner coverage and flaky detection in JUnit.
-- Later, **not built yet**: **Revert check** (temporarily undo the PR's code
-  change and re-run the tagged tests; if they still pass, the test doesn't cover
-  the change), "Harden" (commit passing verifier runs as tests
+- Later, **not built yet**: "Harden" (commit passing verifier runs as tests
   linked to criteria), **signed ledgers** (GitHub OIDC), a **hosted proof page**
   with history, and Firefox and WebKit in the driver.
 
