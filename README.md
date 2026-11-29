@@ -26,8 +26,9 @@ heuristic (see [Weak and unrelated tests](#weak-and-unrelated-tests)): it
 catches the common empty and trivial assertions, not every way to fool a test.
 Untested, flaky and assertion-less tests never count. If you run the optional
 verifier, a bug it finds counts only when it reproduces on a model-free replay.
-okproof does not judge whether a test is a *good* test, and ledgers are not
-signed (see [Project](#project)).
+okproof does not judge whether a test is a *good* test, and committed ledgers are
+not signed. The Action can sign the ledgers it builds in CI (`attest: true`, see
+[Signed ledgers](#signed-ledgers)); that proves which workflow wrote them, not that the tests are good.
 
 okproof doesn't run your tests. It works with **Playwright Test** directly, and
 with **any runner that writes JUnit XML**: Jest, Vitest, pytest, JUnit,
@@ -42,8 +43,8 @@ npx okproof init --agents --workflow --runner playwright
 That one command, in your repo:
 
 - creates `.okproof/` with an example proof file (use `--issue 142 --title "Pro upgrade"` for a real one);
-- writes `.github/workflows/okproof.yml`: it runs your tests with a JUnit reporter, then `rudr19/okproof@v0` ingests the results and gates the merge (`--runner` is one of `playwright`, `junit`, `ctrf`, `vitest`, `jest`, `pytest`);
-- teaches coding agents the loop: it adds an okproof section to `AGENTS.md` and `CLAUDE.md`, copies the skill to `.claude/skills/okproof/SKILL.md`, and adds the okproof server to `.mcp.json` without touching your other servers.
+- writes `.github/workflows/okproof.yml`: it runs your tests with a JUnit reporter, then `rudr19/okproof` ingests the results and gates the merge (`--runner` is one of `playwright`, `junit`, `ctrf`, `vitest`, `jest`, `pytest`). In a published release the Action is pinned to the release's full commit SHA with the version in a comment; a build that does not know its commit writes `@v0` plus a comment telling you to pin (see [Pin the Action by commit SHA](#pin-the-action-by-commit-sha));
+- teaches coding agents the loop: it adds an okproof section to `AGENTS.md` and `CLAUDE.md`, copies the skill to `.claude/skills/okproof/SKILL.md`, and adds the okproof server to `.mcp.json` without touching your other servers. Everything `init` writes that runs okproof names the exact version (`npx -y okproof@<version> mcp`, `npx okproof@<version> gate`), so an agent session never runs whatever the registry serves that day.
 
 Then edit the proof file, tag your tests with `[okproof:<id>]`, and push. The
 pull request gets one okproof comment, and the check fails until every criterion
@@ -59,7 +60,7 @@ okproof is an auditor that tries to **disprove** "done", not to confirm it.
 1. **The criterion is the unit, not the test.** Verdicts are per acceptance criterion.
 2. **Silence counts against you.** Untested, flaky, assertion-less or untagged tests are not met.
 3. **The auditor is never the author.** An independent verifier attacks; only model-free replay-confirmed bugs count.
-4. **Graded evidence, not pass/fail.** Planned Evidence Levels: E0 claimed, E1 tagged test passed, E2 real relevant assertion, E3 survived adversarial attack (partly shipped), E4 verified in CI from the base branch with a signed ledger (roadmap, not built).
+4. **Graded evidence, not pass/fail.** Planned Evidence Levels: E0 claimed, E1 tagged test passed, E2 real relevant assertion, E3 survived adversarial attack (partly shipped), E4 verified in CI from the base branch (shipped; see Evidence levels). An optional Sigstore attestation of the ledgers is separate: see [Signed ledgers](#signed-ledgers).
 5. **Neutral across vendors.** It audits runs from any agent or runner through open JUnit and CTRF formats.
 
 ## Works with
@@ -72,7 +73,7 @@ Write JUnit XML (or CTRF JSON), then `npx okproof ingest <file>`.
 | Vitest | `npx vitest run --reporter=junit --outputFile=junit.xml` | `npx okproof ingest junit.xml` |
 | Jest | `npx jest --reporters=default --reporters=jest-junit` (needs `jest-junit`) | `npx okproof ingest junit.xml` |
 | pytest | `python -m pytest --junitxml=junit.xml` | `npx okproof ingest junit.xml` |
-| Cypress | `npx cypress run --reporter junit --reporter-options mochaFile=junit.xml` | `npx okproof ingest junit.xml` |
+| Cypress | `npx cypress run --reporter junit --reporter-options "mochaFile=cypress/results/junit-[hash].xml"` (Cypress writes one file per spec; a fixed name such as `junit.xml` is overwritten by each spec, so only the last spec would count) | merge the files into one JUnit file (concatenate the `<testsuite>` elements under one `<testsuites>`), or use a CTRF reporter, then `npx okproof ingest junit.xml`. This release ingests one results file |
 | Go | `gotestsum --junitfile junit.xml ./...` (needs gotestsum) | `npx okproof ingest junit.xml` |
 | Anything with CTRF | a CTRF reporter writing `ctrf-report.json` | `npx okproof ingest ctrf-report.json` |
 
@@ -128,8 +129,12 @@ test('member upgrades to Pro [okproof:142.1] [okproof:142.2]', async ({ page }) 
 });
 ```
 
-Ids are positional by default. To keep a tag valid when criteria are reordered,
-give a criterion a stable id with a `{#id}` prefix; see [docs/stable-ids.md](docs/stable-ids.md).
+**Use stable ids for anything that will live longer than one pull request.** Ids are
+positional by default (`142.3` is the third line), so deleting or inserting a line above a
+criterion re-points every tag below it at a different requirement, and the tests keep
+passing. Give each criterion a stable id with a `{#id}` prefix, for example
+`- [ ] {#sign-in} A user can sign in`, and tag tests `[okproof:142.sign-in]`. A stable id
+does not move when lines are added, removed or reordered. See [docs/stable-ids.md](docs/stable-ids.md).
 
 ## 3. Build the ledger
 
@@ -527,7 +532,9 @@ This writes `.okproof/142.md` (or the `[dir]` you pass; it must be inside the cu
 - Ids are positional (`142.<n>`), so removing a middle criterion renumbers the later ones. okproof prints a warning listing `[okproof:142.3] -> [okproof:142.2]` so you can re-tag those tests.
 - The file is rewritten from the issue, so hand-added notes in it are lost. An edited checkbox counts as one removed and one added.
 - With `--body-file` the title comes from `--title`, else the first heading that is not "Acceptance criteria", else the file's current title.
-- `--check` fails with "proof file is out of date with issue #n; run okproof sync".
+- `--check` fails with "proof file is out of date with issue #n; run okproof sync", and says why: the issue changed since the last sync, the proof file was edited locally, both, or (for a file written before this existed) that it cannot tell.
+- **Provenance.** `sync` writes one comment line under the heading, `<!-- okproof:issue updated_at=... sha256=... proof_sha256=... -->`. `sha256` is a digest of the issue's title and criteria at the sync, `proof_sha256` a digest of the proof file itself, and `updated_at` is the issue's timestamp for people to read. `--check` compares the recorded digests with the issue and the file, so it can tell "the issue changed" from "someone edited the proof file". `updated_at` is never compared (labels and comments change it). Files without the line behave as before; the next `sync` adds it, keeping any notes in a file that is already in step. Not built yet: `sync --push` (writing criteria back to the issue; it would need `issues: write`) and a text hash in the tag (`[okproof:142.3#a1b2]`).
+- A `--results` gate rebuilds its ledger from this job's tests, so it cannot see that a positional id was re-pointed since the tests were tagged. Where a committed ledger exists, the gate fails it as STALE (naming the edited ids). Stable ids avoid the problem.
 
 In the Action, `sync: check` (the default) does this on every run. It uses the `issue` input, or else the issues the PR body closes ("Closes #N", "Fixes #N", "Resolves #N" in the same repo, ignoring code blocks and HTML comments) that already have a proof file in `dir`. `sync: write` only rewrites the files in the workspace; committing them is up to your workflow. `sync: off` skips it.
 
@@ -583,8 +590,101 @@ Set `comment: false` to skip the PR comment and job summary (for forks, or
 when you only want the gate). The CLI honours the same switch as
 `OKPROOF_NO_COMMENT=1`.
 
-Releases are tagged `v0.x`, and a moving `v0` tag points at the latest one.
-Pin `@v0` to follow it, or a full `v0.x.y` tag to hold still.
+### Pin the Action by commit SHA
+
+Releases are tagged `v0.x.y`, and a moving `v0` tag points at the latest one.
+**Tags are mutable**: `v0` is moved on every release, and a `v0.x.y` tag can be
+re-pointed by anyone who can push tags. A full commit SHA cannot. Pin the Action
+the way you pin your other third-party actions:
+
+```yaml
+      - uses: rudr19/okproof@<full 40-character commit sha> # v0.3.0
+```
+
+`okproof init --workflow` does this for you in a published release (the release
+workflow stamps its own commit into the package). A build that does not know its
+commit writes `@v0` plus a comment asking you to pin, never a made-up SHA. Let
+Dependabot (`package-ecosystem: github-actions`) propose the next SHA.
+
+### What runs: the published, attested package
+
+By default (`runtime: published`) the Action does not build okproof from source on
+your runner. It reads its own version from the `package.json` of the commit you
+pinned, installs exactly that version from npm into a temporary folder (scripts
+off, registry fixed to `https://registry.npmjs.org/`), runs `npm audit signatures`
+there (the registry signature and the build-provenance attestation), and then uses
+that same verified copy. If the version is not on npm, or the check fails, or npm
+is unreachable, the job fails: it never falls back to a source build. There is no
+`npm ci` of dev dependencies and no compile step on your runner.
+
+Set `runtime: source` only for a ref that is not a release (a fork, a branch under
+test, this repository's own self-test); it runs `npm ci` and `tsc` as before.
+
+### Signed ledgers
+
+Set `attest: true` and give the job `id-token: write` and `attestations: write`:
+
+```yaml
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: rudr19/okproof@<full commit sha> # v0.3.0
+        with:
+          results: junit.xml
+          attest: true
+```
+
+After the gate, the Action writes an in-toto Statement (`okproof-attestation.statement.json`) and
+its predicate (type `https://okproof.dev/attestation/ledger/v1`) next to the ledgers, and signs them
+with `actions/attest` (Sigstore, keyless, GitHub OIDC). The subjects are the ledger files by sha256
+(the Statement also lists the git commit); the predicate holds the result (`proven` or
+`not-proven`), every criterion's verdict and level, the commit and the run URL. A job without
+OIDC, and any pull request from a fork, skips signing with a notice and the gate is unaffected.
+(The attestation action's own README also lists `artifact-metadata: write`; that is for storage
+records of container images and is not needed here.)
+
+Verify a ledger you downloaded from the run's `okproof-ledgers` artifact:
+
+```sh
+npx okproof attestation verify ledger-142.json --repo owner/name
+# or directly:
+gh attestation verify ledger-142.json --repo owner/name --predicate-type https://okproof.dev/attestation/ledger/v1
+```
+
+**What a valid attestation proves, and what it does not.** It proves that a workflow in that
+repository produced exactly these ledger bytes. It does **not** prove the criteria were met: a
+failed gate is signed too, with `result: not-proven`. `okproof attestation verify` exits 0 only when
+the signature verifies, the predicate lists the file's digest and the result is `proven`; a deploy
+step that wants the evidence should require the same. It also does not say the tests are good
+tests, and a checkout that is not the signing workflow's run is not covered.
+
+### Ledger artifact and report
+
+By default (`upload-ledgers: true`) every run, including a failed gate, uploads the ledger JSON files
+and a static `okproof-report.html` as the `okproof-ledgers` artifact (set `artifact-name` when you
+call the action more than once per workflow run, such as a matrix). A failed upload never fails the
+job. Build a report yourself from one or more ledgers, oldest first, for a history per issue:
+
+```sh
+npx okproof report --out report.html run1/ledger-142.json run2/ledger-142.json
+npx okproof report .okproof        # every ledger-*.json in a folder
+```
+
+The report is one file: inline CSS, no script, no external asset, a CSP that allows nothing else,
+and every criterion text and test title escaped. It shows per issue the verdict counts, flaky test
+results and each criterion's tests, and re-judges nothing.
+
+### Fork pull requests
+
+Use the `pull_request` trigger. On a pull request from a fork GitHub gives the job a
+read-only token and no secrets: the gate still runs and still fails the check, and
+okproof skips the PR comment (it writes the job summary instead). **Never switch the
+workflow to `pull_request_target` to get comments on fork PRs.** That trigger runs
+with a write token and secrets while your job checks out and runs the fork's code,
+which is how repositories get taken over. Nothing in okproof needs it; to see the
+ledger on a fork PR, read the job summary or download the ledger artifact.
 
 ## Browser driver
 
@@ -753,7 +853,7 @@ Cursor and Codex can check the definition of done before they claim a task is
 finished. For Claude Code, add this to `.mcp.json`:
 
 ```json
-{ "mcpServers": { "okproof": { "command": "npx", "args": ["okproof", "mcp"] } } }
+{ "mcpServers": { "okproof": { "command": "npx", "args": ["-y", "okproof@0.3.0", "mcp"] } } }
 ```
 
 Tools (all take an optional `dir`, default `.okproof`, which must stay inside the
@@ -780,8 +880,8 @@ This repo checks work against acceptance criteria in `.okproof/<issue>.md`.
 1. Read `.okproof/<issue>.md` before you start. Each criterion has an id such as `142.1`.
 2. Tag every test that covers a criterion with `[okproof:<id>]` in its title, for example
    `test('member can upgrade [okproof:142.1]', ...)`.
-3. Run the tests, then `npx okproof ingest <results>` (JUnit XML or CTRF JSON) and
-   `npx okproof gate` (or call the MCP tool `okproof_status`). Keep working until it says proven.
+3. Run the tests, then `npx okproof@0.3.0 ingest <results>` (JUnit XML or CTRF JSON) and
+   `npx okproof@0.3.0 gate` (or call the MCP tool `okproof_status`). Keep working until it says proven.
 4. Never edit or remove existing criteria without telling the user exactly what you changed and why.
 5. Add a real assertion to every tagged test. Untested, flaky and assertion-less tests never count.
 ```
@@ -805,7 +905,7 @@ issue to argue for a change.
 - Later, **not built yet**: **Revert check** (temporarily undo the PR's code
   change and re-run the tagged tests; if they still pass, the test doesn't cover
   the change), "Harden" (commit passing verifier runs as tests
-  linked to criteria), **signed ledgers** (GitHub OIDC), a **hosted proof page**
+  linked to criteria), a **hosted proof page**
   with history, and Firefox and WebKit in the driver.
 
 **Non-goals.** Replacing your test runner or browser library, a browser-agent

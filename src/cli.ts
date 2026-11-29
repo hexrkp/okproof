@@ -22,6 +22,8 @@
 //                                 differential proof: run the tests on the base and on HEAD; a test that passes on both proves nothing
 // okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [dir]
 //                                 revert each changed source file and see which criteria's tests notice
+// okproof report [--out file.html] <ledger.json|dir>...   one static HTML report from ledger files (history when several)
+// okproof attestation verify <ledger.json> --repo owner/name   check a signed ledger with gh attestation verify
 // okproof mcp                       serve okproof to coding agents over MCP (stdio)
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -43,8 +45,10 @@ import { runDiffCommand, runRevertCommand } from './techcli.js';
 import { DEFAULT_MIN_LEVEL, parseLevel, type EvidenceLevel } from './evidence.js';
 import { repoFromRemote, runDoctor } from './doctor.js';
 import { spawnSync } from 'node:child_process';
+import { runReportCommand } from './report.js';
+import { runAttestationCommand } from './attestation.js';
 
-const USAGE = 'Usage: okproof check [dir] [--issue-body <file> [--issue N]] | okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--check] [dir] | okproof ingest <junit.xml|ctrf.json> [dir] [--format junit|ctrf] [--lint [path|glob]] | okproof gate [dir] [--results <junit.xml|ctrf.json> [--format junit|ctrf]] [--require-issues 142,143] [--allow-empty] [--lint [path|glob]] | okproof lint [--tests <path|glob>] [--strict-relevance] [--max-claims N] [dir] | okproof init [--issue N --title T] [--runner playwright|junit|ctrf|vitest|jest|pytest] [--agents] [--workflow] [--yes] | okproof diff --base <ref> --test "<command>" --results <file> [--format junit|ctrf] [--timeout s] [--allow-preexisting] [dir] | okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [dir] | okproof doctor [--repo owner/name] [--dir .okproof] [--check <job name>] [--no-network] | okproof mcp | okproof verify --url <baseUrl> [--probes-only | --no-probes] [--wait-until load|domcontentloaded|networkidle] [--max-steps n] [--budget-tokens n] [--model id] [options]. Any command that builds or checks ledgers also takes --min-level E0..E4 (default E2); ingest and gate --results take --proof-matches-base';
+const USAGE = 'Usage: okproof check [dir] [--issue-body <file> [--issue N]] | okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--check] [dir] | okproof ingest <junit.xml|ctrf.json> [dir] [--format junit|ctrf] [--lint [path|glob]] | okproof gate [dir] [--results <junit.xml|ctrf.json> [--format junit|ctrf]] [--require-issues 142,143] [--allow-empty] [--lint [path|glob]] | okproof lint [--tests <path|glob>] [--strict-relevance] [--max-claims N] [dir] | okproof init [--issue N --title T] [--runner playwright|junit|ctrf|vitest|jest|pytest] [--agents] [--workflow] [--yes] | okproof diff --base <ref> --test "<command>" --results <file> [--format junit|ctrf] [--timeout s] [--allow-preexisting] [dir] | okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [dir] | okproof doctor [--repo owner/name] [--dir .okproof] [--check <job name>] [--no-network] | okproof report [--out file.html] <ledger.json|dir>... | okproof attestation verify <ledger.json> --repo owner/name | okproof mcp | okproof verify --url <baseUrl> [--probes-only | --no-probes] [--wait-until load|domcontentloaded|networkidle] [--max-steps n] [--budget-tokens n] [--model id] [options]. Any command that builds or checks ledgers also takes --min-level E0..E4 (default E2); ingest and gate --results take --proof-matches-base';
 const argv = process.argv.slice(2);
 const lintRequest = (): LintRequest | undefined => (lintFlag === undefined ? undefined : { ...(typeof lintFlag === 'string' ? { tests: lintFlag } : tests !== undefined ? { tests } : {}), strictRelevance, ...(maxClaims !== undefined ? { maxClaims } : {}) });
 let format: string | undefined;
@@ -233,6 +237,7 @@ async function runSync(): Promise<number> {
   const dir = rest[0] ?? '.okproof';
   let title: string | undefined = v.get('title');
   let body: string;
+  let updatedAt: string | undefined;
   const bodyFile = v.get('body-file');
   if (bodyFile !== undefined) {
     body = await readFile(bodyFile, 'utf8');
@@ -267,8 +272,9 @@ async function runSync(): Promise<number> {
     });
     title = title ?? fetched.title;
     body = fetched.body;
+    updatedAt = fetched.updatedAt;
   }
-  const result = await syncProofFile({ dir, issue, title, body, write: !check });
+  const result = await syncProofFile({ dir, issue, title, body, write: !check, issueUpdatedAt: updatedAt });
   const { lines, warnings } = describeSync(issue, result, !check);
   for (const l of lines) console.log(l);
   for (const w of warnings) console.error(w);
@@ -421,6 +427,8 @@ async function main(): Promise<number> {
   if (cmd === 'verify') return runVerify();
   if (cmd === 'init') return runInitCmd();
   if (cmd === 'doctor') return runDoctorCmd();
+  if (cmd === 'report') return runReportCommand(args.slice(1));
+  if (cmd === 'attestation') return runAttestationCommand(args.slice(1));
   console.error(`Unknown command "${cmd}". ${USAGE}`);
   return 2;
 }
