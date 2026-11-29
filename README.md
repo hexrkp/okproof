@@ -15,6 +15,10 @@
 > Browser agents act. Test frameworks run. CI reports. **okproof proves.**
 > [Why okproof](WHY.md) · [Project](#project) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
+okproof checks a pull request against the acceptance criteria in its issue and fails the merge check until each one is backed by a passing test. It is for teams that let coding agents (or people) open pull requests and want evidence, not a claim, that the work does what the issue asked.
+
+Docs: [rudr19.github.io/okproof](https://rudr19.github.io/okproof/)
+
 "Proves" is the promise; here is exactly what is checked. okproof compares a
 pull request with the acceptance criteria in its issue. The criteria go in a
 proof file in the repo. Tests claim criteria by tag. The run ends with a ledger
@@ -827,6 +831,10 @@ versions may break APIs, and the [changelog](CHANGELOG.md) says how.
 **Releases.** Cut from `main` by the release workflow only, each npm version
 with a provenance attestation linking it to the commit and workflow run. Builds
 from anywhere else are not official releases. See [RELEASING.md](RELEASING.md).
+
+## Cite
+
+If okproof helps your research or writing, cite it with the metadata in [CITATION.cff](CITATION.cff); GitHub shows a "Cite this repository" button from it.
 
 ## License
 

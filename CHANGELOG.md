@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Docs site, CITATION.cff, llms.txt, discoverability kit: a GitHub Pages site built from the docs by `scripts/build-site.mjs` (no dependencies; `.github/workflows/pages.yml`), `CITATION.cff`, `llms.txt` and `llms-full.txt` (`npm run llms`), more accurate npm `keywords` and `homepage`, a clearer skill description, and maintainer checklists in `docs/discoverability/`.
+
 ## [0.3.0] - 2026-11-25
 
 ### Added

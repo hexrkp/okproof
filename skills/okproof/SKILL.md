@@ -1,6 +1,6 @@
 ---
 name: okproof
-description: Use before telling the user a coding task is done, whenever the repo has an .okproof/ folder of proof files. Checks the task's acceptance criteria are proven by passing tests.
+description: Use before telling the user a coding task is done, whenever the repo has an .okproof/ folder of proof files. Checks that each acceptance criterion for the task is backed by a passing test tagged to it, and lists what is still unproven. Also use when asked to verify acceptance criteria, check the definition of done, or write tests for a criterion in .okproof/. Does not run tests itself.
 ---
 
 # okproof: the definition of done
