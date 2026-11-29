@@ -43,6 +43,7 @@ import { runDiffCommand, runRevertCommand } from './techcli.js';
 import { DEFAULT_MIN_LEVEL, parseLevel, type EvidenceLevel } from './evidence.js';
 import { repoFromRemote, runDoctor } from './doctor.js';
 import { spawnSync } from 'node:child_process';
+import { assessRun } from './build-identity.js';
 
 const USAGE = 'Usage: okproof check [dir] [--issue-body <file> [--issue N]] | okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--check] [dir] | okproof ingest <junit.xml|ctrf.json> [dir] [--format junit|ctrf] [--lint [path|glob]] | okproof gate [dir] [--results <junit.xml|ctrf.json> [--format junit|ctrf]] [--require-issues 142,143] [--allow-empty] [--lint [path|glob]] | okproof lint [--tests <path|glob>] [--strict-relevance] [--max-claims N] [dir] | okproof init [--issue N --title T] [--runner playwright|junit|ctrf|vitest|jest|pytest] [--agents] [--workflow] [--yes] | okproof diff --base <ref> --test "<command>" --results <file> [--format junit|ctrf] [--timeout s] [--allow-preexisting] [dir] | okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [dir] | okproof doctor [--repo owner/name] [--dir .okproof] [--check <job name>] [--no-network] | okproof mcp | okproof verify --url <baseUrl> [--probes-only | --no-probes] [--wait-until load|domcontentloaded|networkidle] [--max-steps n] [--budget-tokens n] [--model id] [options]. Any command that builds or checks ledgers also takes --min-level E0..E4 (default E2); ingest and gate --results take --proof-matches-base';
 const argv = process.argv.slice(2);
@@ -76,6 +77,13 @@ for (let i = 0; i < argv.length; i++) {
   else if (argv[i] === '--min-level') minLevelFlag = argv[++i];
   else if (argv[i].startsWith('--min-level=')) minLevelFlag = argv[i].slice('--min-level='.length);
   else if (argv[i] === '--proof-matches-base') proofMatchesBase = true;
+  // Build identity and completeness (see build-identity.ts): flags set the env the library reads.
+  else if (argv[i] === '--expect-commit') process.env.OKPROOF_EXPECT_COMMIT = argv[++i] ?? '';
+  else if (argv[i].startsWith('--expect-commit=')) process.env.OKPROOF_EXPECT_COMMIT = argv[i].slice('--expect-commit='.length);
+  else if (argv[i] === '--expect-url') process.env.OKPROOF_EXPECT_URL = argv[++i] ?? '';
+  else if (argv[i].startsWith('--expect-url=')) process.env.OKPROOF_EXPECT_URL = argv[i].slice('--expect-url='.length);
+  else if (argv[i] === '--baseline') process.env.OKPROOF_BASELINE = argv[++i] ?? '';
+  else if (argv[i].startsWith('--baseline=')) process.env.OKPROOF_BASELINE = argv[i].slice('--baseline='.length);
   else if (argv[i] === '--tests') tests = argv[++i];
   else if (argv[i].startsWith('--tests=')) tests = argv[i].slice('--tests='.length);
   else if (argv[i] === '--format') format = argv[++i];
@@ -400,6 +408,7 @@ async function main(): Promise<number> {
       resultsSha256: sha256Hex(text),
       minLevel: minLevel(),
       proofMatchesBase,
+      run: await assessRun(text, file, format),
     });
     for (const line of lines) console.log(line);
     return lintFailed ? 1 : 0;

@@ -57,7 +57,7 @@ export function decodeEntities(s: string): string {
   return parts.join('');
 }
 
-interface Tag {
+export interface Tag {
   /** Local name, lowercased (namespace prefix removed). */
   name: string;
   attrs: Record<string, string>;
@@ -70,7 +70,7 @@ interface Tag {
  * after it, or undefined when the text there is not a well-formed tag (the
  * caller then treats the "<" as text).
  */
-function readTag(xml: string, i: number): { tag: Tag; next: number } | undefined {
+export function readTag(xml: string, i: number): { tag: Tag; next: number } | undefined {
   const n = xml.length;
   let j = i + 1;
   const closing = xml.charCodeAt(j) === 47;
@@ -115,7 +115,7 @@ function readTag(xml: string, i: number): { tag: Tag; next: number } | undefined
 }
 
 /** Index after a DOCTYPE or other "<!..." declaration, honouring quotes and an internal [subset]. */
-function skipDeclaration(xml: string, i: number): number {
+export function skipDeclaration(xml: string, i: number): number {
   const n = xml.length;
   let depth = 0;
   let quote = 0;

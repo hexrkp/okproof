@@ -151,7 +151,7 @@ function mergeLedger(proof: ProofFile, ledger: Ledger | undefined): Row[] {
   return proof.criteria.map((c) => {
     const found = ledger?.entries?.find((e) => e.id === c.id);
     const verdict: Verdict =
-      found && (found.verdict === 'met' || found.verdict === 'failed' || found.verdict === 'unproven' || found.verdict === 'insufficient') ? found.verdict : 'untested';
+      found && (found.verdict === 'met' || found.verdict === 'failed' || found.verdict === 'unproven' || found.verdict === 'insufficient' || found.verdict === 'partial' || found.verdict === 'wrong-build') ? found.verdict : 'untested';
     // The proof line sets the requirement; a ledger's own "required" is only what it was built with.
     const required = requiredLevel(c, asLevel(found?.required) ?? DEFAULT_MIN_LEVEL);
     return { entry: { id: c.id, text: c.text, verdict, tests: found?.tests ?? [], weak: found?.weak, level: asLevel(found?.level) ?? (found ? undefined : 0), required, gaps: Array.isArray(found?.gaps) ? found.gaps : undefined } };
@@ -242,6 +242,10 @@ const okproof_status: ToolDefinition = {
           const why =
             e.verdict === 'failed'
               ? 'a tagged test failed; fix the code (not the criterion) and re-run'
+              : e.verdict === 'wrong-build'
+                ? 'the results were recorded against a different build than the one expected; re-run the tests on the build under review'
+                : e.verdict === 'partial'
+                  ? 'the test run looks incomplete (missing testcases or an abort marker); re-run the whole suite'
               : e.verdict === 'unproven'
                 ? `add a real assertion to ${weakNames}: it passed but asserted nothing, and silence is not proof`
                 : 'no passing test claims it; write one and tag its title';

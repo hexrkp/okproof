@@ -7,6 +7,7 @@ import { parseProof, type ProofFile } from './proof.js';
 import type { Ledger } from './ledger.js';
 import { criteriaHash, readVerifyFile } from './verify/ledger.js';
 import { techniqueFindings } from './techniques.js';
+import { ledgerBuildProblem, resolveExpectation, verifyUrlProblem, type BuildExpectation } from './build-identity.js';
 import { DEFAULT_MIN_LEVEL, effectiveLevel, requiredLevel, shortfall, type EvidenceLevel } from './evidence.js';
 
 export interface GateOptions {
@@ -24,6 +25,8 @@ export interface GateOptions {
   allowUncovered?: boolean;
   /** Evidence level required of a criterion whose proof line names none. Default E2. */
   minLevel?: EvidenceLevel;
+  /** The build the tests must have run against (default: OKPROOF_EXPECT_COMMIT / OKPROOF_EXPECT_URL). */
+  expect?: BuildExpectation;
 }
 
 export interface GateResult {
@@ -157,6 +160,11 @@ export async function evaluateGate(dir: string, options: GateOptions = {}): Prom
       problems.push(stale);
       continue;
     }
+    const expectation = options.expect ?? resolveExpectation();
+    const wrongBuild = ledgerBuildProblem(proof.issue, ledger, expectation);
+    if (wrongBuild) problems.push(wrongBuild);
+    const urlProblem = await verifyUrlProblem(dir, proof.issue, expectation);
+    if (urlProblem) problems.push(urlProblem);
     // Verdict from the entries themselves, in the proof file's order.
     const entries = new Map(ledger.entries.map((e) => [e.id, e]));
     // The proof file sets the required level, never the ledger. Only a ledger rebuilt in this job
@@ -176,6 +184,10 @@ export async function evaluateGate(dir: string, options: GateOptions = {}): Prom
           problems.push(`#${proof.issue} criterion ${c.id} has E${level} evidence but requires E${required}: ${shortfall(c.id, e, level, required)}. ${c.text}`);
         } else if (e?.verdict === 'unproven') {
           problems.push(`#${proof.issue} criterion ${c.id} is UNPROVEN (no assertions): add a real assertion to ${(e.weak ?? []).join(', ') || 'its tagged tests'}. ${c.text}`);
+        } else if (e?.verdict === 'wrong-build') {
+          if (!wrongBuild) problems.push(`#${proof.issue} criterion ${c.id} is wrong-build: tested a different build. ${(e as { reason?: string }).reason ?? ''} ${c.text}`.replace(/ +/g, ' '));
+        } else if (e?.verdict === 'partial') {
+          problems.push(`#${proof.issue} criterion ${c.id} is partial: the test run looks incomplete, so nothing covers it. ${(e as { reason?: string }).reason ?? ''} ${c.text}`.replace(/ +/g, ' '));
         } else {
           problems.push(`#${proof.issue} criterion ${c.id} is ${e?.verdict ?? 'untested'}: ${c.text}`);
         }

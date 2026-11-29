@@ -16,6 +16,7 @@ import { readResultsFile } from './results-file.js';
 import { lintOutcomes } from './lint.js';
 import { parseProof } from './proof.js';
 import { applyVerifyFile, readVerifyFile } from './verify/ledger.js';
+import { assessRun } from './build-identity.js';
 import { readAdversarial, type EvidenceLevel } from './evidence.js';
 
 export type ResultsFormat = 'junit' | 'ctrf';
@@ -64,6 +65,7 @@ export async function ledgersFromResults(
     if (!l.ok) throw new Error('okproof lint: a tagged test is possibly unrelated to its criterion, or claims too many criteria (--strict-relevance).');
   }
   const results_sha256 = sha256Hex(text);
+  const run = await assessRun(text, resultsFile, opts.format);
   const ledgers: Ledger[] = [];
   for (const name of await proofNames(dir)) {
     const source = await readFile(join(dir, name), 'utf8');
@@ -79,6 +81,7 @@ export async function ledgersFromResults(
       minLevel: opts.minLevel,
       adversarial: await readAdversarial(dir, proof),
       ci: { resultsBound: true, proofMatchesBase: opts.proofMatchesBase === true },
+      run,
     });
     let ledger: Ledger = { ...built, results_sha256, proof_sha256: sha256Hex(source) };
     // A confirmed verifier refutation can only make a criterion fail, never pass.
