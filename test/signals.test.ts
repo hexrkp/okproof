@@ -47,7 +47,7 @@ test('junit: a flaky testcase is never met in the ledger', () => {
   const proof = parseProof('## #1 Flaky\n- [ ] Works\n');
   const outcomes = parseJUnit(wrap('<flakyFailure message="m"/>'));
   const l = buildLedger(proof, [{ ...outcomes[0]!, assertions: 3 }]);
-  assert.equal(l.entries[0]!.verdict, 'failed');
+  assert.equal(l.entries[0]!.verdict, 'flaky');
   assert.equal(l.proven, false);
 });
 

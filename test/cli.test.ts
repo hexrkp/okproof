@@ -33,7 +33,8 @@ test('ingest publishes the job summary in GitHub Actions by default', async () =
 test('OKPROOF_NO_COMMENT=1 skips GitHub publishing but still writes the ledger', async () => {
   const { r, written, ledger } = await ingest({ OKPROOF_NO_COMMENT: '1' });
   assert.equal(r.status, 0);
-  assert.equal(written, '');
+  // The job summary is still written; only the pull request comment is skipped.
+  assert.match(written, /Does the thing/);
   assert.match(r.stdout, /1\/1 criteria met, proven/);
   assert.equal(JSON.parse(ledger).proven, true);
 });

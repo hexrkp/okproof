@@ -19,10 +19,10 @@ test('parses JUnit testcases with pass, failure, error and skip', () => {
     <testcase name="later"><skipped/></testcase>
   </testsuite></testsuites>`;
   assert.deepEqual(parseJUnit(xml), [
-    { title: 'heading [okproof:900.1]', status: 'passed', evidence: 'passed in 1.3s (home)' },
-    { title: 'skip & jump [okproof:900.2]', status: 'failed', evidence: 'failed in 0.5s' },
-    { title: 'err', status: 'failed', evidence: 'failed' },
-    { title: 'later', status: 'skipped', evidence: 'skipped' },
+    { title: 'heading [okproof:900.1]', status: 'passed', evidence: 'passed in 1.3s (home)', classname: 'home', suite: 's' },
+    { title: 'skip & jump [okproof:900.2]', status: 'failed', evidence: 'failed in 0.5s', suite: 's' },
+    { title: 'err', status: 'failed', evidence: 'failed', suite: 's' },
+    { title: 'later', status: 'skipped', evidence: 'skipped', suite: 's' },
   ]);
 });
 
@@ -58,7 +58,7 @@ test('Playwright reporter: a pass after a retry is flaky, traces become evidence
   const ledger = JSON.parse(await readFile(join(dir, 'ledger-900.json'), 'utf8'));
   assert.equal(ledger.entries[0].verdict, 'met');
   assert.equal(ledger.entries[0].tests[0].evidence, 'passed in 1.2s');
-  assert.equal(ledger.entries[1].verdict, 'failed', 'flaky never counts as proven');
+  assert.equal(ledger.entries[1].verdict, 'flaky', 'flaky never counts as proven');
   assert.equal(ledger.entries[1].tests[0].evidence, 'test-results/skip/trace.zip');
   assert.equal(r.printsToStdio(), false);
 });
