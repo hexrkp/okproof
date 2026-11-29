@@ -113,7 +113,7 @@ test('MCP: okproof_criteria shows stable tags and okproof_add_criterion reports 
     await mkdir(join(cwd, '.okproof'));
     await writeFile(join(cwd, '.okproof', '142.md'), PROOF);
     const call = async (name: string, args: Record<string, unknown>) => (await runTool(tools.find((t) => t.name === name)!, args, { cwd })).content[0].text;
-    assert.match(await call('okproof_criteria', { issue: '142' }), /\[okproof:142\.login\] A user can sign in/);
+    assert.match(await call('okproof_criteria', { issue: '142' }), /\[okproof:142\.login\] "A user can sign in"/);
     assert.match(await call('okproof_add_criterion', { issue: '142', text: '{#export} Export works' }), /Added criterion 142\.export /);
     assert.match(await call('okproof_add_criterion', { issue: '142', text: 'Another' }), /Added criterion 142\.5 /);
   } finally {
