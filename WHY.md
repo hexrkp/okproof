@@ -37,7 +37,7 @@ and it works on top of all of them.
 | E1 | A test tagged to the criterion passed | shipped (`met` requires at least this) |
 | E2 | The passing test makes a real, relevant assertion | partly shipped: zero-assertion tests are `unproven` and `lint` flags them; relevance is not judged |
 | E3 | Survived adversarial attack | partly shipped: the optional verifier plus model-free replay; the Anthropic adapter is untested against the live API |
-| E4 | Verified in CI from the base branch, with a signed ledger | **roadmap, not built**: ledgers are unsigned today |
+| E4 | Verified in CI from the base branch | **shipped** (`gate --results`); an optional Sigstore attestation of the ledgers is the Action's `attest: true` |
 
 The ledger does not yet print a level per criterion; levels are the model the
 roadmap builds toward.
@@ -86,10 +86,11 @@ do what the issue asked for, and what is the evidence?"**
    adapter has **not been tested against the live API**; the replay, detectors
    and agent loop are tested against a scripted fake model.
 
-Ledgers are plain JSON in your repo. They are **not signed**: anyone with write
-access can hand-write one, and the gate only checks that ledger ids and text
-match the proof file. Signed ledgers and a hosted proof page are
-[roadmap](README.md#project), not shipped.
+Ledgers are plain JSON in your repo. Committed ledgers are **not signed**: anyone
+with write access can hand-write one, and the gate only checks that ledger ids and
+text match the proof file. The Action can sign the ledgers it builds in CI
+(`attest: true`); that proves which workflow wrote them, not that the criteria
+were met. A hosted proof page is [roadmap](README.md#project), not shipped.
 
 ## The gaps okproof addresses
 
@@ -100,7 +101,7 @@ match the proof file. Signed ledgers and a hosted proof page are
 | **Silence counts as success** | Skipped, missing or flaky tests still look green | Untested, flaky and assertion-less never count as met; the gate blocks |
 | **The author grades itself** | The agent that wrote the code wrote the tests | An optional independent verifier tries to refute each criterion |
 | **AI checks vanish** | PR-time AI reviews run once and leave nothing behind | Verifier findings that reproduce are saved as model-free repro scripts you can replay for free |
-| **No durable record** | Results live in CI logs that expire | Ledgers are files in the repo (unsigned today; signed ledgers are roadmap) |
+| **No durable record** | Results live in CI logs that expire | Ledgers are files in the repo (unsigned in the repo; the Action can attest the ones it builds in CI) |
 | **Lock-in** | Tests live inside a vendor's platform | Plain files, any runner, zero runtime dependencies |
 
 ## Principles

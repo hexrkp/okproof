@@ -26,8 +26,9 @@ heuristic (see [Weak and unrelated tests](#weak-and-unrelated-tests)): it
 catches the common empty and trivial assertions, not every way to fool a test.
 Untested, flaky and assertion-less tests never count. If you run the optional
 verifier, a bug it finds counts only when it reproduces on a model-free replay.
-okproof does not judge whether a test is a *good* test, and ledgers are not
-signed (see [Project](#project)).
+okproof does not judge whether a test is a *good* test, and committed ledgers are
+not signed. The Action can sign the ledgers it builds in CI (`attest: true`, see
+[Signed ledgers](#signed-ledgers)); that proves which workflow wrote them, not that the tests are good.
 
 okproof doesn't run your tests. It works with **Playwright Test** directly, and
 with **any runner that writes JUnit XML**: Jest, Vitest, pytest, JUnit,
@@ -59,7 +60,7 @@ okproof is an auditor that tries to **disprove** "done", not to confirm it.
 1. **The criterion is the unit, not the test.** Verdicts are per acceptance criterion.
 2. **Silence counts against you.** Untested, flaky, assertion-less or untagged tests are not met.
 3. **The auditor is never the author.** An independent verifier attacks; only model-free replay-confirmed bugs count.
-4. **Graded evidence, not pass/fail.** Planned Evidence Levels: E0 claimed, E1 tagged test passed, E2 real relevant assertion, E3 survived adversarial attack (partly shipped), E4 verified in CI from the base branch with a signed ledger (roadmap, not built).
+4. **Graded evidence, not pass/fail.** Planned Evidence Levels: E0 claimed, E1 tagged test passed, E2 real relevant assertion, E3 survived adversarial attack (partly shipped), E4 verified in CI from the base branch (shipped; see Evidence levels). An optional Sigstore attestation of the ledgers is separate: see [Signed ledgers](#signed-ledgers).
 5. **Neutral across vendors.** It audits runs from any agent or runner through open JUnit and CTRF formats.
 
 ## Works with
@@ -72,7 +73,7 @@ Write JUnit XML (or CTRF JSON), then `npx okproof ingest <file>`.
 | Vitest | `npx vitest run --reporter=junit --outputFile=junit.xml` | `npx okproof ingest junit.xml` |
 | Jest | `npx jest --reporters=default --reporters=jest-junit` (needs `jest-junit`) | `npx okproof ingest junit.xml` |
 | pytest | `python -m pytest --junitxml=junit.xml` | `npx okproof ingest junit.xml` |
-| Cypress | `npx cypress run --reporter junit --reporter-options mochaFile=junit.xml` | `npx okproof ingest junit.xml` |
+| Cypress | `npx cypress run --reporter junit --reporter-options "mochaFile=cypress/results/junit-[hash].xml"` (Cypress writes one file per spec; a fixed name such as `junit.xml` is overwritten by each spec, so only the last spec would count) | merge the files into one JUnit file (concatenate the `<testsuite>` elements under one `<testsuites>`), or use a CTRF reporter, then `npx okproof ingest junit.xml`. This release ingests one results file |
 | Go | `gotestsum --junitfile junit.xml ./...` (needs gotestsum) | `npx okproof ingest junit.xml` |
 | Anything with CTRF | a CTRF reporter writing `ctrf-report.json` | `npx okproof ingest ctrf-report.json` |
 
@@ -619,6 +620,62 @@ is unreachable, the job fails: it never falls back to a source build. There is n
 Set `runtime: source` only for a ref that is not a release (a fork, a branch under
 test, this repository's own self-test); it runs `npm ci` and `tsc` as before.
 
+### Signed ledgers
+
+Set `attest: true` and give the job `id-token: write` and `attestations: write`:
+
+```yaml
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: rudr19/okproof@<full commit sha> # v0.3.0
+        with:
+          results: junit.xml
+          attest: true
+```
+
+After the gate, the Action writes an in-toto Statement (`okproof-attestation.statement.json`) and
+its predicate (type `https://okproof.dev/attestation/ledger/v1`) next to the ledgers, and signs them
+with `actions/attest` (Sigstore, keyless, GitHub OIDC). The subjects are the ledger files by sha256
+(the Statement also lists the git commit); the predicate holds the result (`proven` or
+`not-proven`), every criterion's verdict and level, the commit and the run URL. A job without
+OIDC, and any pull request from a fork, skips signing with a notice and the gate is unaffected.
+(The attestation action's own README also lists `artifact-metadata: write`; that is for storage
+records of container images and is not needed here.)
+
+Verify a ledger you downloaded from the run's `okproof-ledgers` artifact:
+
+```sh
+npx okproof attestation verify ledger-142.json --repo owner/name
+# or directly:
+gh attestation verify ledger-142.json --repo owner/name --predicate-type https://okproof.dev/attestation/ledger/v1
+```
+
+**What a valid attestation proves, and what it does not.** It proves that a workflow in that
+repository produced exactly these ledger bytes. It does **not** prove the criteria were met: a
+failed gate is signed too, with `result: not-proven`. `okproof attestation verify` exits 0 only when
+the signature verifies, the predicate lists the file's digest and the result is `proven`; a deploy
+step that wants the evidence should require the same. It also does not say the tests are good
+tests, and a checkout that is not the signing workflow's run is not covered.
+
+### Ledger artifact and report
+
+By default (`upload-ledgers: true`) every run, including a failed gate, uploads the ledger JSON files
+and a static `okproof-report.html` as the `okproof-ledgers` artifact (set `artifact-name` when you
+call the action more than once per workflow run, such as a matrix). A failed upload never fails the
+job. Build a report yourself from one or more ledgers, oldest first, for a history per issue:
+
+```sh
+npx okproof report --out report.html run1/ledger-142.json run2/ledger-142.json
+npx okproof report .okproof        # every ledger-*.json in a folder
+```
+
+The report is one file: inline CSS, no script, no external asset, a CSP that allows nothing else,
+and every criterion text and test title escaped. It shows per issue the verdict counts, flaky test
+results and each criterion's tests, and re-judges nothing.
+
 ### Fork pull requests
 
 Use the `pull_request` trigger. On a pull request from a fork GitHub gives the job a
@@ -848,7 +905,7 @@ issue to argue for a change.
 - Later, **not built yet**: **Revert check** (temporarily undo the PR's code
   change and re-run the tagged tests; if they still pass, the test doesn't cover
   the change), "Harden" (commit passing verifier runs as tests
-  linked to criteria), **signed ledgers** (GitHub OIDC), a **hosted proof page**
+  linked to criteria), a **hosted proof page**
   with history, and Firefox and WebKit in the driver.
 
 **Non-goals.** Replacing your test runner or browser library, a browser-agent
