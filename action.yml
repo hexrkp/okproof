@@ -187,6 +187,14 @@ runs:
         DIR: ${{ inputs.dir }}
       run: node "$GITHUB_ACTION_PATH/dist/src/cli.js" check "$DIR"
 
+    - name: Check proof files against the brief
+      if: inputs.brief != ''
+      shell: bash
+      env:
+        BRIEF: ${{ inputs.brief }}
+        DIR: ${{ inputs.dir }}
+      run: node "$GITHUB_ACTION_PATH/dist/src/cli.js" brief-check "$BRIEF" "$DIR"
+
     - name: Compare proof folder with the base branch
       id: base
       shell: bash
