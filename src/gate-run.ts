@@ -7,7 +7,7 @@ import { buildCheckOutput, proofLocations, publishCheck, repoPath, type CheckGro
 import { runUrl, type RunEnv } from './comment.js';
 import { danglingTags, danglingWarnings, knownCriterionIds } from './dangling.js';
 import type { EvidenceLevel } from './evidence.js';
-import { evaluateGate } from './gate.js';
+import { evaluateGate, readReplays, type ReplayResults } from './gate.js';
 import type { Ledger } from './ledger.js';
 import { loadResults, type LoadedResults } from './results-merge.js';
 import type { TagScope } from './tag-scope.js';
@@ -114,6 +114,16 @@ export async function runGate(list: string[], opts: RunGateOptions): Promise<num
     }
   }
 
+  let replays: ReplayResults | undefined;
+  if (a.replays !== undefined) {
+    try {
+      replays = await readReplays(a.replays);
+    } catch (e) {
+      console.error((e as Error).message);
+      return 2;
+    }
+  }
+
   const results: DirResult[] = [];
   const groups: CheckGroup[] = [];
   const extraProblems: string[] = [...dupes];
@@ -147,7 +157,7 @@ export async function runGate(list: string[], opts: RunGateOptions): Promise<num
         return 2;
       }
     }
-    const result = await evaluateGate(dir, { allowEmpty: a.allowEmpty, requireVerify: a.requireVerify, ledgers, allowPreexisting: a.allowPreexisting, allowUncovered: a.allowUncovered, minLevel: opts.minLevel });
+    const result = await evaluateGate(dir, { allowEmpty: a.allowEmpty, requireVerify: a.requireVerify, ledgers, allowPreexisting: a.allowPreexisting, allowUncovered: a.allowUncovered, minLevel: opts.minLevel, replays, requireReplays: a.requireReplays });
     const names = await proofNameProblems(dir);
     results.push({ dir, ok: result.ok && names.length === 0, problems: [...result.problems, ...names], notes: result.notes, ...(ledgers ? { ledgers } : {}) });
     group.ledgers = ledgers ?? (await committedLedgers(dir));
@@ -222,7 +232,7 @@ export async function runGate(list: string[], opts: RunGateOptions): Promise<num
 }
 
 /** Issue numbers that have a proof file named for them in any of the folders. */
-async function presentIssues(dirs: string[]): Promise<Set<string>> {
+export async function presentIssues(dirs: string[]): Promise<Set<string>> {
   const have = new Set<string>();
   for (const dir of dirs) {
     try {

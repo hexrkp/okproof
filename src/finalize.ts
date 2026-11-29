@@ -2,11 +2,13 @@
 // publish them. Every adapter (Playwright, JUnit, ...) ends here.
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { parseProof } from './proof.js';
 import { buildLedger, renderLedgerMarkdown, type Ledger, type TestOutcome } from './ledger.js';
 import { publishToGitHub } from './github.js';
 import { evaluateGate } from './gate.js';
 import { sha256Hex } from './trust.js';
+import { runIdentity } from './run-identity.js';
 import { applyVerifyFile, criteriaHash, readVerifyFile } from './verify/ledger.js';
 import { applyTechniques } from './techniques.js';
 import { readAdversarial, type EvidenceLevel } from './evidence.js';
@@ -31,6 +33,8 @@ export interface FinalizeOptions {
   proofMatchesBase?: boolean;
   /** Which results files were read and where the run came from; written into each ledger. */
   ledgerExtra?: Pick<Ledger, 'results' | 'run'>;
+  /** Issues the pull request links; each needs a proof file or the comment says "not proven" (same verdict as okproof gate). */
+  requireIssues?: string[];
 }
 
 export interface FinalizeResult {
@@ -52,7 +56,7 @@ export async function finalize(outcomes: TestOutcome[], options: FinalizeOptions
     const proof = parseProof(proofText);
     const adversarial = await readAdversarial(dir, proof);
     const ci = { resultsBound: options.resultsSha256 !== undefined, proofMatchesBase: options.proofMatchesBase === true };
-    let ledger: Ledger = { ...buildLedger(proof, outcomes, { strictAssertions: strict, minLevel: options.minLevel, adversarial, ci }), ...(options.resultsSha256 ? { results_sha256: options.resultsSha256 } : {}), proof_sha256: sha256Hex(proofText), ...(options.ledgerExtra ?? {}) };
+    let ledger: Ledger = { ...buildLedger(proof, outcomes, { strictAssertions: strict, minLevel: options.minLevel, adversarial, ci }), ...(options.resultsSha256 ? { results_sha256: options.resultsSha256 } : {}), proof_sha256: sha256Hex(proofText), run: runIdentity(), ...(options.ledgerExtra ?? {}) };
     // A criterion the verifier refuted (and replay confirmed) fails regardless of tests.
     const verified = await readVerifyFile(dir, ledger.issue);
     if (verified && verified.criteriaHash === criteriaHash(proof)) ledger = applyVerifyFile(ledger, verified);
@@ -69,7 +73,7 @@ export async function finalize(outcomes: TestOutcome[], options: FinalizeOptions
     lines.push(`okproof #${ledger.issue}: ${met}/${ledger.entries.length} criteria met${weakNote}${levelNote}, ${ledger.proven ? 'proven' : 'not proven'}`);
   }
   if (options.github !== false && ledgers.length > 0) {
-    const published = await publishToGitHub(ledgers, undefined, undefined, await evaluateGate(dir, { issue: options.issue, ledgers, minLevel: options.minLevel }));
+    const published = await publishToGitHub(ledgers, undefined, undefined, await evaluateGate(dir, { issue: options.issue, ledgers, minLevel: options.minLevel, checkNames: true, requireIssues: options.requireIssues }));
     if (published.comment !== 'skipped') lines.push(`okproof: pull request comment ${published.comment}`);
     else if (published.reason !== 'not running in GitHub Actions') lines.push(`okproof: no PR comment (${published.reason})`);
   }

@@ -29,7 +29,7 @@
 // okproof report [--out file.html] <ledger.json|dir>...   one static HTML report from ledger files (history when several)
 // okproof attestation verify <ledger.json> --repo owner/name   check a signed ledger with gh attestation verify
 // okproof mcp                       serve okproof to coding agents over MCP (stdio)
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseProof, compareToIssueBody } from './proof.js';
 import { fetchIssue, syncProofFile, describeSync } from './sync.js';
@@ -40,8 +40,10 @@ import { runExplain } from './explain.js';
 import { renderSuggestions, suggestTests } from './suggest.js';
 import { parseTagScope, type TagScope } from './tag-scope.js';
 import { proofDirs, takeValues } from './args.js';
+import { parseIssueList } from './gate.js';
 import { AnthropicModel, MISSING_KEY_MESSAGE, type Effort } from './verify/model.js';
-import { replayOnly, verify } from './verify/run.js';
+import { parseConfirm, planVerify, DEFAULT_CONFIRM, replayOnly, verify, type Confirm } from './verify/run.js';
+import { setReadOnlyDefault } from './verify/actions.js';
 import { DEFAULT_BUDGET_TOKENS } from './verify/agent.js';
 import { runProbesCli } from './verify/probe-cli.js';
 import { WAIT_UNTIL_VALUES, type WaitUntil } from './driver/index.js';
@@ -56,7 +58,7 @@ import { spawnSync } from 'node:child_process';
 import { runReportCommand } from './report.js';
 import { runAttestationCommand } from './attestation.js';
 
-const USAGE = 'Usage: okproof check [dir] [--dir d]... [--json] [--issue-body <file> [--issue N]] | okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--check] [dir] | okproof ingest <junit.xml|ctrf.json|glob> [dir] | --results <file|glob>... [--dir d]... [--format junit|ctrf] [--lint [path|glob]] [--allow-quarantined] [--tag-scope suite] | okproof gate [dir] [--results <junit.xml|ctrf.json> [--format junit|ctrf]] [--require-issues 142,143] [--allow-empty] [--lint [path|glob]] [--json] [--allow-quarantined] [--checks] | okproof lint [--tests <path|glob>] [--strict-relevance] [--max-claims N] [--json] [dir] | okproof explain <id> [--results <file|glob>...] [--json] | okproof suggest [--results <file|glob>...] [--tests <path>] [--json] | okproof init [--issue N --title T] [--runner playwright|junit|ctrf|vitest|jest|pytest] [--agents] [--workflow] [--yes] | okproof diff --base <ref> --test "<command>" --results <file> [--format junit|ctrf] [--timeout s] [--allow-preexisting] [dir] | okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [dir] | okproof doctor [--repo owner/name] [--dir .okproof] [--check <job name>] [--no-network] | okproof report [--out file.html] <ledger.json|dir>... | okproof attestation verify <ledger.json> --repo owner/name | okproof mcp | okproof verify --url <baseUrl> [--probes-only | --no-probes] [--wait-until load|domcontentloaded|networkidle] [--max-steps n] [--budget-tokens n] [--model id] [options]. Any command that builds or checks ledgers also takes --min-level E0..E4 (default E2); ingest and gate --results take --proof-matches-base';
+const USAGE = 'Usage: okproof check [dir] [--dir d]... [--json] [--issue-body <file> [--issue N]] | okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--check] [dir] | okproof ingest <junit.xml|ctrf.json|glob> [dir] | --results <file|glob>... [--dir d]... [--format junit|ctrf] [--lint [path|glob]] [--allow-quarantined] [--tag-scope suite] | okproof gate [dir] [--results <junit.xml|ctrf.json> [--format junit|ctrf]] [--require-issues 142,143] [--allow-empty] [--lint [path|glob]] [--json] [--allow-quarantined] [--checks] | okproof lint [--tests <path|glob>] [--strict-relevance] [--max-claims N] [--json] [dir] | okproof explain <id> [--results <file|glob>...] [--json] | okproof suggest [--results <file|glob>...] [--tests <path>] [--json] | okproof init [--issue N --title T] [--runner playwright|junit|ctrf|vitest|jest|pytest] [--agents] [--workflow] [--yes] | okproof diff --base <ref> --test "<command>" --results <file> [--format junit|ctrf] [--timeout s] [--allow-preexisting] [dir] | okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [dir] | okproof doctor [--repo owner/name] [--dir .okproof] [--check <job name>] [--no-network] | okproof report [--out file.html] <ledger.json|dir>... | okproof attestation verify <ledger.json> --repo owner/name | okproof mcp | okproof verify --url <baseUrl> [--probes-only | --no-probes] [--wait-until load|domcontentloaded|networkidle] [--max-steps n] [--budget-tokens n] [--model id] [--dry-run] [--read-only | --allow-destructive] [--confirm 2of3] [--concurrency n] [--check-links] [--replay-only [--json [file]]] [options]. okproof gate also takes --replays <file> and --require-replays. Any command that builds or checks ledgers also takes --min-level E0..E4 (default E2); ingest and gate --results take --proof-matches-base';
 const argv = process.argv.slice(2);
 const lintRequest = (): LintRequest | undefined => (lintFlag === undefined ? undefined : { ...(typeof lintFlag === 'string' ? { tests: lintFlag } : tests !== undefined ? { tests } : {}), strictRelevance, ...(maxClaims !== undefined ? { maxClaims } : {}) });
 let format: string | undefined;
@@ -73,8 +75,12 @@ let allowQuarantined = process.env.OKPROOF_ALLOW_QUARANTINED === '1';
 let checksFlag = process.env.OKPROOF_CHECKS === '1';
 let tagScopeFlag: string | undefined = process.env.OKPROOF_TAG_SCOPE || undefined;
 const args: string[] = [];
+let requireIssuesFlag: string | undefined = process.env.OKPROOF_REQUIRE_ISSUES || undefined;
 for (let i = 0; i < argv.length; i++) {
-  if (argv[i] === '--strict-assertions') strictAssertions = true;
+  // For ingest only: gate parses its own --require-issues.
+  if (argv[0] === 'ingest' && argv[i] === '--require-issues') requireIssuesFlag = argv[++i];
+  else if (argv[0] === 'ingest' && argv[i].startsWith('--require-issues=')) requireIssuesFlag = argv[i].slice('--require-issues='.length);
+  else if (argv[i] === '--strict-assertions') strictAssertions = true;
   else if (argv[i] === '--strict-relevance') strictRelevance = true;
   else if (argv[i] === '--max-claims' || argv[i].startsWith('--max-claims=')) {
     const raw = argv[i] === '--max-claims' ? argv[++i] : argv[i].slice('--max-claims='.length);
@@ -160,17 +166,52 @@ async function runVerify(): Promise<number> {
     }
     waitUntil = w as WaitUntil;
   }
+  let confirm: Confirm | undefined;
+  if (f.has('confirm')) {
+    try {
+      confirm = parseConfirm(str('confirm') ?? '');
+    } catch (e) {
+      console.error((e as Error).message);
+      return 2;
+    }
+  }
+  // Read-only is the default in CI: a verifier pointed at a shared environment must not delete or pay for anything.
+  const allowDestructive = f.get('allow-destructive') === true;
+  setReadOnlyDefault(!allowDestructive && (f.get('read-only') === true || (process.env.CI === 'true' && f.get('read-only') !== 'false')));
+  const concurrencyText = str('concurrency');
+  const concurrency = concurrencyText === undefined ? 1 : Number(concurrencyText);
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 8) {
+    console.error(`--concurrency needs a whole number from 1 to 8, got "${concurrencyText}". The default is 1.`);
+    return 2;
+  }
+  if (f.get('replay-only') !== true && typeof (globalThis as { WebSocket?: unknown }).WebSocket !== 'function' && f.get('dry-run') !== true) {
+    console.error(`okproof verify needs Node 22 or later (this is Node ${process.versions.node}); its browser driver uses the global WebSocket. okproof check, ingest, gate and lint run on Node 20.`);
+    return 2;
+  }
+  if (f.get('dry-run') === true) {
+    const budgetRaw = str('budget-tokens');
+    const budget = budgetRaw === undefined ? DEFAULT_BUDGET_TOKENS : Number(budgetRaw);
+    for (const l of await planVerify({ dir, issue, maxSteps: Number(str('max-steps') ?? 15), budgetTokens: Number.isInteger(budget) && budget >= 0 ? budget : DEFAULT_BUDGET_TOKENS, probes: f.get('no-probes') !== true, confirm: confirm ?? DEFAULT_CONFIRM })) console.log(l);
+    return 0;
+  }
   if (f.get('replay-only') === true) {
-    const results = await replayOnly({ dir, issue, baseUrl: url, chrome: process.env.OKPROOF_CHROME, waitUntil, ...auth });
+    const results = await replayOnly({ dir, issue, baseUrl: url, chrome: process.env.OKPROOF_CHROME, waitUntil, confirm, ...auth });
     if (results.length === 0) {
       console.error(`No repro files in ${dir}/repro. Run okproof verify first.`);
       return 2;
     }
     let reproduced = false;
+    const jsonFlag = f.get('json');
+    const say = jsonFlag === true ? (l: string) => console.error(l) : (l: string) => console.log(l);
     for (const r of results) {
-      console.log(`${r.criterionId}: ${r.reproduced ? 'BUG REPRODUCED' : 'not reproduced'}`);
-      for (const l of r.lines) console.log(`  ${l}`);
-      reproduced ||= r.reproduced;
+      say(`${r.criterionId}: ${r.refused ? 'REFUSED (repro leaves the app origin)' : r.reproduced ? 'BUG REPRODUCED' : 'not reproduced'}`);
+      for (const l of r.lines) say(`  ${l}`);
+      reproduced ||= r.reproduced || r.refused === true;
+    }
+    if (jsonFlag !== undefined) {
+      const payload = JSON.stringify({ at: new Date().toISOString(), results: results.map(({ file, sha256, criterionId, reproduced: rep, aborted, refused }) => ({ file, sha256, criterionId, reproduced: rep, ...(aborted ? { aborted } : {}), ...(refused ? { refused } : {}) })) }, null, 2);
+      if (typeof jsonFlag === 'string') await writeFile(jsonFlag, payload + '\n');
+      else process.stdout.write(payload + '\n');
     }
     return reproduced ? 1 : 0;
   }
@@ -185,8 +226,9 @@ async function runVerify(): Promise<number> {
     return 2;
   }
   const probesOnly = f.get('probes-only') === true;
+  if (concurrency > 1 && f.get('no-probes') !== true) console.error('note: --concurrency applies with --no-probes; the probe-first path runs criteria one at a time.');
   if (probesOnly || f.get('no-probes') !== true) {
-    return runProbesCli({ dir, issue, url, auth, waitUntil, mode: probesOnly ? 'only' : 'first', model: str('model'), effort: str('effort') as Effort | undefined, maxSteps: Number(str('max-steps') ?? 15), strictDetectors: f.has('strict-detectors'), budgetTokens });
+    return runProbesCli({ dir, issue, url, auth, waitUntil, mode: probesOnly ? 'only' : 'first', model: str('model'), effort: str('effort') as Effort | undefined, maxSteps: Number(str('max-steps') ?? 15), strictDetectors: f.has('strict-detectors'), budgetTokens, checkLinks: f.get('check-links') === true, confirm });
   }
   let model: AnthropicModel;
   try {
@@ -196,7 +238,7 @@ async function runVerify(): Promise<number> {
     console.error(message === MISSING_KEY_MESSAGE ? `${message}\nTo re-run saved repro scripts without a model, add --replay-only.` : message);
     return 2;
   }
-  const runs = await verify({ dir, issue, baseUrl: url, model, maxSteps: Number(str('max-steps') ?? 15), budgetTokens, strictDetectors: f.has('strict-detectors'), waitUntil, ...auth, log: (l) => console.log(l) });
+  const runs = await verify({ dir, issue, baseUrl: url, model, maxSteps: Number(str('max-steps') ?? 15), budgetTokens, strictDetectors: f.has('strict-detectors'), checkLinks: f.get('check-links') === true, confirm, concurrency, waitUntil, ...auth, log: (l) => console.log(l) });
   let refuted = false;
   for (const run of runs) {
     for (const r of run.results) {
@@ -364,6 +406,11 @@ function tagScope(): TagScope {
   return parseTagScope(tagScopeFlag);
 }
 
+/** Issues the pull request links (ingest --require-issues, or OKPROOF_REQUIRE_ISSUES from the Action). */
+function requireIssues(): string[] {
+  return requireIssuesFlag === undefined ? [] : parseIssueList(requireIssuesFlag);
+}
+
 async function main(): Promise<number> {
   if (cmd === 'check') {
     const dirFlags = takeValues(args.slice(1), 'dir');
@@ -431,6 +478,7 @@ async function main(): Promise<number> {
       minLevel: minLevel(),
       proofMatchesBase,
       tagScope: tagScope(),
+      requireIssues: requireIssues(),
       allowQuarantined,
       // The GitHub Action sets this when its `comment` input is false.
       noComment: process.env.OKPROOF_NO_COMMENT === '1',

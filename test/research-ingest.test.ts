@@ -9,7 +9,7 @@ import { buildLedger } from '../src/ledger.js';
 import { parseProof } from '../src/proof.js';
 import { parseJUnit } from '../src/junit.js';
 import { parseCTRF } from '../src/ctrf.js';
-import { expandResults, loadResults, mergeOutcomes, runIdentity } from '../src/results-merge.js';
+import { expandResults, loadResults, mergeOutcomes, runCommit, runIdentity, runTime } from '../src/results-merge.js';
 import { applyQuarantine, readQuarantine } from '../src/quarantine.js';
 import { applyTagScope } from '../src/tag-scope.js';
 import { danglingTags } from '../src/dangling.js';
@@ -65,7 +65,11 @@ test('Cypress per-spec [hash] files and Jest projects merge; the worst status wi
 
 test('run identity only records validated values', () => {
   const r = runIdentity({ GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2', GITHUB_SHA: 'a'.repeat(40) }, new Date(0));
-  assert.deepEqual(r, { id: '123.2', sha: 'a'.repeat(40), timestamp: '1970-01-01T00:00:00.000Z' });
+  // Both field sets are written: id/sha/timestamp and run_id/commit/at; readers accept either.
+  assert.deepEqual(r, { id: '123.2', run_id: '123', sha: 'a'.repeat(40), commit: 'a'.repeat(40), timestamp: '1970-01-01T00:00:00.000Z', at: '1970-01-01T00:00:00.000Z' });
+  assert.equal(runCommit({ sha: 'abc' }), 'abc');
+  assert.equal(runCommit({ commit: 'def', sha: 'abc' }), 'def');
+  assert.equal(runTime({ timestamp: 'T' }), 'T');
   assert.equal(runIdentity({ GITHUB_RUN_ID: 'x;rm', GITHUB_SHA: 'zz' }).id, undefined);
 });
 

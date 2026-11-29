@@ -22,6 +22,26 @@ All notable changes are listed here. The format follows
 - A criterion whose tests passed only on retry is now `flaky` instead of `failed` (still not met).
 - The job summary is written even when the pull request comment is off. Comments are cut at a table row with a "N more criteria" footer, and evidence links to the CI run.
 - `buildLedger` indexes outcomes by claimed id: linear instead of criteria times outcomes.
+### Security
+
+- Replay is origin-locked: a replayed `goto` to another origin is refused, `--replay-only` with credentials needs `--url` and refuses a repro recorded against another origin, and `--header` values are added to same-origin requests only (Fetch interception) instead of every request.
+- A marked PR comment is adopted only when the token's own identity wrote it, so another user's lookalike comment cannot silence okproof.
+- MCP: `okproof_add_criterion` validates before writing (and allows 20 adds per session); paths are resolved through symlinks; input lines over 1 MB are dropped; criterion and test text in tool output is shown as quoted data.
+- On Linux as root, Chrome's `--no-sandbox` now prints a warning.
+
+### Added
+
+- `okproof gate --replays <file>` / `--require-replays`, and `verify --replay-only --json [file]`: a committed `repro/*.json` needs a passing replay from the same job; the Action has a `replays` input.
+- `okproof_status` takes `results` (rebuild in memory) and shows run identity; it refuses "Done" when the ledger predates HEAD. Ledgers record `run: { commit, run_id, at }`.
+- `okproof verify --dry-run`, `--read-only` (default when `CI=true`) / `--allow-destructive`, `--confirm 2of3`, `--concurrency`, `--check-links`.
+- `ingest --require-issues` and `OKPROOF_REQUIRE_ISSUES`.
+
+### Fixed
+
+- One gate verdict everywhere: the PR comment, the Action `proven` output and MCP status apply the same linked-issue and file-name checks as `okproof gate` (`evaluateGate` options `requireIssues`, `checkNames`).
+- Lint results are matched to runner outcomes by full test title (and file when known), not substring, so a weak `login` test no longer marks `login works` weak.
+- The assertion heuristic counts call forms only, so a variable named `assertions` is not an assertion.
+- The Node 22 requirement of the browser driver and verifier is reported clearly on Node 20.
 
 ## [0.3.0] - 2026-11-25
 

@@ -18,6 +18,8 @@ export interface ProbesCliOptions {
   strictDetectors: boolean;
   /** Per-criterion token budget for the model part (0: none). */
   budgetTokens?: number;
+  checkLinks?: boolean;
+  confirm?: import('./run.js').Confirm;
   /** Test hook: stands in for the Anthropic adapter. */
   makeModel?: () => ModelClient;
   log?: (line: string) => void;
@@ -37,6 +39,8 @@ export async function runProbesCli(o: ProbesCliOptions): Promise<number> {
     maxSteps: o.maxSteps,
     strictDetectors: o.strictDetectors,
     budgetTokens: o.budgetTokens,
+    checkLinks: o.checkLinks,
+    confirm: o.confirm,
     ...o.auth,
     ...(o.mode === 'first' ? { model: makeModel } : {}),
     log: out,

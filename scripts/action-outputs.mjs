@@ -6,7 +6,7 @@ import { appendFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { evaluateGate } from '../dist/src/gate.js';
+import { evaluateGate, parseIssueList } from '../dist/src/gate.js';
 import { parseLevel } from '../dist/src/evidence.js';
 
 const dirs = (process.env.DIRS || process.env.DIR || '.okproof').split('\n').map((d) => d.trim()).filter(Boolean);
@@ -24,7 +24,7 @@ try {
         try { ledgers.push(JSON.parse(await readFile(join(dir, n), 'utf8'))); } catch { /* evaluateGate reports the missing ledger */ }
       }
     }
-    const result = await evaluateGate(dir, { minLevel, allowEmpty: process.env.OKPROOF_ALLOW_EMPTY === '1', ...(ledgers ? { ledgers } : {}) });
+    const result = await evaluateGate(dir, { minLevel, allowEmpty: process.env.OKPROOF_ALLOW_EMPTY === '1', checkNames: true, requireIssues: parseIssueList(process.env.REQUIRED || ''), ...(ledgers ? { ledgers } : {}) });
     proven &&= result.ok;
     const tag = dirs.length > 1 ? `[${dir}] ` : '';
     lines.push(...result.notes.map((n) => `okproof ${tag}${n}`), ...result.problems.map((p) => `okproof not proven: ${tag}${p}`));

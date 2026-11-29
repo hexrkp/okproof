@@ -57,7 +57,13 @@ export function findChrome(): string | undefined {
  * occasionally start Chrome slowly or not at all on the first try, and a verdict
  * should not depend on that.
  */
+let warnedNoSandbox = false;
+
 export async function launchChrome(opts: LaunchOptions = {}): Promise<LaunchedChrome> {
+  if (!warnedNoSandbox && process.platform === 'linux' && process.getuid?.() === 0) {
+    warnedNoSandbox = true;
+    process.stderr.write('okproof: running as root on Linux, so Chrome starts with --no-sandbox. Page scripts then run without the browser sandbox: point okproof only at apps you trust, or run it as a non-root user.\n');
+  }
   try {
     return await launchChromeOnce(opts);
   } catch (first) {

@@ -60,8 +60,11 @@ export interface Ledger {
   proof_sha256?: string;
   /** Every results file read, with its sha256. Absent on ledgers written before multi-file ingest. */
   results?: { path: string; sha256: string }[];
-  /** Where and when the ledger was built (GITHUB_RUN_ID, GITHUB_SHA, timestamp). */
-  run?: { id?: string; sha?: string; timestamp: string };
+  /**
+   * Which run wrote the ledger. `commit`, `run_id` and `at` are written by every build; `id` (run id with attempt), `sha` and
+   * `timestamp` carry the same facts under the names the multi-file ingest used. Readers accept either set.
+   */
+  run?: { commit?: string; run_id?: string; at?: string; id?: string; sha?: string; timestamp?: string };
 }
 
 export interface LedgerOptions {

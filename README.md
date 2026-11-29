@@ -152,7 +152,9 @@ npx okproof check
 
 okproof has no runtime dependencies. The core (proof files, ledger, gate,
 ingest, MCP server, Playwright reporter) runs on Node 20 or later. The browser
-driver and the verifier use Node's built-in WebSocket and need Node 22 or later.
+driver and the verifier use Node's built-in WebSocket and need Node 22 or later;
+on Node 20 they stop with a message that says so (`engines` can only say `>=20`).
+The repository's CI runs the browser and verifier tests on Node 22 only.
 
 ## See it in action
 
@@ -284,6 +286,18 @@ heading (`## #142 Pro upgrade {verify}`), or pass `--require-verify` to the gate
 then `verify-<issue>.json` must exist. Independently, a saved repro under
 `.okproof/repro/<issue>.*.json` with no `verify-<issue>.json` fails the gate, so
 deleting the verifier file cannot hide a refutation.
+
+**Refutations persist in CI.** `verify-*.json` is a local result and is git-ignored,
+so a bug found on a laptop would not block a merge on its own. Commit the model-free
+repro scripts instead (`.okproof/repro/*.json`, never `verify-*.json`) and replay them
+in the job: `okproof verify --replay-only --url <preview> --json replays.json`, then
+`okproof gate --replays replays.json` (the Action input `replays` does this). With
+`--replays` (or `--require-replays`) every repro file is a problem unless this job
+replayed that exact file and the bug no longer reproduces; a replay that was refused,
+stopped early or hit a file changed since it ran also fails. When the bug is fixed,
+delete the repro file in the same pull request. A repro that leaves the app origin is
+refused, and with `--header`, `--storage-state` or `--login` the replay needs `--url`
+and refuses a repro recorded against another origin.
 
 ## Evidence levels
 
@@ -810,7 +824,26 @@ refutation becomes **failed** with the evidence `refuted by verifier: <title>
 
 **Replay for free.** `okproof verify --replay-only [--url ...]` re-runs the saved
 repro scripts with no model and no key. It exits 1 while a bug still
-reproduces, so a fixed bug becomes a free regression check in CI.
+reproduces, so a fixed bug becomes a free regression check in CI. A replay never
+leaves the app origin: a `goto` to another host is refused (exit 1, `REFUSED`), and
+`--header`, `--storage-state` and `--login` credentials are sent to the app origin only.
+With any of them, `--replay-only` needs `--url` and refuses a repro recorded against
+another origin. `--json [file]` writes the results for `okproof gate --replays`.
+
+**Cost and safety flags for `verify`.**
+
+- `--dry-run` prints the planned criteria, which probes would go first, and a rough
+  token ceiling. It starts no browser and no model and needs no key.
+- `--read-only` refuses clicks on controls named like delete, remove, destroy, drop,
+  pay, purchase, transfer or cancel subscription. It is on by default when `CI=true`;
+  `--allow-destructive` turns it off (use a disposable environment). The check reads
+  the control's name, so it is a guard rail, not a sandbox.
+- `--confirm 2of3` replays each finding three times and counts it only when two
+  replays show it (default `1of1`). Also applies to `--replay-only`.
+- `--concurrency n` tries up to n criteria at once with `--no-probes` (default 1).
+- `--check-links` turns on the broken-link detector (same origin, at most 20 links).
+- On Linux as root, Chrome starts with `--no-sandbox` (containers need it) and okproof
+  prints a warning: point it only at apps you trust, or run it as a non-root user.
 
 **Deterministic detectors** run after every action, with no model: console
 errors, uncaught exceptions, failed requests and HTTP 4xx/5xx, interactive

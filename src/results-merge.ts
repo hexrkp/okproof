@@ -3,6 +3,7 @@
 // (no regular expression is ever built from the pattern: lint's globMatch does
 // the matching), every file is read with the size cap, and the outcomes are
 // merged with one dedupe rule that can only make a verdict worse, never better.
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -32,13 +33,23 @@ export interface ResultsFileRecord {
   sha256: string;
 }
 
+/**
+ * Which run built a ledger. Two field sets name the same facts and both are always written, so readers of either
+ * shape keep working: id/sha/timestamp and run_id/commit/at.
+ */
 export interface RunIdentity {
   /** GITHUB_RUN_ID (with GITHUB_RUN_ATTEMPT when present), when running in CI. */
   id?: string;
-  /** GITHUB_SHA. */
+  /** The commit the ledger was built on: GITHUB_SHA, else `git rev-parse HEAD`. */
   sha?: string;
   /** When the ledger was built, ISO 8601. */
   timestamp: string;
+  /** Same as sha. */
+  commit?: string;
+  /** GITHUB_RUN_ID alone, without the attempt. */
+  run_id?: string;
+  /** Same as timestamp. */
+  at: string;
 }
 
 export interface LoadedResults {
@@ -173,8 +184,32 @@ export async function loadResults(specs: string[], opts: { format?: string; cwd?
 /** Where this run came from. Values are read from the environment as given; they are only ever recorded, never used to build a URL. */
 export function runIdentity(env: NodeJS.ProcessEnv = process.env, now: Date = new Date()): RunIdentity {
   const clean = (v: string | undefined, re: RegExp): string | undefined => (v !== undefined && re.test(v) ? v : undefined);
-  const id = clean(env.GITHUB_RUN_ID, /^\d{1,20}$/);
-  const attempt = clean(env.GITHUB_RUN_ATTEMPT, /^\d{1,5}$/);
-  const sha = clean(env.GITHUB_SHA, /^[0-9a-f]{40}$/i);
-  return { ...(id ? { id: attempt ? `${id}.${attempt}` : id } : {}), ...(sha ? { sha: sha.toLowerCase() } : {}), timestamp: now.toISOString() };
+  const runId = clean(env.GITHUB_RUN_ID, /^[0-9]{1,20}$/);
+  const attempt = clean(env.GITHUB_RUN_ATTEMPT, /^[0-9]{1,5}$/);
+  let sha = clean(env.GITHUB_SHA, /^[0-9a-f]{7,64}$/i);
+  if (!sha) {
+    try {
+      const g = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 5000 });
+      if (g.status === 0 && /^[0-9a-f]{7,64}$/i.test(g.stdout.trim())) sha = g.stdout.trim();
+    } catch {
+      /* no git */
+    }
+  }
+  const timestamp = now.toISOString();
+  return {
+    ...(runId ? { id: attempt ? `${runId}.${attempt}` : runId, run_id: runId } : {}),
+    ...(sha ? { sha: sha.toLowerCase(), commit: sha.toLowerCase() } : {}),
+    timestamp,
+    at: timestamp,
+  };
+}
+
+/** The commit a ledger says it was built on, from either field set. */
+export function runCommit(run: { commit?: string; sha?: string } | undefined): string | undefined {
+  return run?.commit ?? run?.sha;
+}
+
+/** When a ledger says it was built, from either field set. */
+export function runTime(run: { at?: string; timestamp?: string } | undefined): string | undefined {
+  return run?.at ?? run?.timestamp;
 }

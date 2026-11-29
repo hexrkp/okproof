@@ -6,7 +6,8 @@ import { runUrl, renderReport, type ReportGroup, type RunEnv } from './comment.j
 import { danglingTags, danglingWarnings, knownCriterionIds } from './dangling.js';
 import type { EvidenceLevel } from './evidence.js';
 import { finalize } from './finalize.js';
-import { evaluateGate } from './gate.js';
+import { evaluateGate, requiredIssueProblems } from './gate.js';
+import { presentIssues } from './gate-run.js';
 import { publishToGitHub, type GitHubEnv } from './github.js';
 import type { Ledger } from './ledger.js';
 import { prepareOutcomes } from './prepare.js';
@@ -22,6 +23,8 @@ export interface IngestOptions {
   proofMatchesBase?: boolean;
   tagScope?: TagScope;
   allowQuarantined?: boolean;
+  /** Issues the pull request links; each needs a proof file in one of the folders or the verdict is "not proven" (same as okproof gate). */
+  requireIssues?: string[];
   /** Skip the pull request comment (the job summary is still written). The Action sets it when `comment` is false. */
   noComment?: boolean;
   env?: NodeJS.ProcessEnv;
@@ -89,9 +92,16 @@ export async function runIngest(list: string[], opts: IngestOptions = {}): Promi
     });
     for (const line of lines) console.log(a.dirs.length > 1 ? `[${dir}] ${line}` : line);
     groups.push({ dir, ledgers });
-    const gate = await evaluateGate(dir, { ledgers, minLevel: opts.minLevel });
+    const gate = await evaluateGate(dir, { ledgers, minLevel: opts.minLevel, checkNames: true });
     gateOk &&= gate.ok;
     gateProblems.push(...(a.dirs.length > 1 ? gate.problems.map((p) => `[${dir}] ${p}`) : gate.problems));
+  }
+  const required = opts.requireIssues ?? [];
+  if (required.length > 0) {
+    const present = await presentIssues(a.dirs);
+    const missing = await requiredIssueProblems(a.dirs[0]!, required.filter((n) => !present.has(n)));
+    if (missing.length > 0) gateOk = false;
+    gateProblems.push(...missing);
   }
   if (firstOutcomes) for (const w of danglingWarnings(danglingTags(firstOutcomes, await knownCriterionIds(a.dirs)))) console.log(w);
 
