@@ -164,7 +164,7 @@ test('action.yml has a lint input (auto by default, off disables) that reaches i
   assert.match(yml, /\n {2}lint:\n[\s\S]*?default: auto/);
   // The input is parsed once (scripts/action-options.mjs) and reaches the CLI as OKPROOF_LINT.
   assert.equal((yml.match(/LINT: \$\{\{ inputs\.lint \}\}/g) ?? []).length, 1);
-  assert.match(yml, /ingest "\$RESULTS" "\$DIR"/);
+  assert.match(yml, /ingest --results "$RESULTS" "${dirargs[@]}"/);
   assert.match(yml, /gate --results "\$RESULTS" /);
   assert.doesNotMatch(yml, /--lint/);
 });
