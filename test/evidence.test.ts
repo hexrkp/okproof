@@ -439,8 +439,8 @@ test('MCP okproof_status shows each level and the next step to raise it', async 
   const out = await runTool(tools.find((t) => t.name === 'okproof_status')!, {}, { cwd: root });
   const text = out.content[0]!.text;
   assert.match(text, /^Not done: 2 of 3 criteria proven/);
-  assert.match(text, /INSUFFICIENT {2}7\.once Payments are charged once \[E2\/E3 ▰▰▱\]/);
-  assert.match(text, /MET {2}7\.1 Default level criterion \[E2\/E2 ▰▰\]/);
+  assert.match(text, /INSUFFICIENT {2}7\.once "Payments are charged once" \[E2\/E3 ▰▰▱\]/);
+  assert.match(text, /MET {2}7\.1 "Default level criterion" \[E2\/E2 ▰▰\]/);
   assert.match(text, /7\.once \(insufficient, E2\/E3 ▰▰▱\).*survive adversarial verification/);
   assert.match(text, /Raise the evidence \(one level at a time\):/);
   assert.match(text, /- 7\.1 E2 to E3: survive adversarial verification/);

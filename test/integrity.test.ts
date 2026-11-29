@@ -115,9 +115,10 @@ test('an unwritable job summary is a skipped comment, not an exception', async (
 });
 
 test('finds our comment on page 2 of 150 and updates it instead of posting a duplicate', async () => {
-  const all = Array.from({ length: 150 }, (_, i) => ({ id: i + 1, body: i === 120 ? `${COMMENT_MARKER}\nold` : `chatter ${i}` }));
+  const all = Array.from({ length: 150 }, (_, i) => ({ id: i + 1, body: i === 120 ? `${COMMENT_MARKER}\nold` : `chatter ${i}`, user: { login: 'github-actions[bot]' } }));
   const calls: Array<{ url: string; method: string }> = [];
   const fake = (async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/user')) return new Response('{}', { status: 403 });
     calls.push({ url, method: init?.method ?? 'GET' });
     if (init?.method) return new Response('{}', { status: 200 });
     const page = Number(new URL(url).searchParams.get('page') ?? '1');
@@ -125,7 +126,7 @@ test('finds our comment on page 2 of 150 and updates it instead of posting a dup
   }) as unknown as typeof fetch;
   const r = await publishToGitHub([ledger], ENV, fake);
   assert.equal(r.comment, 'updated');
-  assert.equal(calls.filter((c) => c.method === 'GET').length, 2);
+  assert.equal(calls.filter((c) => c.method === 'GET' && !c.url.endsWith('/user')).length, 2);
   assert.ok(calls.some((c) => c.method === 'PATCH' && c.url.endsWith('/issues/comments/121')));
   assert.ok(!calls.some((c) => c.method === 'POST'));
 });
@@ -133,9 +134,10 @@ test('finds our comment on page 2 of 150 and updates it instead of posting a dup
 test('stops paging early once the comment is found', async () => {
   const gets: string[] = [];
   const fake = (async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/user')) return new Response('{}', { status: 403 });
     if (init?.method) return new Response('{}', { status: 200 });
     gets.push(url);
-    const first = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, body: i === 3 ? `${COMMENT_MARKER}\nold` : 'x' }));
+    const first = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, body: i === 3 ? `${COMMENT_MARKER}\nold` : 'x', user: { login: 'github-actions[bot]' } }));
     return new Response(JSON.stringify(first), { status: 200 });
   }) as unknown as typeof fetch;
   assert.equal((await publishToGitHub([ledger], ENV, fake)).comment, 'updated');
@@ -144,7 +146,8 @@ test('stops paging early once the comment is found', async () => {
 
 test('gives up after 10 pages and posts a new comment', async () => {
   let gets = 0;
-  const fake = (async (_url: string, init?: RequestInit) => {
+  const fake = (async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/user')) return new Response('{}', { status: 403 });
     if (init?.method) return new Response('{}', { status: 200 });
     gets++;
     return new Response(JSON.stringify(Array.from({ length: 100 }, (_, i) => ({ id: i + 1, body: 'x' }))), { status: 200 });
