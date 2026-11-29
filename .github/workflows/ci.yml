@@ -26,6 +26,7 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci --ignore-scripts
+      # The browser and verifier tests need Node 22 (global WebSocket); on Node 20 they skip themselves, so this leg covers everything else.
       - run: npm test
       - run: node dist/src/cli.js check
       - name: Pack smoke test
