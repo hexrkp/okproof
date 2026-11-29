@@ -44,10 +44,15 @@ try {
     if (!packed.has(want)) fail(`tarball is missing ${want}`);
   }
   for (const path of packed) {
-    if (path.startsWith('src/') || path.startsWith('test/') || path.startsWith('.github/') || path.startsWith('dist/test/')) {
+    if (path.startsWith('src/') || path.startsWith('test/') || path.startsWith('.github/') || path.startsWith('dist/test/') || path.startsWith('editors/') || path === 'server.json') {
       fail(`tarball contains ${path}, which should not ship`);
     }
   }
+
+  // The registry manifest is checked in the repository, not shipped; it must match package.json.
+  const sj = run(process.execPath, [join(root, 'scripts', 'check-server-json.mjs'), root]);
+  if (sj.status !== 0) fail('server.json check: ' + sj.stderr);
+  else ok('server.json matches package.json');
 
   // 2. Extract. A relative archive name and cwd avoid drive-letter trouble in tar on Windows.
   const outDir = join(work, 'extracted');
