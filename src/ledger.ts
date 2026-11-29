@@ -90,11 +90,16 @@ export function buildLedger(proof: ProofFile, outcomes: TestOutcome[], options: 
       else if (weak.length === tests.length) verdict = 'unproven';
       else verdict = 'met';
     }
+    // A test the report ends inside may have been killed mid-run: its pass is not evidence.
+    const cut = tests.filter((t) => options.run?.partial?.interrupted?.includes(t.title));
     const grade = gradeEvidence({ id: c.id, base: verdict as 'met' | 'failed' | 'unproven' | 'untested', tests, weak, adversarial: options.adversarial?.get(c.id), ci: options.ci });
     const required = requiredLevel(c, options.minLevel ?? DEFAULT_MIN_LEVEL);
     // Met needs the evidence the criterion asks for, on top of the test rules.
     if (verdict === 'met' && grade.level < required) verdict = 'insufficient';
+    const interrupted = cut.length > 0 && (verdict === 'met' || verdict === 'insufficient' || verdict === 'unproven');
+    if (interrupted) verdict = 'partial';
     const entry: LedgerEntry = { id: c.id, text: c.text, verdict, tests, level: grade.level, required };
+    if (interrupted) entry.reason = `the report ends inside the test ${JSON.stringify(cut[0]!.title)}, so its pass cannot be trusted: the run was cut off`;
     if (grade.gaps.length > 0) entry.gaps = grade.gaps;
     if (weak.length > 0) entry.weak = weak;
     return entry;

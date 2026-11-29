@@ -225,3 +225,18 @@ test('results inspection is linear on hostile input', () => {
   inspectJUnit('<'.repeat(200000));
   assert.ok(Date.now() - t0 < 3000);
 });
+
+test('a tagged testcase left open at the end of a truncated report is not a pass', async () => {
+  // 7.1 finished; 7.2 is the test the run was killed inside. parseJUnit would call it passed.
+  const cut = `<testsuites><testsuite name="s" tests="2">${tc(1)}<testcase name="t2 [okproof:7.2]" assertions="2">`;
+  assert.equal(inspectJUnit(cut).openCase, 't2 [okproof:7.2]');
+  const { root, dir, file } = await project(cut);
+  const gate = okproof(['gate', '--results', file], root);
+  assert.equal(gate.status, 1, gate.out);
+  assert.match(gate.out, /criterion 7\.2 is partial/);
+  const ing = okproof(['ingest', file, '.okproof'], root);
+  assert.equal(ing.status, 0, ing.out);
+  const ledger = JSON.parse(await readFile(join(dir, 'ledger-7.json'), 'utf8'));
+  assert.deepEqual(ledger.entries.map((e: { verdict: string }) => e.verdict), ['met', 'partial']);
+  assert.match(ledger.entries[1].reason, /the report ends inside the test/);
+});

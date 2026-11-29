@@ -18,6 +18,8 @@ export interface ResultsMeta {
   declared?: number;
   /** Plain-language reasons the file looks cut off: an abort marker, or XML that ends inside an open suite. */
   truncated: string[];
+  /** Name of a testcase left open when the file ends: it may have been killed mid-run, so its pass is not trusted. */
+  openCase?: string;
   /** Build identity carried by the file itself. */
   commit?: string;
   url?: string;
@@ -36,6 +38,7 @@ export function inspectJUnit(xml: string): ResultsMeta {
   let suiteDepth = 0;
   let innerSuites = 0; // open <testsuite> elements (not the <testsuites> wrapper)
   let caseOpen = false;
+  let openName = "";
   let wrapperDeclared: number | undefined;
   let topLevelSum = 0;
   let topLevelCounted = true;
@@ -62,6 +65,7 @@ export function inspectJUnit(xml: string): ResultsMeta {
     if (tag.name === 'testcase') {
       meta.testcases++;
       caseOpen = !tag.selfClosing;
+      openName = tag.attrs.name ?? '';
       continue;
     }
     if (tag.name === 'testsuites' || tag.name === 'testsuite') {
@@ -89,6 +93,7 @@ export function inspectJUnit(xml: string): ResultsMeta {
       else if (ABORT_WORDS.has(name) && TRUTHY.has(value.toLowerCase())) meta.truncated.push(`the report has the property ${name}=${value}`);
     }
   }
+  if (caseOpen) meta.openCase = openName;
   if (suiteDepth > 0 || caseOpen) meta.truncated.push('the report ends inside an open <testsuite>, as if the run was killed while writing it');
   if (wrapperDeclared !== undefined) meta.declared = wrapperDeclared;
   else if (sawTopLevel && topLevelCounted) meta.declared = topLevelSum;
@@ -128,6 +133,8 @@ export function inspectResults(text: string, file: string, format?: string): Res
 export interface Completeness {
   partial: boolean;
   reasons: string[];
+  /** Titles of tests whose result cannot be trusted because the report ends inside them. */
+  interrupted?: string[];
 }
 
 /** Baseline: a whole number (the testcases a complete run has), or a path to an earlier results file. */
@@ -147,5 +154,5 @@ export function assessCompleteness(meta: ResultsMeta | undefined, baseline?: num
     if (meta.declared !== undefined && meta.declared !== meta.testcases) reasons.push(`the report summary says ${meta.declared} tests but holds ${meta.testcases} testcases`);
     if (baseline !== undefined && meta.testcases < baseline) reasons.push(`${meta.testcases} testcases is fewer than the baseline of ${baseline}`);
   }
-  return { partial: reasons.length > 0, reasons };
+  return { partial: reasons.length > 0, reasons, ...(meta?.openCase !== undefined ? { interrupted: [meta.openCase] } : {}) };
 }
