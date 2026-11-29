@@ -69,7 +69,7 @@ fixtures), the Stryker part of E-16.
 | Item | Status |
 | --- | --- |
 | 5.4 never use `pull_request_target`; fork PR behaviour | fixed in this branch: README "Fork pull requests"; a test asserts no workflow here uses `pull_request_target` |
-| 5.4 results provenance (a committed results file is trusted) | not assigned this round; acknowledged in `docs/trust.md` |
+| 5.4 results provenance (a committed results file is trusted) | not assigned this round; acknowledged in `AUDIT-0.1.0.md` and the Action warns when no results input is given |
 | 5.5 `init` writes unpinned `npx okproof` | fixed in this branch: `.mcp.json` and the AGENTS/CLAUDE snippet use `okproof@<exact version>` |
 | 5.5 `init` workflow pins the other actions by SHA but not okproof | fixed (B-12) |
 | Dependabot PRs #14 to #18 | the pins are applied in this branch: checkout v7.0.1, setup-node v7.1.0, codeql-action v4.39.4, dependency-review-action v5.0.1, resolved by tag through read-only API calls. These major bumps (checkout 4 to 7, setup-node 4 to 7, codeql 3 to 4) were not exercised in CI from here; the first run on the pull request is the test |
