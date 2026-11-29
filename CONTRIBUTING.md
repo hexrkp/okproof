@@ -148,6 +148,14 @@ add a criterion to `.okproof/` in your PR, tag your test `[okproof:<id>]`, and
 run `npx okproof lint --tests test/` to check that your tests really assert
 something related to the criterion.
 
+## Maintainers
+
+okproof is maintained by Rudra Kumar Pandey, who uses two GitHub accounts:
+[@rudr19](https://github.com/rudr19) (primary) and
+[@userdevrudra](https://github.com/userdevrudra). Both are the same person, so a
+review from one account is not an independent second review. Independent reviews
+from other people are welcome and are what the project is looking for.
+
 ## Reviews and decisions
 
 The maintainer reviews every PR. Expect questions about edge cases and about how

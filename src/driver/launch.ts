@@ -52,12 +52,26 @@ export function findChrome(): string | undefined {
   return candidates().find((p) => existsSync(p));
 }
 
+/**
+ * Starts Chrome, retrying once when it fails to come up. CI runners and containers
+ * occasionally start Chrome slowly or not at all on the first try, and a verdict
+ * should not depend on that.
+ */
 export async function launchChrome(opts: LaunchOptions = {}): Promise<LaunchedChrome> {
+  try {
+    return await launchChromeOnce(opts);
+  } catch (first) {
+    if (/No Chrome, Chromium or Edge found/.test(String((first as Error).message))) throw first;
+    return launchChromeOnce(opts);
+  }
+}
+
+async function launchChromeOnce(opts: LaunchOptions = {}): Promise<LaunchedChrome> {
   const executablePath = opts.executablePath ?? findChrome();
   if (!executablePath) {
     throw new Error('No Chrome, Chromium or Edge found. Install one, or set OKPROOF_CHROME to its path.');
   }
-  const timeoutMs = opts.timeoutMs ?? 15000;
+  const timeoutMs = opts.timeoutMs ?? 30000;
   const profile = mkdtempSync(join(tmpdir(), 'okproof-chrome-'));
   const args = [
     `--user-data-dir=${profile}`,
@@ -68,6 +82,11 @@ export async function launchChrome(opts: LaunchOptions = {}): Promise<LaunchedCh
     '--disable-extensions',
     '--disable-sync',
     '--mute-audio',
+    // Small /dev/shm and no GPU are common in CI containers; these avoid crashes and hangs.
+    '--disable-dev-shm-usage',
+    '--disable-gpu',
+    '--disable-background-networking',
+    '--disable-component-update',
     ...(process.platform === 'linux' && process.getuid?.() === 0 ? ['--no-sandbox'] : []),
     ...(opts.args ?? []),
     'about:blank',
