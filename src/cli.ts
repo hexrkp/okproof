@@ -23,7 +23,7 @@
 // okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [dir]
 //                                 revert each changed source file and see which criteria's tests notice
 // okproof mcp                       serve okproof to coding agents over MCP (stdio)
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseProof, compareToIssueBody } from './proof.js';
 import { fetchIssue, syncProofFile, describeSync } from './sync.js';
@@ -151,10 +151,17 @@ async function runVerify(): Promise<number> {
       return 2;
     }
     let reproduced = false;
+    const jsonFlag = f.get('json');
+    const say = jsonFlag === true ? (l: string) => console.error(l) : (l: string) => console.log(l);
     for (const r of results) {
-      console.log(`${r.criterionId}: ${r.refused ? 'REFUSED (repro leaves the app origin)' : r.reproduced ? 'BUG REPRODUCED' : 'not reproduced'}`);
-      for (const l of r.lines) console.log(`  ${l}`);
+      say(`${r.criterionId}: ${r.refused ? 'REFUSED (repro leaves the app origin)' : r.reproduced ? 'BUG REPRODUCED' : 'not reproduced'}`);
+      for (const l of r.lines) say(`  ${l}`);
       reproduced ||= r.reproduced || r.refused === true;
+    }
+    if (jsonFlag !== undefined) {
+      const payload = JSON.stringify({ at: new Date().toISOString(), results: results.map(({ file, sha256, criterionId, reproduced: rep, aborted, refused }) => ({ file, sha256, criterionId, reproduced: rep, ...(aborted ? { aborted } : {}), ...(refused ? { refused } : {}) })) }, null, 2);
+      if (typeof jsonFlag === 'string') await writeFile(jsonFlag, payload + '\n');
+      else process.stdout.write(payload + '\n');
     }
     return reproduced ? 1 : 0;
   }

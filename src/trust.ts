@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseCTRF } from './ctrf.js';
-import { evaluateGate, parseIssueList, proofNameProblems, requiredIssueProblems } from './gate.js';
+import { evaluateGate, readReplays, type ReplayResults, parseIssueList, proofNameProblems, requiredIssueProblems } from './gate.js';
 import { buildLedger, type Ledger, type TestOutcome } from './ledger.js';
 import { parseJUnit } from './junit.js';
 import { readResultsFile } from './results-file.js';
@@ -122,11 +122,14 @@ export interface GateArgs {
   allowPreexisting: boolean;
   allowUncovered: boolean;
   requireVerify: boolean;
+  /** Replay results written by okproof verify --replay-only --json <file>. */
+  replays?: string;
+  requireReplays: boolean;
 }
 
 /** Parses the arguments after `okproof gate`. `--format` is handled by the caller. */
 export function parseGateArgs(list: string[]): GateArgs {
-  const out: GateArgs = { dir: '.okproof', requireIssues: [], allowEmpty: false, allowPreexisting: false, allowUncovered: false, requireVerify: false };
+  const out: GateArgs = { dir: '.okproof', requireIssues: [], allowEmpty: false, allowPreexisting: false, allowUncovered: false, requireVerify: false, requireReplays: false };
   let dirSet = false;
   const need = (flag: string, v: string | undefined): string => {
     if (v === undefined || v.startsWith('--')) throw new Error(`${flag} needs a value.`);
@@ -138,6 +141,9 @@ export function parseGateArgs(list: string[]): GateArgs {
     else if (a === '--allow-preexisting') out.allowPreexisting = true;
     else if (a === '--allow-uncovered') out.allowUncovered = true;
     else if (a === '--require-verify') out.requireVerify = true;
+    else if (a === '--require-replays') out.requireReplays = true;
+    else if (a === '--replays') out.replays = need(a, list[++i]);
+    else if (a.startsWith('--replays=')) out.replays = a.slice('--replays='.length);
     else if (a === '--results') out.results = need(a, list[++i]);
     else if (a.startsWith('--results=')) out.results = a.slice('--results='.length);
     else if (a === '--require-issues') out.requireIssues.push(...parseIssueList(need(a, list[++i])));
@@ -177,7 +183,16 @@ export async function runGate(list: string[], opts: { format?: string; strictAss
       return 2;
     }
   }
-  const result = await evaluateGate(a.dir, { allowEmpty: a.allowEmpty, requireVerify: a.requireVerify, ledgers, allowPreexisting: a.allowPreexisting, allowUncovered: a.allowUncovered, minLevel: opts.minLevel, checkNames: true, requireIssues: a.requireIssues });
+  let replays: ReplayResults | undefined;
+  if (a.replays !== undefined) {
+    try {
+      replays = await readReplays(a.replays);
+    } catch (e) {
+      console.error((e as Error).message);
+      return 2;
+    }
+  }
+  const result = await evaluateGate(a.dir, { replays, requireReplays: a.requireReplays, allowEmpty: a.allowEmpty, requireVerify: a.requireVerify, ledgers, allowPreexisting: a.allowPreexisting, allowUncovered: a.allowUncovered, minLevel: opts.minLevel, checkNames: true, requireIssues: a.requireIssues });
   for (const n of result.notes) console.log(n);
   if (a.results === undefined) for (const w of await unboundLedgerWarnings(a.dir)) console.error(w);
   for (const p of result.problems) console.error(p);

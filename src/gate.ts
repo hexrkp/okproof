@@ -3,6 +3,7 @@
 // ledger against it. It never trusts a ledger's own `proven` field.
 import { access, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { parseProof, type ProofFile } from './proof.js';
 import type { Ledger } from './ledger.js';
 import { criteriaHash, readVerifyFile } from './verify/ledger.js';
@@ -30,13 +31,15 @@ export interface GateOptions {
   checkNames?: boolean;
   /** Results of `verify --replay-only` run in this job: every repro file needs a passing one (see replayProblems). */
   replays?: ReplayResults;
+  /** Treat every repro file as a problem unless `replays` holds a passing result for it (implied when `replays` is given). */
+  requireReplays?: boolean;
 }
 
 /** What `okproof verify --replay-only --json` writes: one entry per repro file replayed. */
 export interface ReplayResults {
   /** ISO time the replays ran. */
   at?: string;
-  results: { file: string; criterionId: string; reproduced: boolean; aborted?: boolean }[];
+  results: { file: string; sha256?: string; criterionId: string; reproduced: boolean; aborted?: boolean; refused?: boolean }[];
 }
 
 export interface GateResult {
@@ -83,6 +86,35 @@ async function verifyCheck(dir: string, proof: ProofFile, requireVerify: boolean
   return {};
 }
 
+/**
+ * A committed repro file is a refutation that persists in the tree. In CI it only counts as handled when this job
+ * replayed it (okproof verify --replay-only --json) and the bug no longer reproduces.
+ */
+async function replayProblems(dir: string, issue: string, replays: ReplayResults | undefined, required: boolean): Promise<string[]> {
+  if (!replays && !required) return [];
+  const out: string[] = [];
+  for (const name of await reproFiles(dir, issue)) {
+    const how = `Run okproof verify --replay-only --json replays.json and pass --replays replays.json to the gate, or delete ${dir}/repro/${name} once the bug is fixed.`;
+    if (!replays) {
+      out.push(`#${issue}: repro/${name} has no replay result from this job. ${how}`);
+      continue;
+    }
+    const hit = replays.results.find((r) => r.file === name);
+    let sha = '';
+    try {
+      sha = createHash('sha256').update(await readFile(join(dir, 'repro', name), 'utf8')).digest('hex');
+    } catch {
+      /* unreadable: the hash will not match */
+    }
+    if (!hit) out.push(`#${issue}: repro/${name} was not replayed in this job. ${how}`);
+    else if (hit.sha256 !== sha) out.push(`#${issue}: the replay result for repro/${name} is for a different version of the file. ${how}`);
+    else if (hit.refused) out.push(`#${issue}: repro/${name} tried to leave the app origin and was refused. Re-record it with okproof verify.`);
+    else if (hit.reproduced) out.push(`#${issue}: repro/${name} still reproduces the bug in this job's replay (${hit.criterionId}).`);
+    else if (hit.aborted) out.push(`#${issue}: the replay of repro/${name} stopped before it finished, so it does not show the bug is gone. Re-record it with okproof verify or delete it if the page changed on purpose.`);
+  }
+  return out;
+}
+
 const RERUN = 'Re-run your tests (or okproof ingest) to rebuild the ledger.';
 
 /** Why a ledger no longer describes its proof file, or undefined if it still does. */
@@ -100,6 +132,21 @@ export function staleness(proof: ProofFile, ledger: Ledger): string | undefined 
     edited.length ? `edited ${edited.join(', ')}` : '',
   ].filter(Boolean);
   return `#${proof.issue} STALE: the proof file changed after the ledger was written (${parts.join('; ') || 'duplicate criteria'}). ${RERUN}`;
+}
+
+/** Reads the file `okproof verify --replay-only --json <file>` wrote. Throws a plain message when it is not that. */
+export async function readReplays(path: string): Promise<ReplayResults> {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(await readFile(path, 'utf8'));
+  } catch {
+    throw new Error(`Could not read replay results from ${path}. Write them with okproof verify --replay-only --json ${path}.`);
+  }
+  const results = (doc as { results?: unknown } | null)?.results;
+  if (!Array.isArray(results) || !results.every((r) => r && typeof r.file === 'string' && typeof r.reproduced === 'boolean')) {
+    throw new Error(`${path} is not a replay results file (expected { results: [{ file, sha256, reproduced }] }).`);
+  }
+  return doc as ReplayResults;
 }
 
 /** One verdict everywhere: the proof-file checks that need more than one file, run for every caller that passes the options. */
@@ -200,6 +247,7 @@ async function evaluateGateCore(dir: string, options: GateOptions = {}): Promise
     const v = await verifyCheck(dir, proof, options.requireVerify === true || proof.requireVerify === true);
     if (v.problem) problems.push(v.problem);
     if (v.note) notes.push(v.note);
+    problems.push(...(await replayProblems(dir, proof.issue, options.replays, options.requireReplays === true || options.replays !== undefined)));
 
     const injected = options.ledgers?.find((l) => l.issue === proof.issue);
     if (options.ledgers && !injected) {

@@ -3,6 +3,7 @@
 
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { parseProof, type Criterion } from '../proof.js';
 import { Browser, type WaitUntil } from '../driver/index.js';
 import { verifyCriterion, type AgentResult } from './agent.js';
@@ -181,6 +182,8 @@ export async function verify(o: VerifyOptions): Promise<VerifyRun[]> {
 export interface ReplayOnlyResult {
   /** The repro file name, e.g. "142.1.json". */
   file?: string;
+  /** sha256 of that repro file as replayed, so the gate can tell the result belongs to the file in the tree. */
+  sha256?: string;
   /** True when the replay stopped early (an element was gone, or a goto left the app origin). */
   aborted?: boolean;
   /** True when a goto to another origin was refused. The repro is not trustworthy; treat it as a failure. */
@@ -204,9 +207,12 @@ export async function replayOnly(o: { dir?: string; issue?: string; baseUrl?: st
   const out: ReplayOnlyResult[] = [];
   // Credentials must never follow a repro file to a host the repro (a file anyone can edit) names.
   const repros = new Map<string, ReproFile>();
+  const hashes = new Map<string, string>();
   for (const name of names) {
-    const repro = JSON.parse(await readFile(join(dir, 'repro', name), 'utf8')) as ReproFile;
+    const text = await readFile(join(dir, 'repro', name), 'utf8');
+    const repro = JSON.parse(text) as ReproFile;
     repros.set(name, repro);
+    hashes.set(name, createHash('sha256').update(text).digest('hex'));
     if (auth.active) {
       if (o.baseUrl === undefined) {
         throw new Error('--replay-only with --header, --storage-state, --cookie or --login needs --url <baseUrl>: without it the host comes from the repro file, and your credentials would be sent there.');
@@ -247,7 +253,7 @@ export async function replayOnly(o: { dir?: string; issue?: string; baseUrl?: st
       }
     }
     if (result.abortedAt !== undefined) lines.push(`replay stopped at step ${result.abortedAt + 1}: ${result.abortReason}`);
-    out.push({ file: name, criterionId: repro.criterionId, reproduced, lines, ...(result.abortedAt !== undefined ? { aborted: true } : {}), ...(result.refusedOrigin ? { refused: true } : {}) });
+    out.push({ file: name, sha256: hashes.get(name), criterionId: repro.criterionId, reproduced, lines, ...(result.abortedAt !== undefined ? { aborted: true } : {}), ...(result.refusedOrigin ? { refused: true } : {}) });
   }
   return out;
 }

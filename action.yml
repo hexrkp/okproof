@@ -62,6 +62,10 @@ inputs:
     description: 'The command that runs your tests and writes the results file (required when differential is on). It runs through the shell in a temporary checkout of the base and of HEAD, with OKPROOF_SIDE set to base or head.'
     required: false
     default: ''
+  replays:
+    description: 'Path to the file written by "okproof verify --replay-only --json <file>" earlier in this job. When set, every committed .okproof/repro/*.json must have a passing replay in it, or the gate fails. Commit repro files, not verify-*.json.'
+    required: false
+    default: ''
   min-level:
     description: 'Evidence level (E0 to E4) a criterion must reach when its proof line names none, for example {E3}. E2 means a clean tagged test with a real assertion; E3 adds adversarial verification (okproof verify); E4 adds proof produced in this CI job on a commit whose proof folder matches the base branch. See "Evidence levels" in the README.'
     required: false
@@ -258,12 +262,14 @@ runs:
         REQUIRED: ${{ steps.issues.outputs.required }}
         MIN_LEVEL: ${{ inputs.min-level }}
         BASE_MATCH: ${{ steps.base.outputs.matches }}
+        REPLAYS: ${{ inputs.replays }}
       run: |
         # Gate from the results ingested in THIS job, never from a committed ledger.
         # Every issue the PR links must have its own proof file.
         if [ "$GATE" = "true" ]; then
           extra=(--min-level "${MIN_LEVEL:-E2}")
           [ -n "$REQUIRED" ] && extra+=(--require-issues "$REQUIRED")
+          [ -n "$REPLAYS" ] && extra+=(--replays "$REPLAYS")
           [ "$OKPROOF_ALLOW_EMPTY" = "1" ] && extra+=(--allow-empty)
           [ "$OKPROOF_REQUIRE_VERIFY" = "1" ] && extra+=(--require-verify)
           if [ -n "$RESULTS" ]; then

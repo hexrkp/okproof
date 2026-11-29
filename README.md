@@ -214,6 +214,18 @@ then `verify-<issue>.json` must exist. Independently, a saved repro under
 `.okproof/repro/<issue>.*.json` with no `verify-<issue>.json` fails the gate, so
 deleting the verifier file cannot hide a refutation.
 
+**Refutations persist in CI.** `verify-*.json` is a local result and is git-ignored,
+so a bug found on a laptop would not block a merge on its own. Commit the model-free
+repro scripts instead (`.okproof/repro/*.json`, never `verify-*.json`) and replay them
+in the job: `okproof verify --replay-only --url <preview> --json replays.json`, then
+`okproof gate --replays replays.json` (the Action input `replays` does this). With
+`--replays` (or `--require-replays`) every repro file is a problem unless this job
+replayed that exact file and the bug no longer reproduces; a replay that was refused,
+stopped early or hit a file changed since it ran also fails. When the bug is fixed,
+delete the repro file in the same pull request. A repro that leaves the app origin is
+refused, and with `--header`, `--storage-state` or `--login` the replay needs `--url`
+and refuses a repro recorded against another origin.
+
 ## Evidence levels
 
 "Met" is not all the same. okproof grades the evidence behind each criterion on a
