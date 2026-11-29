@@ -42,6 +42,15 @@ All notable changes are listed here. The format follows
 - Lint results are matched to runner outcomes by full test title (and file when known), not substring, so a weak `login` test no longer marks `login works` weak.
 - The assertion heuristic counts call forms only, so a variable named `assertions` is not an assertion.
 - The Node 22 requirement of the browser driver and verifier is reported clearly on Node 20.
+### Docs and community
+
+- Launch kit in `docs/launch/` (post, Show HN and Reddit variants, thread, 90-second demo script), all describing only what 0.3.0 ships.
+- README: animated terminal of the real demo output (`docs/assets/demo.svg`) and an OpenSSF Best Practices badge placeholder (commented out until the project is registered). `scripts/make-assets.mjs` regenerates it and the 1280x640 social preview with okproof's own driver; see `docs/assets/README.md`. The roadmap no longer lists the revert check as unbuilt (it shipped in 0.3.0).
+- `docs/bestpractices-answers.md`: draft OpenSSF Best Practices (passing) answers, with the maintainer-only items marked.
+- `scripts/apply-rulesets.ps1`: maintainer script to apply the `main` ruleset (required checks, review count and code-owner review as parameters, `-DryRun`). `docs/maintainers.md` states the review policy, including that both maintainer accounts are one person.
+- CODEOWNERS names `.okproof/`, `.github/`, `action.yml` and release files explicitly.
+- `docs/good-first-issues.md` (six starter issues) and `scripts/create-issues.ps1` to file them; `docs/reviewers-wanted.md`; `SUPPORT.md`; `docs/repo-settings.md` (topics and the `gh repo edit` command); `docs/adoption.md` (pilot guide and tracker).
+- The feature request template now asks for acceptance criteria.
 
 ## [0.3.0] - 2026-11-25
 
