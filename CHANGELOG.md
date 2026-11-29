@@ -51,6 +51,7 @@ All notable changes are listed here. The format follows
 - CODEOWNERS names `.okproof/`, `.github/`, `action.yml` and release files explicitly.
 - `docs/good-first-issues.md` (six starter issues) and `scripts/create-issues.ps1` to file them; `docs/reviewers-wanted.md`; `SUPPORT.md`; `docs/repo-settings.md` (topics and the `gh repo edit` command); `docs/adoption.md` (pilot guide and tracker).
 - The feature request template now asks for acceptance criteria.
+- Docs site, CITATION.cff, llms.txt, discoverability kit: a GitHub Pages site built from the docs by `scripts/build-site.mjs` (no dependencies; `.github/workflows/pages.yml`), `CITATION.cff`, `llms.txt` and `llms-full.txt` (`npm run llms`), more accurate npm `keywords` and `homepage`, a clearer skill description, and maintainer checklists in `docs/discoverability/`.
 
 ## [0.3.0] - 2026-11-25
 
