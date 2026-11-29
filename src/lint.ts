@@ -7,6 +7,7 @@
 import { open, readdir } from 'node:fs/promises';
 import { join, resolve, relative, sep } from 'node:path';
 import { claimedCriteria, parseProof } from './proof.js';
+import { staleSourceTags, staleTagMessage, type StaleTag } from './taghash.js';
 import type { TestOutcome } from './ledger.js';
 import { bodyWords, criterionKeywords, missingKeywords, stripTags, topWords } from './relevance.js';
 import { judge, type WeakDetail } from './weak-signals.js';
@@ -72,6 +73,8 @@ export interface LintResult {
   dangling: LintFinding[];
   /** Criterion ids no tagged test claims. */
   untested: { id: string; text: string }[];
+  /** Hashed tags ([okproof:1.2#a1b2]) whose criterion text has changed since (see taghash.ts). */
+  staleTags: StaleTag[];
   filesScanned: number;
   notes: string[];
   lines: string[];
@@ -289,10 +292,10 @@ interface FoundTest {
 }
 interface FileFindings {
   tests: FoundTest[];
-  tags: { id: string; line: number; title: string }[];
+  tags: { id: string; hash?: string; line: number; title: string }[];
 }
 
-const TAG_AT = /\[okproof:([\w-]+\.[a-z0-9-]+)\]/y;
+const TAG_AT = /\[okproof:([\w-]+\.[a-z0-9-]+)(?:#([0-9a-f]{4}))?\]/y;
 
 function lineAt(src: string, idx: number, cache: { pos: number; line: number; nl: number }): number {
   // Tags arrive in ascending order; each newline is found once (amortised linear).
@@ -337,7 +340,7 @@ export function analyzeSource(src: string, python: boolean): FileFindings {
     if (!m) continue;
     const id = m[1]!;
     const line = lineAt(src, idx, cache);
-    out.tags.push({ id, line, title: lineText(src, idx) });
+    out.tags.push({ id, ...(m[2] ? { hash: m[2] } : {}), line, title: lineText(src, idx) });
 
     if (python) {
       const defIdx = findPythonDef(pyLines, line - 1);
@@ -647,6 +650,7 @@ export async function lintTests(options: LintOptions = {}): Promise<LintResult> 
     }
     for (const c of criteria) if (!seenIds.has(c.id)) untested.push(c);
   }
+  const staleTags = staleSourceTags(pending, textOf);
 
   const lines: string[] = [];
   for (const w of weak) {
@@ -659,14 +663,15 @@ export async function lintTests(options: LintOptions = {}): Promise<LintResult> 
   }
   for (const o of overclaims) lines.push(`OVERCLAIM ${o.file}:${o.line}  test '${o.test}' claims ${o.ids.length} criteria (${o.ids.join(', ')}); more than ${o.max} in one test is rarely real coverage. Split it, or raise --max-claims`);
   for (const d of dangling) lines.push(`DANGLING  ${d.file}:${d.line}  [okproof:${d.ids[0]}] no such criterion in any proof file`);
+  for (const s of staleTags) lines.push(`STALE-TAG ${s.file}:${s.line}  ${staleTagMessage(s.id, `[okproof:${s.id}#${s.had}]`, s.had, s.now)}`);
   for (const u of untested) lines.push(`UNTESTED  ${u.id}  ${u.text}: no tagged test`);
   for (const n of notes) lines.push(`note: ${n}`);
   const strictRelevance = options.strictRelevance === true;
-  const ok = weak.length === 0 && dangling.length === 0 && (!strictRelevance || (unrelated.length === 0 && overclaims.length === 0));
+  const ok = weak.length === 0 && dangling.length === 0 && staleTags.length === 0 && (!strictRelevance || (unrelated.length === 0 && overclaims.length === 0));
   lines.push(
     `okproof lint: ${scanned} test file${scanned === 1 ? '' : 's'} scanned, ${weak.length} weak, ${unrelated.length} possibly unrelated${strictRelevance ? '' : ' (advisory)'}, ${overclaims.length} over-claiming${strictRelevance ? '' : ' (advisory)'}, ${dangling.length} dangling tag${dangling.length === 1 ? '' : 's'}, ${untested.length} untested criteri${untested.length === 1 ? 'on' : 'a'}`,
   );
-  return { weak, asserting, overclaims, unrelated, dangling, untested, filesScanned: scanned, notes, lines, ok };
+  return { weak, asserting, overclaims, unrelated, dangling, untested, staleTags, filesScanned: scanned, notes, lines, ok };
 }
 
 // ---------------------------------------------------------------------------

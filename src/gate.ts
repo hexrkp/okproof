@@ -7,6 +7,7 @@ import { parseProof, type ProofFile } from './proof.js';
 import type { Ledger } from './ledger.js';
 import { criteriaHash, readVerifyFile } from './verify/ledger.js';
 import { techniqueFindings } from './techniques.js';
+import { staleTagProblems } from './taghash.js';
 import { DEFAULT_MIN_LEVEL, effectiveLevel, requiredLevel, shortfall, type EvidenceLevel } from './evidence.js';
 
 export interface GateOptions {
@@ -187,6 +188,7 @@ export async function evaluateGate(dir: string, options: GateOptions = {}): Prom
     }
     // Differential and revert-check results, when present, can fail a criterion the tests call met.
     for (const f of await techniqueFindings(dir, proof, options)) problems.push(f.message);
+    problems.push(...staleTagProblems(proof, ledger));
   }
 
   // A ledger with no proof file means a proof file was deleted.

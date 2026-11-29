@@ -5,7 +5,7 @@
 //                                 validate proof files and print each criterion's tag;
 //                                 with --issue-body, fail if the issue's checkboxes differ
 
-// okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--check] [dir]
+// okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--check | --push] [dir]
 //                                 write .okproof/<n>.md from the GitHub issue (or a body file);
 //                                 with --check, change nothing and exit 1 if it would change
 // okproof ingest <file> [dir] [--lint [path|glob]]
@@ -43,8 +43,10 @@ import { runDiffCommand, runRevertCommand } from './techcli.js';
 import { DEFAULT_MIN_LEVEL, parseLevel, type EvidenceLevel } from './evidence.js';
 import { repoFromRemote, runDoctor } from './doctor.js';
 import { spawnSync } from 'node:child_process';
+import { pushMissingCriteria } from './sync-push.js';
+import { runTagHash } from './taghash.js';
 
-const USAGE = 'Usage: okproof check [dir] [--issue-body <file> [--issue N]] | okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--check] [dir] | okproof ingest <junit.xml|ctrf.json> [dir] [--format junit|ctrf] [--lint [path|glob]] | okproof gate [dir] [--results <junit.xml|ctrf.json> [--format junit|ctrf]] [--require-issues 142,143] [--allow-empty] [--lint [path|glob]] | okproof lint [--tests <path|glob>] [--strict-relevance] [--max-claims N] [dir] | okproof init [--issue N --title T] [--runner playwright|junit|ctrf|vitest|jest|pytest] [--agents] [--workflow] [--yes] | okproof diff --base <ref> --test "<command>" --results <file> [--format junit|ctrf] [--timeout s] [--allow-preexisting] [dir] | okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [--mutate [--max-mutants n] [--allow-survivors]] [dir] | okproof doctor [--repo owner/name] [--dir .okproof] [--check <job name>] [--no-network] | okproof mcp | okproof verify --url <baseUrl> [--probes-only | --no-probes] [--wait-until load|domcontentloaded|networkidle] [--max-steps n] [--budget-tokens n] [--model id] [options]. Any command that builds or checks ledgers also takes --min-level E0..E4 (default E2); ingest and gate --results take --proof-matches-base';
+const USAGE = 'Usage: okproof check [dir] [--issue-body <file> [--issue N]] | okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--check | --push] [dir] | okproof tag-hash <id> [dir] | okproof ingest <junit.xml|ctrf.json> [dir] [--format junit|ctrf] [--lint [path|glob]] | okproof gate [dir] [--results <junit.xml|ctrf.json> [--format junit|ctrf]] [--require-issues 142,143] [--allow-empty] [--lint [path|glob]] | okproof lint [--tests <path|glob>] [--strict-relevance] [--max-claims N] [dir] | okproof init [--issue N --title T] [--runner playwright|junit|ctrf|vitest|jest|pytest] [--agents] [--workflow] [--yes] | okproof diff --base <ref> --test "<command>" --results <file> [--format junit|ctrf] [--timeout s] [--allow-preexisting] [dir] | okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [--mutate [--max-mutants n] [--allow-survivors]] [dir] | okproof doctor [--repo owner/name] [--dir .okproof] [--check <job name>] [--no-network] | okproof mcp | okproof verify --url <baseUrl> [--probes-only | --no-probes] [--wait-until load|domcontentloaded|networkidle] [--max-steps n] [--budget-tokens n] [--model id] [options]. Any command that builds or checks ledgers also takes --min-level E0..E4 (default E2); ingest and gate --results take --proof-matches-base';
 const argv = process.argv.slice(2);
 const lintRequest = (): LintRequest | undefined => (lintFlag === undefined ? undefined : { ...(typeof lintFlag === 'string' ? { tests: lintFlag } : tests !== undefined ? { tests } : {}), strictRelevance, ...(maxClaims !== undefined ? { maxClaims } : {}) });
 let format: string | undefined;
@@ -204,11 +206,13 @@ async function runSync(): Promise<number> {
   const valued = new Set(['issue', 'repo', 'body-file', 'title']);
   const v = new Map<string, string>();
   let check = false;
+  let push = false;
   const rest: string[] = [];
   const list = args.slice(1);
   for (let i = 0; i < list.length; i++) {
     const a = list[i]!;
     if (a === '--check') check = true;
+    else if (a === '--push') push = true;
     else if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       const k = eq === -1 ? a.slice(2) : a.slice(2, eq);
@@ -231,6 +235,10 @@ async function runSync(): Promise<number> {
   }
   const issue = Number(raw.replace(/^#/, ''));
   const dir = rest[0] ?? '.okproof';
+  if (push && (check || v.has('body-file'))) {
+    console.error(`--push writes to the GitHub issue, so it cannot be combined with --check or --body-file. ${USAGE}`);
+    return 2;
+  }
   let title: string | undefined = v.get('title');
   let body: string;
   const bodyFile = v.get('body-file');
@@ -267,6 +275,18 @@ async function runSync(): Promise<number> {
     });
     title = title ?? fetched.title;
     body = fetched.body;
+    if (push) {
+      // Opt-in: append criteria only the proof file has to the issue, so the sync below keeps them.
+      let mine: string[] = [];
+      try {
+        mine = parseProof(await readFile(join(dir, `${issue}.md`), 'utf8')).criteria.map((c) => c.text);
+      } catch {
+        /* no proof file yet: nothing to push */
+      }
+      const pushed = await pushMissingCriteria({ repo, issue, criteria: mine, token: process.env.GITHUB_TOKEN || process.env.GH_TOKEN, apiUrl: process.env.GITHUB_API_URL });
+      body = pushed.body;
+      for (const t of pushed.added) console.log(`  pushed to #${issue}: ${t}`);
+    }
   }
   const result = await syncProofFile({ dir, issue, title, body, write: !check });
   const { lines, warnings } = describeSync(issue, result, !check);
@@ -371,6 +391,7 @@ async function main(): Promise<number> {
     return 1;
   }
   if (cmd === 'sync') return runSync();
+  if (cmd === 'tag-hash') return runTagHash(args.slice(1));
   if (cmd === 'ingest') {
     const file = args[1];
     if (!file) {
