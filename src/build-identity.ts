@@ -70,7 +70,8 @@ export function originOf(url: string): string | undefined {
 
 /** The expectation set by flags or the Action (OKPROOF_EXPECT_COMMIT, OKPROOF_EXPECT_URL), or undefined when none. */
 export function resolveExpectation(env: Record<string, string | undefined> = process.env): BuildExpectation | undefined {
-  const commits = parseCommits(env.OKPROOF_EXPECT_COMMIT ?? '');
+  const rawCommit = (env.OKPROOF_EXPECT_COMMIT ?? '').trim();
+  const commits = rawCommit.toLowerCase() === 'off' ? [] : parseCommits(rawCommit);
   const rawUrl = (env.OKPROOF_EXPECT_URL ?? '').trim();
   let url: string | undefined;
   if (rawUrl !== '') {

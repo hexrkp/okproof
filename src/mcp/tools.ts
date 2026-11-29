@@ -8,6 +8,7 @@ import { finalize } from '../finalize.js';
 import { lintTests } from '../lint.js';
 import type { Ledger, LedgerEntry, Verdict } from '../ledger.js';
 import { evaluateGate, staleness } from '../gate.js';
+import { FINDINGS_SCHEMA, runFindingsTool } from './findings-tool.js';
 import { DEFAULT_MIN_LEVEL, asLevel, formatLevel, requiredLevel, shortfall } from '../evidence.js';
 
 export interface ToolContext {
@@ -390,7 +391,22 @@ const okproof_lint: ToolDefinition = {
   },
 };
 
-export const tools: ToolDefinition[] = [okproof_criteria, okproof_status, okproof_ingest_junit, okproof_add_criterion, okproof_lint];
+const okproof_verify_findings: ToolDefinition = {
+  name: 'okproof_verify_findings',
+  description:
+    'Check review findings (machine or human) against the code with no model: confirmed (the quoted code is still there and the repro still fails), fixed, false-positive-suspect (the quoted code never existed), outside-scope (not in the PR diff) or unverified. ' +
+    'Call it on a review before acting on the review, to separate real findings from invented ones.',
+  inputSchema: FINDINGS_SCHEMA,
+  async handler(args, ctx) {
+    try {
+      return await runFindingsTool(args, ctx.cwd, (p) => resolveInside(ctx.cwd, p, 'findings'));
+    } catch (e) {
+      throw e instanceof ToolFailure ? e : new ToolFailure((e as Error).message);
+    }
+  },
+};
+
+export const tools: ToolDefinition[] = [okproof_criteria, okproof_status, okproof_ingest_junit, okproof_add_criterion, okproof_lint, okproof_verify_findings];
 
 /** Run a tool; handler failures become isError results, never throw. */
 export async function runTool(tool: ToolDefinition, args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {

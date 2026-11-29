@@ -237,7 +237,7 @@ runs:
         DIR: ${{ inputs.dir }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
         OKPROOF_NO_COMMENT: ${{ inputs.comment == 'true' && '0' || '1' }}
-        OKPROOF_EXPECT_COMMIT: ${{ inputs.expect-commit == 'off' && '' || inputs.expect-commit != '' && inputs.expect-commit || format('{0},{1}', github.sha, github.event.pull_request.head.sha) }}
+        OKPROOF_EXPECT_COMMIT: ${{ inputs.expect-commit != '' && inputs.expect-commit || format('{0},{1}', github.sha, github.event.pull_request.head.sha) }}
         OKPROOF_EXPECT_URL: ${{ inputs.expect-url }}
         OKPROOF_BASELINE: ${{ inputs.baseline }}
       run: |
@@ -275,7 +275,7 @@ runs:
         REQUIRED: ${{ steps.issues.outputs.required }}
         MIN_LEVEL: ${{ inputs.min-level }}
         BASE_MATCH: ${{ steps.base.outputs.matches }}
-        OKPROOF_EXPECT_COMMIT: ${{ inputs.expect-commit == 'off' && '' || inputs.expect-commit != '' && inputs.expect-commit || format('{0},{1}', github.sha, github.event.pull_request.head.sha) }}
+        OKPROOF_EXPECT_COMMIT: ${{ inputs.expect-commit != '' && inputs.expect-commit || format('{0},{1}', github.sha, github.event.pull_request.head.sha) }}
         OKPROOF_EXPECT_URL: ${{ inputs.expect-url }}
         OKPROOF_BASELINE: ${{ inputs.baseline }}
       run: |
