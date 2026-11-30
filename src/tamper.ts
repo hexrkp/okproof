@@ -109,13 +109,42 @@ export function parseDiff(text: string): FileDiff[] {
 
 const isIdChar = (c: string | undefined): boolean => c !== undefined && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c === '_' || c === '$');
 
-/** True when `call` (like "xit(") appears in `line` and is not the tail of a longer name (so "exit(" is not "xit("). */
-function hasCall(line: string, call: string): boolean {
+/**
+ * Which characters of a line are code: false for the inside of a string or template literal, and for a trailing comment
+ * (// ... or a # that starts a word). A marker such as test.skip( inside a string is data (a fixture in a test of a tool
+ * like this one), not a skipped test. One pass over the line, linear in its length. Line-based: a template literal that
+ * began on an earlier line is not known to be open, which is a stated limit.
+ */
+export function codeMask(line: string): Uint8Array {
+  const mask = new Uint8Array(line.length);
+  let quote: string | undefined;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!;
+    if (quote !== undefined) {
+      if (c === '\\') i++; // an escaped character cannot close the string
+      else if (c === quote) quote = undefined;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === '`') {
+      quote = c;
+      continue;
+    }
+    if ((c === '/' && line[i + 1] === '/') || (c === '#' && (i === 0 || line[i - 1] === ' ' || line[i - 1] === '\t'))) break;
+    mask[i] = 1;
+  }
+  return mask;
+}
+
+/**
+ * True when `needle` appears in the code part of `line`. With `wholeName` it must not be the tail of a longer name
+ * (so "exit(" is not "xit(" and "benefit(" is not "fit(").
+ */
+function inCode(line: string, mask: Uint8Array, needle: string, wholeName: boolean): boolean {
   let from = 0;
   for (;;) {
-    const at = line.indexOf(call, from);
+    const at = line.indexOf(needle, from);
     if (at < 0) return false;
-    if (!isIdChar(line[at - 1])) return true;
+    if (mask[at] === 1 && !(wholeName && isIdChar(line[at - 1]))) return true;
     from = at + 1;
   }
 }
@@ -133,37 +162,41 @@ const EXIT_SHORTCUTS = ['process.exit(0)', 'sys.exit(0)', 'os._exit(0)', 'System
 
 export function skipMarker(line: string): string | undefined {
   if (isCommentLine(line)) return undefined;
-  for (const m of SKIP_MARKERS) if (line.includes(m)) return m;
-  for (const c of SKIP_CALLS) if (hasCall(line, c)) return c;
+  const mask = codeMask(line);
+  for (const m of SKIP_MARKERS) if (inCode(line, mask, m, false)) return m;
+  for (const c of SKIP_CALLS) if (inCode(line, mask, c, true)) return c;
   return undefined;
 }
 
 export function onlyMarker(line: string): string | undefined {
   if (isCommentLine(line)) return undefined;
-  for (const m of ONLY_MARKERS) if (line.includes(m)) return m;
-  for (const c of ONLY_CALLS) if (hasCall(line, c)) return c;
+  const mask = codeMask(line);
+  for (const m of ONLY_MARKERS) if (inCode(line, mask, m, false)) return m;
+  for (const c of ONLY_CALLS) if (inCode(line, mask, c, true)) return c;
   return undefined;
 }
 
 export function exitShortcut(line: string): string | undefined {
   if (isCommentLine(line)) return undefined;
-  for (const m of EXIT_SHORTCUTS) if (line.includes(m)) return m;
-  // a bare exit(0) / quit() call, but not "process.exit(1)" or the tail of another name
-  return hasCall(line, 'exit(0)') ? 'exit(0)' : undefined;
+  const mask = codeMask(line);
+  for (const m of EXIT_SHORTCUTS) if (inCode(line, mask, m, false)) return m;
+  // a bare exit(0) call, but not "process.exit(1)" or the tail of another name
+  return inCode(line, mask, 'exit(0)', true) ? 'exit(0)' : undefined;
 }
 
 const ASSERT_TOKENS = ['expect(', 'assert(', 'assert.', 'assert_', 'assertEqual', 'assertTrue', 'assertThat', 'assertEquals', 'self.assert', 'Assert.', '.should', 't.Error', 't.Fatal', 'require.'];
 
-/** How many assertion-looking tokens a line holds (a heuristic; only the difference between removed and added matters). */
+/** How many assertion-looking tokens the code part of a line holds (a heuristic; only the difference between removed and added matters). */
 export function assertionCount(line: string): number {
   if (isCommentLine(line)) return 0;
+  const mask = codeMask(line);
   let n = 0;
   for (const tok of ASSERT_TOKENS) {
     let from = 0;
     for (;;) {
       const at = line.indexOf(tok, from);
       if (at < 0) break;
-      n++;
+      if (mask[at] === 1) n++;
       from = at + tok.length;
     }
   }

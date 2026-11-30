@@ -683,7 +683,9 @@ and similar added, `.only` or `fit` added (the rest of the run is skipped), a sn
 deliberate change with the **`okproof-test-change`** label (the Action's `tamper-guard`, on by default) or
 `--allow-test-change`. This reads the diff: it knows test titles in JavaScript, TypeScript, Python and Go, and the
 skip, only, snapshot and exit checks work on any language's test files; it is a heuristic that says "look here", not a
-proof, and a reviewer decides. `--skip-tamper-check` and `--skip-criteria-check` turn either comparison off for `gate --base`.
+proof, and a reviewer decides. A marker inside a string or a trailing comment is data and is ignored (a test of a tool
+like this one is full of them); it reads one line at a time, so a template literal that was opened on an earlier line is
+not known to be open. `--skip-tamper-check` and `--skip-criteria-check` turn either comparison off for `gate --base`.
 
 An issue that keeps its cases in a table (ID, case, expected) works too:
 `okproof sync --issue 142 --table "Test cases" --id-col ID --text-col Expected` makes each row a criterion whose stable

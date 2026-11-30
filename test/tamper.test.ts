@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertionCount, declaredTitle, exitShortcut, isSnapshotPath, onlyMarker, parseDiff, skipMarker, tamperFindings } from '../src/tamper.js';
+import { assertionCount, codeMask, declaredTitle, exitShortcut, isSnapshotPath, onlyMarker, parseDiff, skipMarker, tamperFindings } from '../src/tamper.js';
 
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 
@@ -248,4 +248,32 @@ test('action.yml: the tamper guard is wired from the base step to the gate, with
   assert.match(yml, /extra\+=\(--allow-test-change\)/);
   assert.match(yml, /extra\+=\(--skip-tamper-check\)/);
   assert.match(yml, /extra\+=\(--skip-criteria-check\)/);
+});
+
+test('a marker inside a string or a trailing comment is data, not a skipped test', () => {
+  // the detector's own tests are full of these
+  assert.equal(skipMarker('assert.ok(skipMarker("test.skip(\'x\', () => {})"));'), undefined);
+  assert.equal(skipMarker("const fixture = 'it.skip(\"x\")';"), undefined);
+  assert.equal(onlyMarker('const t = `test.only(\'x\')`;'), undefined);
+  assert.equal(exitShortcut("run('process.exit(0)');"), undefined);
+  assert.equal(exitShortcut('const text = "sys.exit(0)"'), undefined);
+  assert.equal(skipMarker("doThing(); // test.skip('x') comes later"), undefined);
+  assert.equal(skipMarker('x = 1  # @pytest.mark.skip is documented here'), undefined);
+  assert.equal(assertionCount("const s = 'expect(a).toBe(1)';"), 0, 'an assertion inside a string is not an assertion');
+});
+
+test('real code that also has strings on the line is still found', () => {
+  assert.ok(skipMarker("test.skip('a title with exit(0) in it', () => {})"), 'the .skip( is code even though the title is a string');
+  assert.ok(onlyMarker("describe.only('group', () => { it('x', () => {}); });"));
+  assert.ok(exitShortcut("console.log('done'); process.exit(0);"), 'the exit is code after a string');
+  assert.ok(skipMarker("it('a \\' quote', () => {}); xit('b', () => {})"), 'an escaped quote does not hide the next call');
+  assert.equal(assertionCount("expect(a).toBe('expect(b)')"), 1, 'only the real expect counts');
+});
+
+test('codeMask is linear and survives an unterminated string and a hostile line', () => {
+  const t = Date.now();
+  codeMask("'" + 'a'.repeat(1_000_000));
+  codeMask('"\\'.repeat(500_000));
+  for (let i = 0; i < 50; i++) skipMarker('.skip('.repeat(20000));
+  assert.ok(Date.now() - t < 2000, `took ${Date.now() - t} ms`);
 });
