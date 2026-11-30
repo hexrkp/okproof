@@ -1,6 +1,6 @@
 # Repository settings (maintainer runs these)
 
-Nothing here is applied by the repository itself. Run the commands as `rudr19` after `gh auth login`.
+Nothing here is applied by the repository itself. Run the commands as a repository admin after `gh auth login`.
 
 ## Description, website and topics
 
@@ -23,7 +23,7 @@ playwright  pull-request  quality-assurance  test-automation  testing  typescrip
 One command sets the description, the website and every topic. `--add-topic` only adds, so existing topics stay:
 
 ```bash
-gh repo edit rudr19/okproof \
+gh repo edit okproof/okproof \
   --description "Your agent says it's done. okproof proves it, criterion by criterion. Works with Playwright, JUnit, CTRF and any runner; zero dependencies." \
   --homepage "https://www.npmjs.com/package/okproof" \
   --add-topic ai-coding-agents --add-topic code-review --add-topic github-actions \
@@ -34,10 +34,10 @@ gh repo edit rudr19/okproof \
 PowerShell (same command, one line):
 
 ```powershell
-gh repo edit rudr19/okproof --description "Your agent says it's done. okproof proves it, criterion by criterion. Works with Playwright, JUnit, CTRF and any runner; zero dependencies." --homepage "https://www.npmjs.com/package/okproof" --add-topic ai-coding-agents --add-topic code-review --add-topic github-actions --add-topic merge-gate --add-topic pull-request --add-topic quality-assurance --add-topic test-automation --add-topic typescript --add-topic zero-dependencies
+gh repo edit okproof/okproof --description "Your agent says it's done. okproof proves it, criterion by criterion. Works with Playwright, JUnit, CTRF and any runner; zero dependencies." --homepage "https://www.npmjs.com/package/okproof" --add-topic ai-coding-agents --add-topic code-review --add-topic github-actions --add-topic merge-gate --add-topic pull-request --add-topic quality-assurance --add-topic test-automation --add-topic typescript --add-topic zero-dependencies
 ```
 
-Check afterwards: `gh api repos/rudr19/okproof --jq '.topics'`.
+Check afterwards: `gh api repos/okproof/okproof --jq '.topics'`.
 
 ## Social preview image
 

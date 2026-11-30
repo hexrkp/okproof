@@ -8,7 +8,7 @@ okproof is pre-1.0. Only the latest release gets security fixes.
 
 Please report privately through GitHub:
 **Security → Report a vulnerability** on
-[rudr19/okproof](https://github.com/rudr19/okproof/security/advisories/new).
+[okproof/okproof](https://github.com/okproof/okproof/security/advisories/new).
 
 Don't open a public issue for a security problem.
 

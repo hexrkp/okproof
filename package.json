@@ -1,17 +1,17 @@
 {
   "name": "okproof",
   "version": "0.4.0",
-  "mcpName": "io.github.rudr19/okproof",
+  "mcpName": "io.github.okproof/okproof",
   "description": "Prove agent-written pull requests against their acceptance criteria. Works with Playwright Test or any runner that writes JUnit XML.",
   "license": "Apache-2.0",
   "author": "Rudra Kumar Pandey",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/rudr19/okproof.git"
+    "url": "git+https://github.com/okproof/okproof.git"
   },
-  "homepage": "https://rudr19.github.io/okproof/",
+  "homepage": "https://okproof.github.io/okproof/",
   "bugs": {
-    "url": "https://github.com/rudr19/okproof/issues"
+    "url": "https://github.com/okproof/okproof/issues"
   },
   "type": "module",
   "main": "dist/src/index.js",

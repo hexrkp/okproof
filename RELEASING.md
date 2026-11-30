@@ -4,7 +4,7 @@ Official versions are published only by `.github/workflows/release.yml`, when a
 GitHub release is published. The workflow runs the tests, checks that the tag
 equals `package.json`'s version, publishes to npm with a provenance
 attestation, attests the tarball, attaches the tarball and its attestation bundle (okproof-<version>.intoto.jsonl) to the release, and then moves the `v0` tag to the released
-commit so `uses: rudr19/okproof@v0` follows it.
+commit so `uses: okproof/okproof@v0` follows it.
 
 Nobody publishes from a laptop. Never run `npm publish` by hand: it would ship
 without provenance.
@@ -61,7 +61,7 @@ without provenance.
 7. Approve the `npm` environment deployment when GitHub asks. The workflow then:
    - fails fast if the tag differs from `package.json`'s version;
    - stamps the released commit into `src/release-info.ts` (`scripts/stamp-release.mjs`), so the
-     published package can write `uses: rudr19/okproof@<sha> # vX.Y.Z` from `okproof init --workflow`;
+     published package can write `uses: okproof/okproof@<sha> # vX.Y.Z` from `okproof init --workflow`;
    - runs `npm ci --ignore-scripts` and `npm test`;
    - packs, attests the tarball (`actions/attest-build-provenance`), and runs
      `npm publish --provenance --access public`;
@@ -86,10 +86,10 @@ npx okproof nonsense; echo "exit $?"           # prints usage, exit 2: the CLI s
 
 # Tarball provenance, from a downloaded tarball:
 npm pack okproof@0.1.0
-gh attestation verify okproof-0.1.0.tgz --repo rudr19/okproof
+gh attestation verify okproof-0.1.0.tgz --repo okproof/okproof
 
 # The moving tag:
-git ls-remote --tags https://github.com/rudr19/okproof v0 v0.1.0   # same commit
+git ls-remote --tags https://github.com/okproof/okproof v0 v0.1.0   # same commit
 ```
 
 ## If something fails

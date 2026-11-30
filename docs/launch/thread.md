@@ -29,5 +29,5 @@ Honest limits: the demo's agent and verifier are scripted, so it shows the pipel
 **7**
 Try it: npx okproof init --agents --workflow --runner playwright
 Or watch the demo: npm run demo (Node 22, Chrome, no API key).
-https://github.com/rudr19/okproof
+https://github.com/okproof/okproof
 Looking for pilot repos and independent reviewers. Tell me where "all met" would still be wrong.

@@ -3,7 +3,7 @@
   MAINTAINER SCRIPT. Creates or updates the repository ruleset that protects the default branch.
 
 .DESCRIPTION
-  Run this yourself as the repository admin (rudr19) after `gh auth login`. It is NOT run by CI
+  Run this yourself as the repository admin (a repository admin) after `gh auth login`. It is NOT run by CI
   and nothing in the repository calls it. It writes to GitHub, so read -DryRun output first.
 
   The ruleset it applies:
@@ -27,7 +27,7 @@
   An existing ruleset with the same name is updated in place; otherwise one is created.
 
 .PARAMETER Repo
-  owner/name. Default rudr19/okproof.
+  owner/name. Default okproof/okproof.
 
 .PARAMETER RulesetName
   Name of the ruleset to create or update. Default "Protect main".
@@ -56,7 +56,7 @@
 #>
 [CmdletBinding()]
 param(
-  [string]$Repo = 'rudr19/okproof',
+  [string]$Repo = 'okproof/okproof',
   [string]$RulesetName = 'Protect main',
   [ValidateRange(0, 6)][int]$RequiredApprovingReviewCount = 0,
   [switch]$RequireCodeOwnerReview,

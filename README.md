@@ -2,15 +2,14 @@
 
 **Your agent says it's done. okproof proves it, criterion by criterion.**
 
-[![CI](https://github.com/rudr19/okproof/actions/workflows/ci.yml/badge.svg)](https://github.com/rudr19/okproof/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/rudr19/okproof/actions/workflows/codeql.yml/badge.svg)](https://github.com/rudr19/okproof/actions/workflows/codeql.yml)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/rudr19/okproof/badge)](https://scorecard.dev/viewer/?uri=github.com/rudr19/okproof)
+[![CI](https://github.com/okproof/okproof/actions/workflows/ci.yml/badge.svg)](https://github.com/okproof/okproof/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/okproof/okproof/actions/workflows/codeql.yml/badge.svg)](https://github.com/okproof/okproof/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/okproof/okproof/badge)](https://scorecard.dev/viewer/?uri=github.com/okproof/okproof)
 [![npm version](https://img.shields.io/npm/v/okproof.svg)](https://www.npmjs.com/package/okproof)
-[![License](https://img.shields.io/github/license/rudr19/okproof.svg)](LICENSE)
+[![License](https://img.shields.io/github/license/okproof/okproof.svg)](LICENSE)
 [![npm downloads/week](https://img.shields.io/npm/dw/okproof)](https://www.npmjs.com/package/okproof)
 [![npm downloads total](https://img.shields.io/npm/dt/okproof)](https://npm-stat.com/charts.html?package=okproof)
-[![GitHub release downloads](https://img.shields.io/github/downloads/rudr19/okproof/total)](https://github.com/rudr19/okproof/releases)
-[![GitHub stars](https://img.shields.io/github/stars/rudr19/okproof?style=social)](https://github.com/rudr19/okproof)
+[![GitHub stars](https://img.shields.io/github/stars/okproof/okproof?style=social)](https://github.com/okproof/okproof)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17307/badge)](https://www.bestpractices.dev/projects/17307)
 
 ![okproof demo: an agent says done 5/5, okproof reports 3 met, 1 failed, 1 untested](docs/assets/demo.svg)
@@ -20,7 +19,25 @@
 
 okproof checks a pull request against the acceptance criteria in its issue and fails the merge check until each one is backed by a passing test. It is for teams that let coding agents (or people) open pull requests and want evidence, not a claim, that the work does what the issue asked.
 
-Docs: [rudr19.github.io/okproof](https://rudr19.github.io/okproof/)
+Docs: [okproof.github.io/okproof](https://okproof.github.io/okproof/)
+
+### What we are building toward
+
+An agent saying "done" should never be enough to merge. The aim is an auditor
+that tries to **disprove** done: every criterion in the issue either has
+evidence behind it or is reported as unproven, with no model's opinion in the
+verdict.
+
+- **Today:** proof files, a ledger and a merge gate; Playwright, JUnit and CTRF
+  ingest; weak-test detection; differential proof and a revert check; an MCP
+  server so agents can check their own work; signed ledgers from the Action.
+- **Next:** more runner coverage and more zero-token attacks in the verifier.
+- **Later, not built yet:** a hosted proof page with history, "Harden" (commit
+  passing verifier runs as tests), and Firefox and WebKit in the driver.
+
+The full, ordered list is in the [roadmap](#project). Reviewers and contributors
+are wanted: see [CONTRIBUTING](CONTRIBUTING.md) and
+[reviewers wanted](docs/reviewers-wanted.md).
 
 "Proves" is the promise; here is exactly what is checked. okproof compares a
 pull request with the acceptance criteria in its issue. The criteria go in a
@@ -50,7 +67,7 @@ npx okproof init --agents --workflow --runner playwright
 That one command, in your repo:
 
 - creates `.okproof/` with an example proof file (use `--issue 142 --title "Pro upgrade"` for a real one);
-- writes `.github/workflows/okproof.yml`: it runs your tests with a JUnit reporter, then `rudr19/okproof` ingests the results and gates the merge (`--runner` is one of `playwright`, `junit`, `ctrf`, `vitest`, `jest`, `pytest`). In a published release the Action is pinned to the release's full commit SHA with the version in a comment; a build that does not know its commit writes `@v0` plus a comment telling you to pin (see [Pin the Action by commit SHA](#pin-the-action-by-commit-sha));
+- writes `.github/workflows/okproof.yml`: it runs your tests with a JUnit reporter, then `okproof/okproof` ingests the results and gates the merge (`--runner` is one of `playwright`, `junit`, `ctrf`, `vitest`, `jest`, `pytest`). In a published release the Action is pinned to the release's full commit SHA with the version in a comment; a build that does not know its commit writes `@v0` plus a comment telling you to pin (see [Pin the Action by commit SHA](#pin-the-action-by-commit-sha));
 - teaches coding agents the loop: it adds an okproof section to `AGENTS.md` and `CLAUDE.md`, copies the skill to `.claude/skills/okproof/SKILL.md`, and adds the okproof server to `.mcp.json` without touching your other servers. Everything `init` writes that runs okproof names the exact version (`npx -y okproof@<version> mcp`, `npx okproof@<version> gate`), so an agent session never runs whatever the registry serves that day.
 
 Then edit the proof file, tag your tests with `[okproof:<id>]`, and push. The
@@ -562,7 +579,7 @@ with `fetch-depth: 0`, so the base branch and merge base exist):
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: rudr19/okproof@v0
+      - uses: okproof/okproof@v0
         with:
           results: junit.xml
           differential: 'on'
@@ -665,7 +682,7 @@ jobs:
       - run: npm ci
       - run: npx vitest run --reporter=junit --outputFile=junit.xml
       - id: okproof
-        uses: rudr19/okproof@v0
+        uses: okproof/okproof@v0
         with:
           results: junit.xml
       - run: echo "proven=${{ steps.okproof.outputs.proven }}"
@@ -702,7 +719,7 @@ re-pointed by anyone who can push tags. A full commit SHA cannot. Pin the Action
 the way you pin your other third-party actions:
 
 ```yaml
-      - uses: rudr19/okproof@<full 40-character commit sha> # v0.4.0
+      - uses: okproof/okproof@<full 40-character commit sha> # v0.4.0
 ```
 
 `okproof init --workflow` does this for you in a published release (the release
@@ -734,7 +751,7 @@ Set `attest: true` and give the job `id-token: write` and `attestations: write`:
       id-token: write
       attestations: write
     steps:
-      - uses: rudr19/okproof@<full commit sha> # v0.4.0
+      - uses: okproof/okproof@<full commit sha> # v0.4.0
         with:
           results: junit.xml
           attest: true
@@ -1052,7 +1069,7 @@ platform, visual diffing, load testing, monitoring, and grading pull requests
 with a model's opinion. See [WHY.md](WHY.md) for principles.
 
 **Who decides.** The maintainer and project lead is Rudra Kumar Pandey
-([@rudr19](https://github.com/rudr19)). Small changes: a pull request with
+([@hexrkp](https://github.com/hexrkp)). Small changes: a pull request with
 passing checks and maintainer approval. Larger changes (new commands, file
 formats, anything touching the principles in [WHY.md](WHY.md)): open an issue
 with a short proposal first and leave it open at least 5 days; the maintainer

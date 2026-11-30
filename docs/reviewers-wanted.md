@@ -12,7 +12,7 @@ distrust claims. If you can spare a few hours, an independent review is the most
 > independent review? Pick whichever fits you: a read of the gate and ledger logic, a try to fool the weak-test
 > lint, or a review of the next pull request. You would be listed as a reviewer (and, if you want, a code owner
 > for `.okproof/`, `.github/` and `action.yml`), and credited for anything you find. The checklist is in
-> docs/reviewers-wanted.md. https://github.com/rudr19/okproof
+> docs/reviewers-wanted.md. https://github.com/okproof/okproof
 
 ## What a reviewer can do
 

@@ -30,7 +30,7 @@ fixtures), the Stryker part of E-16.
 | B-09 `verify` has no `--check-links` or token budget | partly fixed in 0.3.0 (`--budget-tokens`, `src/cli.ts:164`); `--check-links` fixed in `fix/research-security` | `96b9a2a` |
 | B-10 comment marker matched for any author | fixed in `fix/research-security` | `840893e` |
 | B-11 two proof files for one issue overwrite a ledger | not assigned this round | The gate rejects duplicates (`src/gate.ts`), so it is confusing, not unsafe |
-| B-12 `@v0` is mutable | fixed in this branch | `init --workflow` writes `rudr19/okproof@<full sha> # vX.Y.Z` when the release stamped its commit (`src/release-info.ts`, `scripts/stamp-release.mjs`, `release.yml`); otherwise `@v0` with a comment to pin; README "Pin the Action by commit SHA"; tests in `test/supply-chain.test.ts` |
+| B-12 `@v0` is mutable | fixed in this branch | `init --workflow` writes `okproof/okproof@<full sha> # vX.Y.Z` when the release stamped its commit (`src/release-info.ts`, `scripts/stamp-release.mjs`, `release.yml`); otherwise `@v0` with a comment to pin; README "Pin the Action by commit SHA"; tests in `test/supply-chain.test.ts` |
 | B-13 Action builds from source on every run | fixed in this branch | `runtime: published` (default) installs the exact version, runs `npm audit signatures`, uses that copy (`scripts/action-runtime.mjs`); `runtime: source` keeps the old path (self-test uses it) |
 | B-14 `engines` cannot express Node 22 for the driver | partly fixed in `fix/research-security` (clear runtime message, `96b9a2a`); `engines` itself cannot express it | documented in the README |
 | B-15 duplicated sentence in WHY.md | fixed in this branch | commit "Fix doc drift" |

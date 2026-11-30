@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: rudr19/okproof@v0
+      - uses: okproof/okproof@v0
         with:
           results: junit.xml
 `;
@@ -211,7 +211,7 @@ test('doctor: patterns behave like CODEOWNERS and .gitignore', () => {
 });
 
 test('doctor: repoFromRemote drops credentials and rejects other hosts', () => {
-  assert.equal(repoFromRemote('https://rudr19@github.com/rudr19/okproof.git\n'), 'rudr19/okproof');
+  assert.equal(repoFromRemote('https://rudr19@github.com/okproof/okproof.git\n'), 'okproof/okproof');
   assert.equal(repoFromRemote('https://github.com/o/r'), 'o/r');
   assert.equal(repoFromRemote('git@github.com:o/r.git'), 'o/r');
   assert.equal(repoFromRemote('https://example.com/o/r.git'), undefined);

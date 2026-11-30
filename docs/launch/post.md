@@ -71,11 +71,11 @@ npx okproof init --agents --workflow --runner playwright
 That creates `.okproof/` with an example proof file, a CI workflow, and the agent instructions. Edit the criteria, tag your tests, push. To watch the demo first (Node 22, Chrome, no API key):
 
 ```bash
-git clone https://github.com/rudr19/okproof && cd okproof
+git clone https://github.com/okproof/okproof && cd okproof
 npm install && npm run demo
 ```
 
-- Repo: https://github.com/rudr19/okproof
+- Repo: https://github.com/okproof/okproof
 - npm: https://www.npmjs.com/package/okproof
 - Demo video: {{video-link}}
 

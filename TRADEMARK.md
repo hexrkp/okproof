@@ -33,9 +33,9 @@ Forking is welcome. Give your fork a different name and logo, and say it's
 ## Official releases
 
 The only official packages are the ones published from
-[github.com/rudr19/okproof](https://github.com/rudr19/okproof) by its release
+[github.com/okproof/okproof](https://github.com/okproof/okproof) by its release
 workflow, with npm provenance. Check provenance with `npm audit signatures`.
 
 ## Questions or permission
 
-Open an issue, or contact [@rudr19](https://github.com/rudr19).
+Open an issue, or contact [@hexrkp](https://github.com/hexrkp).

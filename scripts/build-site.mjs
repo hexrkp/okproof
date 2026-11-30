@@ -12,9 +12,9 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { basename, join, posix, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const BASE_URL = 'https://rudr19.github.io/okproof/';
-export const REPO_URL = 'https://github.com/rudr19/okproof';
-const RAW_URL = 'https://raw.githubusercontent.com/rudr19/okproof/main/';
+export const BASE_URL = 'https://okproof.github.io/okproof/';
+export const REPO_URL = 'https://github.com/okproof/okproof';
+const RAW_URL = 'https://raw.githubusercontent.com/okproof/okproof/main/';
 
 export function esc(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');

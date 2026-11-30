@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/rudr19/okproof/docs/schemas/ledger-run.schema.json",
+  "$id": "https://github.com/okproof/okproof/docs/schemas/ledger-run.schema.json",
   "title": "okproof ledger: run assessment fields",
   "description": "Fields okproof 0.4 adds to ledger-<issue>.json: run identity, results files, the build check and completeness. Entries may have verdict flaky, partial or wrong-build, with a plain-language reason.",
   "type": "object",

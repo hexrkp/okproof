@@ -6,5 +6,5 @@ In short: be respectful, assume good faith, and keep discussion about the work.
 Harassment, personal attacks and discriminatory language aren't tolerated.
 
 Report a problem privately to the maintainer through
-[GitHub security advisories](https://github.com/rudr19/okproof/security/advisories/new)
-or by contacting [@rudr19](https://github.com/rudr19). Reports are kept confidential.
+[GitHub security advisories](https://github.com/okproof/okproof/security/advisories/new)
+or by contacting [@hexrkp](https://github.com/hexrkp). Reports are kept confidential.
