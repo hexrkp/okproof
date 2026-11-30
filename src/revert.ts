@@ -84,17 +84,17 @@ export function groupFiles(files: Change[], max: number): Group[] {
 
 const LITERAL = '--literal-pathspecs';
 
-async function revertFile(tree: string, baseSha: string, f: Change): Promise<void> {
+export async function revertFile(tree: string, baseSha: string, f: Change): Promise<void> {
   if (f.status === 'A') await rm(join(tree, f.path), { force: true });
   else git([LITERAL, 'checkout', baseSha, '--', f.path], tree);
 }
 
-async function restoreFile(tree: string, headSha: string, f: Change): Promise<void> {
+export async function restoreFile(tree: string, headSha: string, f: Change): Promise<void> {
   if (f.status === 'D') await rm(join(tree, f.path), { force: true });
   else git([LITERAL, 'checkout', headSha, '--', f.path], tree);
 }
 
-async function proofsIn(dir: string, issue: string | undefined): Promise<ProofFile[]> {
+export async function proofsIn(dir: string, issue: string | undefined): Promise<ProofFile[]> {
   let names: string[] = [];
   try {
     names = (await readdir(dir)).filter((n) => n.endsWith('.md') && !n.startsWith('ledger-') && (!issue || n === `${issue}.md`)).sort();

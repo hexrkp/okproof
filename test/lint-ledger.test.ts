@@ -1,3 +1,4 @@
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -27,7 +28,7 @@ async function project(strongBody = "assert.equal(await download('a file'), 'a f
 }
 
 const run = (root: string, argv: string[]) =>
-  spawnSync(process.execPath, [cli, ...argv], { cwd: root, encoding: 'utf8', env: { ...process.env, OKPROOF_NO_COMMENT: '1', GITHUB_ACTIONS: '' } });
+  spawnSync(process.execPath, [cli, ...argv], { cwd: root, encoding: 'utf8', env: cleanEnv({ OKPROOF_NO_COMMENT: '1', GITHUB_ACTIONS: '' }) });
 
 test('ingest without --lint trusts the runner: a no-assertion test is met', async () => {
   const root = await project();
@@ -164,7 +165,7 @@ test('action.yml has a lint input (auto by default, off disables) that reaches i
   assert.match(yml, /\n {2}lint:\n[\s\S]*?default: auto/);
   // The input is parsed once (scripts/action-options.mjs) and reaches the CLI as OKPROOF_LINT.
   assert.equal((yml.match(/LINT: \$\{\{ inputs\.lint \}\}/g) ?? []).length, 1);
-  assert.match(yml, /ingest "\$RESULTS" "\$DIR"/);
+  assert.match(yml, /ingest --results "\$RESULTS" "\$\{dirargs\[@\]\}"/);
   assert.match(yml, /gate --results "\$RESULTS" /);
   assert.doesNotMatch(yml, /--lint/);
 });

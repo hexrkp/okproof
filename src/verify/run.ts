@@ -3,6 +3,7 @@
 
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { parseProof, type Criterion } from '../proof.js';
 import { Browser, type WaitUntil } from '../driver/index.js';
 import { verifyCriterion, type AgentResult } from './agent.js';
@@ -12,6 +13,9 @@ import { findingKey, REFUTE_SEVERITY } from './detectors.js';
 import { criteriaHash } from './ledger.js';
 import type { ModelClient } from './model.js';
 import { replay, type ReplayResult } from './replay.js';
+import { matchProbes } from './probes.js';
+import { attachVariants, narrowFix, runVariants, variantSummary } from './variants.js';
+import { replayWithActors, hasActors } from './sequences.js';
 import type { ReproFile, ResultFinding, VerifyFile, VerifyResult } from './types.js';
 
 export interface VerifyOptions extends AuthOptions {
@@ -30,10 +34,49 @@ export interface VerifyOptions extends AuthOptions {
   checkLinks?: boolean;
   /** Count every detector finding against the criterion, wherever it came from (the 0.1.0 behaviour). */
   strictDetectors?: boolean;
+  /** A finding counts only when `need` of `of` fresh replays show it (default 1 of 1). */
+  confirm?: Confirm;
+  /** Criteria tried at once by verify() (the model-only path). Default 1. */
+  concurrency?: number;
+  /** Run the root-cause variants of every confirmed repro (library default off; the CLI turns it on). */
+  variants?: boolean;
+  /** Run the sequence checks (n-records, two-actors, in-app-navigation) for criteria whose words match (library default off; the CLI turns it on). */
+  sequences?: boolean;
   /** Set by verify() so every criterion shares one validated auth setup. */
   prepared?: PreparedAuth;
   /** Progress lines. */
   log?: (line: string) => void;
+}
+
+export interface Confirm {
+  need: number;
+  of: number;
+}
+
+export const DEFAULT_CONFIRM: Confirm = { need: 1, of: 1 };
+
+/** Parses "2of3" (or "2/3"). Throws a plain message otherwise. */
+export function parseConfirm(text: string): Confirm {
+  const m = /^([1-9])(?:of|\/)([1-9])$/.exec(text.trim().toLowerCase());
+  const need = m ? Number(m[1]) : 0;
+  const of = m ? Number(m[2]) : 0;
+  if (!m || need > of) throw new Error(`--confirm needs N of M such as 2of3, with 1 <= N <= M <= 9, got "${text}". The default is 1of1.`);
+  return { need, of };
+}
+
+/** Runs `fn` over `items` with at most `limit` in flight; results keep the input order. */
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const i = next++;
+      if (i >= items.length) return;
+      out[i] = await fn(items[i]!, i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+  return out;
 }
 
 export interface VerifyRun {
@@ -100,22 +143,34 @@ export async function verifyOne(criterion: Criterion, o: VerifyOptions & { dir: 
   let repro: string | undefined;
 
   if (agent.findings.length > 0) {
-    const fr = await freshReplay(agent.actions, {
-      baseUrl: o.baseUrl,
-      chrome: o.chrome,
-      waitUntil: o.waitUntil,
-      checkLinks: o.checkLinks,
-      auth,
-      screenshotDir: join(o.dir, 'screenshots'),
-      screenshotPrefix: criterion.id,
-    });
-    screenshots = fr.screenshots;
-    const replayed = new Set(fr.result.findings.map(findingKey));
+    const confirm = o.confirm ?? DEFAULT_CONFIRM;
+    const rounds: { result: ReplayResult; screenshots: string[] }[] = [];
+    for (let i = 0; i < confirm.of; i++) {
+      rounds.push(
+        await freshReplay(agent.actions, {
+          baseUrl: o.baseUrl,
+          chrome: o.chrome,
+          waitUntil: o.waitUntil,
+          checkLinks: o.checkLinks,
+          auth,
+          screenshotDir: join(o.dir, 'screenshots'),
+          screenshotPrefix: i === 0 ? criterion.id : `${criterion.id}-r${i + 1}`,
+        }),
+      );
+    }
+    screenshots = [...new Set(rounds.flatMap((r) => r.screenshots))];
+    const fr = rounds[0]!;
     for (const f of agent.findings) {
-      const confirmed =
-        f.kind === 'violation'
-          ? agent.violations.some((v) => v.assertIndex === f.step && v.title === f.title && fr.result.assertionFailed.get(v.assertIndex) === true)
-          : replayed.has(findingKey(f));
+      let hits = 0;
+      for (const round of rounds) {
+        const replayed = new Set(round.result.findings.map(findingKey));
+        const held =
+          f.kind === 'violation'
+            ? agent.violations.some((v) => v.assertIndex === f.step && v.title === f.title && round.result.assertionFailed.get(v.assertIndex) === true)
+            : replayed.has(findingKey(f));
+        if (held) hits++;
+      }
+      const confirmed = hits >= confirm.need;
       findings.push({ ...attributeFinding(f, { baseUrl: o.baseUrl, strict: o.strictDetectors }), confirmed });
     }
     const counts = (f: ResultFinding): boolean => f.confirmed && !f.downgraded;
@@ -134,6 +189,7 @@ export async function verifyOne(criterion: Criterion, o: VerifyOptions & { dir: 
       await mkdir(join(o.dir, 'repro'), { recursive: true });
       await writeFile(path, JSON.stringify(file, null, 2));
       repro = slash(path);
+      if (o.variants) await attachVariants(path, file, { baseUrl: o.baseUrl, chrome: o.chrome, waitUntil: o.waitUntil, auth });
     }
   }
 
@@ -163,13 +219,12 @@ export async function verify(o: VerifyOptions): Promise<VerifyRun[]> {
   const prepared = await prepareAuth(o);
   for (const f of await proofFiles(dir, o.issue)) {
     const proof = parseProof(await readFile(join(dir, f), 'utf8'));
-    const results: VerifyResult[] = [];
-    for (const c of proof.criteria) {
+    const results = await mapLimit(proof.criteria, o.concurrency ?? 1, async (c) => {
       o.log?.(`verifying ${c.id} ${c.text}`);
       const r = await verifyOne(c, { ...o, dir, prepared });
-      o.log?.(`  ${r.verdict}${r.findings.length ? ` (${r.findings.filter((x) => x.confirmed).length} confirmed, ${r.findings.filter((x) => !x.confirmed).length} unconfirmed)` : ''}`);
-      results.push(r);
-    }
+      o.log?.(`  ${c.id}: ${r.verdict}${r.findings.length ? ` (${r.findings.filter((x) => x.confirmed).length} confirmed, ${r.findings.filter((x) => !x.confirmed).length} unconfirmed)` : ''}`);
+      return r;
+    });
     const file = join(dir, `verify-${proof.issue}.json`);
     const body: VerifyFile = { issue: proof.issue, title: proof.title, baseUrl: o.baseUrl, criteriaHash: criteriaHash(proof), results };
     await writeFile(file, JSON.stringify(body, null, 2));
@@ -179,6 +234,14 @@ export async function verify(o: VerifyOptions): Promise<VerifyRun[]> {
 }
 
 export interface ReplayOnlyResult {
+  /** The repro file name, e.g. "142.1.json". */
+  file?: string;
+  /** sha256 of that repro file as replayed, so the gate can tell the result belongs to the file in the tree. */
+  sha256?: string;
+  /** True when the replay stopped early (an element was gone, or a goto left the app origin). */
+  aborted?: boolean;
+  /** True when a goto to another origin was refused. The repro is not trustworthy; treat it as a failure. */
+  refused?: boolean;
   criterionId: string;
   /** True when the bug is still there. */
   reproduced: boolean;
@@ -186,7 +249,7 @@ export interface ReplayOnlyResult {
 }
 
 /** Re-runs saved repro scripts with no model. Free, so it is safe in CI. */
-export async function replayOnly(o: { dir?: string; issue?: string; baseUrl?: string; chrome?: string; waitUntil?: WaitUntil } & AuthOptions): Promise<ReplayOnlyResult[]> {
+export async function replayOnly(o: { dir?: string; issue?: string; baseUrl?: string; chrome?: string; waitUntil?: WaitUntil; confirm?: Confirm; variants?: boolean } & AuthOptions): Promise<ReplayOnlyResult[]> {
   const dir = o.dir ?? '.okproof';
   const auth = await prepareAuth(o);
   let names: string[];
@@ -196,30 +259,97 @@ export async function replayOnly(o: { dir?: string; issue?: string; baseUrl?: st
     names = [];
   }
   const out: ReplayOnlyResult[] = [];
+  // Credentials must never follow a repro file to a host the repro (a file anyone can edit) names.
+  const repros = new Map<string, ReproFile>();
+  const hashes = new Map<string, string>();
   for (const name of names) {
-    const repro = JSON.parse(await readFile(join(dir, 'repro', name), 'utf8')) as ReproFile;
-    const { result } = await freshReplay(repro.actions, { baseUrl: o.baseUrl ?? repro.baseUrl, chrome: o.chrome, waitUntil: o.waitUntil, checkLinks: repro.checkLinks, auth });
+    const text = await readFile(join(dir, 'repro', name), 'utf8');
+    const repro = JSON.parse(text) as ReproFile;
+    repros.set(name, repro);
+    hashes.set(name, createHash('sha256').update(text).digest('hex'));
+    if (auth.active) {
+      if (o.baseUrl === undefined) {
+        throw new Error('--replay-only with --header, --storage-state, --cookie or --login needs --url <baseUrl>: without it the host comes from the repro file, and your credentials would be sent there.');
+      }
+      let want: string;
+      let have: string;
+      try {
+        want = new URL(o.baseUrl).origin;
+        have = new URL(repro.baseUrl).origin;
+      } catch {
+        throw new Error(`repro/${name}: baseUrl is not a URL. Refusing to replay it with credentials.`);
+      }
+      if (want !== have) {
+        throw new Error(`repro/${name} was recorded against ${have}, not ${want} (--url). Refusing to replay it with credentials; re-run okproof verify against ${want} to record a new repro.`);
+      }
+    }
+  }
+  for (const name of names) {
+    const repro = repros.get(name)!;
+    const confirm = o.confirm ?? DEFAULT_CONFIRM;
+    const baseUrl = o.baseUrl ?? repro.baseUrl;
+    const actors = hasActors(repro.actions);
     const lines: string[] = [];
-    let reproduced = false;
-    for (const v of repro.violations) {
-      if (result.assertionFailed.get(v.assertIndex) === true) {
-        reproduced = true;
-        lines.push(`still failing: ${v.title}`);
-      } else {
-        lines.push(`no longer failing: ${v.title}`);
+    let hits = 0;
+    let result!: ReplayResult;
+    let refusedAny = false;
+    for (let round = 0; round < confirm.of; round++) {
+      // A repro with actor tags (two-actors) needs one browser context per actor.
+      result = actors
+        ? await replayWithActors(repro.actions, { baseUrl, chrome: o.chrome, waitUntil: o.waitUntil, auth })
+        : (await freshReplay(repro.actions, { baseUrl, chrome: o.chrome, waitUntil: o.waitUntil, checkLinks: repro.checkLinks, auth })).result;
+      refusedAny ||= result.refusedOrigin === true;
+      const replayed = new Set(result.findings.map(findingKey));
+      const again = repro.violations.some((v) => result.assertionFailed.get(v.assertIndex) === true) || repro.detectors.some((d) => replayed.has(findingKey(d)));
+      if (again) hits++;
+      if (round === 0) {
+        for (const v of repro.violations) lines.push(result.assertionFailed.get(v.assertIndex) === true ? `still failing: ${v.title}` : `no longer failing: ${v.title}`);
+        for (const d of repro.detectors) lines.push(replayed.has(findingKey(d)) ? `still detected: ${d.title}` : `no longer detected: ${d.title}`);
       }
     }
-    const replayed = new Set(result.findings.map(findingKey));
-    for (const d of repro.detectors) {
-      if (replayed.has(findingKey(d))) {
-        reproduced = true;
-        lines.push(`still detected: ${d.title}`);
-      } else {
-        lines.push(`no longer detected: ${d.title}`);
-      }
-    }
+    let reproduced = hits >= confirm.need;
+    if (confirm.of > 1) lines.push(`reproduced in ${hits} of ${confirm.of} replays (needs ${confirm.need})`);
     if (result.abortedAt !== undefined) lines.push(`replay stopped at step ${result.abortedAt + 1}: ${result.abortReason}`);
-    out.push({ criterionId: repro.criterionId, reproduced, lines });
+    if (o.variants && !actors) {
+      const variants = await runVariants(repro, { baseUrl, chrome: o.chrome, waitUntil: o.waitUntil, auth });
+      for (const v of variants) lines.push(`variant ${v.name}: ${v.result}${v.note ? ` (${v.note})` : ''}`);
+      lines.push(variantSummary(variants));
+      const narrow = narrowFix(reproduced, variants);
+      if (narrow) lines.push(narrow);
+      const rewritten = JSON.stringify({ ...repro, variants }, null, 2);
+      await writeFile(join(dir, 'repro', name), rewritten);
+      // The replay result names the file as it is now, so the gate's hash check still matches.
+      hashes.set(name, createHash('sha256').update(rewritten).digest('hex'));
+      // A narrow fix is still a failure of the class: report it as reproduced.
+      if (narrow) reproduced = true;
+    }
+    out.push({ file: name, sha256: hashes.get(name), criterionId: repro.criterionId, reproduced, lines, ...(result.abortedAt !== undefined ? { aborted: true } : {}), ...(refusedAny ? { refused: true } : {}) });
   }
   return out;
+}
+
+/**
+ * `okproof verify --dry-run`: what a run would do and a rough ceiling on model tokens. Starts no browser and no model.
+ * The ceiling is the per-criterion token budget times the criteria the probes may not settle; an unlimited
+ * budget (0) is estimated from the step limit at about 3000 tokens a step.
+ */
+export async function planVerify(o: { dir?: string; issue?: string; maxSteps: number; budgetTokens: number; probes: boolean; confirm: Confirm }): Promise<string[]> {
+  const dir = o.dir ?? '.okproof';
+  const perCriterion = o.budgetTokens > 0 ? o.budgetTokens : o.maxSteps * 3000;
+  const lines: string[] = [];
+  let criteria = 0;
+  for (const f of await proofFiles(dir, o.issue)) {
+    const proof = parseProof(await readFile(join(dir, f), 'utf8'));
+    lines.push(`#${proof.issue} ${proof.title}`);
+    for (const c of proof.criteria) {
+      criteria++;
+      const probes = o.probes ? matchProbes(c.text).map((p) => p.id) : [];
+      lines.push(`  ${c.id} ${c.text}${probes.length ? ` [probes first: ${probes.join(', ')}]` : ''}`);
+    }
+  }
+  lines.push(
+    `dry run: ${criteria} criteri${criteria === 1 ? 'on' : 'a'}, up to ${o.maxSteps} steps each, ${o.confirm.of > 1 ? `findings confirmed by ${o.confirm.need} of ${o.confirm.of} replays` : 'replay confirmation 1 of 1'}.`,
+    `rough ceiling: ${criteria * perCriterion} model tokens (${perCriterion} per criterion${o.budgetTokens > 0 ? ' budget' : ' estimated'}); probes use none, so the real figure is lower. No browser or model was started.`,
+  );
+  return lines;
 }

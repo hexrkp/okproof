@@ -1,3 +1,4 @@
+import { cleanEnv } from './helpers/clean-env.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -12,7 +13,7 @@ const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 
 // Async on purpose: the test's own HTTP server must keep answering while the CLI runs.
 function run(args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
-  const env = { ...process.env } as Record<string, string | undefined>;
+  const env = cleanEnv();
   delete env.OKPROOF_ANTHROPIC_API_KEY; // no key anywhere: probes must not need one
   delete env.ANTHROPIC_API_KEY;
   return new Promise((resolve) => {

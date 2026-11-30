@@ -1,0 +1,158 @@
+// What a results file says about ITSELF, beyond its test outcomes: how many
+// testcases it declares versus holds, whether it looks cut off, and which build
+// it was recorded against. Nothing here changes how outcomes are parsed.
+//
+// "Silence is not proof": a results file with half its testcases missing makes
+// every criterion it no longer covers look merely untested. Reading the summary
+// counts and abort markers lets okproof say "this run looks incomplete" instead.
+//
+// JUnit is read with the same linear tokenizer as junit.ts; CTRF with JSON.parse.
+import { readTag, skipDeclaration, MAX_RESULTS_BYTES } from './junit.js';
+import { readResultsFile } from './results-file.js';
+
+export interface ResultsMeta {
+  format: 'junit' | 'ctrf';
+  /** Testcases actually present. */
+  testcases: number;
+  /** What the file's own summary says (JUnit tests= on the outer suite(s), CTRF results.summary.tests). */
+  declared?: number;
+  /** Plain-language reasons the file looks cut off: an abort marker, or XML that ends inside an open suite. */
+  truncated: string[];
+  /** Name of a testcase left open when the file ends: it may have been killed mid-run, so its pass is not trusted. */
+  openCase?: string;
+  /** Build identity carried by the file itself. */
+  commit?: string;
+  url?: string;
+}
+
+const TRUTHY = new Set(['true', '1', 'yes']);
+const ABORT_WORDS = new Set(['aborted', 'truncated', 'interrupted', 'partial', 'okproof.partial', 'okproof.aborted', 'okproof.truncated']);
+const COMMIT_PROPS = new Set(['okproof.commit', 'okproof.sha']);
+const URL_PROPS = new Set(['okproof.url', 'okproof.origin']);
+
+const count = (v: string | undefined): number | undefined => (v !== undefined && /^\d{1,9}$/.test(v.trim()) ? Number(v.trim()) : undefined);
+
+export function inspectJUnit(xml: string): ResultsMeta {
+  const meta: ResultsMeta = { format: 'junit', testcases: 0, truncated: [] };
+  if (xml.length > MAX_RESULTS_BYTES) throw new Error(`JUnit results are larger than ${MAX_RESULTS_BYTES / (1024 * 1024)} MB; refusing to parse them.`);
+  let suiteDepth = 0;
+  let innerSuites = 0; // open <testsuite> elements (not the <testsuites> wrapper)
+  let caseOpen = false;
+  let openName = "";
+  let wrapperDeclared: number | undefined;
+  let topLevelSum = 0;
+  let topLevelCounted = true;
+  let sawTopLevel = false;
+  const n = xml.length;
+  let i = 0;
+  while (i < n) {
+    const lt = xml.indexOf('<', i);
+    if (lt === -1) break;
+    if (xml.startsWith('<!--', lt)) { const e = xml.indexOf('-->', lt + 4); i = e === -1 ? n : e + 3; continue; }
+    if (xml.startsWith('<![CDATA[', lt)) { const e = xml.indexOf(']]>', lt + 9); i = e === -1 ? n : e + 3; continue; }
+    if (xml.startsWith('<?', lt)) { const e = xml.indexOf('?>', lt + 2); i = e === -1 ? n : e + 2; continue; }
+    if (xml.startsWith('<!', lt)) { i = skipDeclaration(xml, lt); continue; }
+    const r = readTag(xml, lt);
+    if (!r) { i = lt + 1; continue; }
+    i = r.next;
+    const { tag } = r;
+    if (tag.closing) {
+      if (tag.name === 'testsuite' || tag.name === 'testsuites') suiteDepth = Math.max(0, suiteDepth - 1);
+      if (tag.name === 'testsuite') innerSuites = Math.max(0, innerSuites - 1);
+      else if (tag.name === 'testcase') caseOpen = false;
+      continue;
+    }
+    if (tag.name === 'testcase') {
+      meta.testcases++;
+      caseOpen = !tag.selfClosing;
+      openName = tag.attrs.name ?? '';
+      continue;
+    }
+    if (tag.name === 'testsuites' || tag.name === 'testsuite') {
+      const declared = count(tag.attrs.tests);
+      if (tag.name === 'testsuites' && suiteDepth === 0) wrapperDeclared = declared ?? wrapperDeclared;
+      else if (tag.name === 'testsuite' && innerSuites === 0) {
+        sawTopLevel = true;
+        if (declared === undefined) topLevelCounted = false;
+        else topLevelSum += declared;
+      }
+      for (const k of Object.keys(tag.attrs)) {
+        if (ABORT_WORDS.has(k.toLowerCase()) && TRUTHY.has((tag.attrs[k] ?? '').trim().toLowerCase())) meta.truncated.push(`the report marks a suite as ${k.toLowerCase()}`);
+      }
+      if (!tag.selfClosing) {
+        suiteDepth++;
+        if (tag.name === 'testsuite') innerSuites++;
+      }
+      continue;
+    }
+    if (tag.name === 'property') {
+      const name = (tag.attrs.name ?? '').trim().toLowerCase();
+      const value = (tag.attrs.value ?? '').trim();
+      if (COMMIT_PROPS.has(name) && value !== '' && meta.commit === undefined) meta.commit = value;
+      else if (URL_PROPS.has(name) && value !== '' && meta.url === undefined) meta.url = value;
+      else if (ABORT_WORDS.has(name) && TRUTHY.has(value.toLowerCase())) meta.truncated.push(`the report has the property ${name}=${value}`);
+    }
+  }
+  if (caseOpen) meta.openCase = openName;
+  if (suiteDepth > 0 || caseOpen) meta.truncated.push('the report ends inside an open <testsuite>, as if the run was killed while writing it');
+  if (wrapperDeclared !== undefined) meta.declared = wrapperDeclared;
+  else if (sawTopLevel && topLevelCounted) meta.declared = topLevelSum;
+  meta.truncated = [...new Set(meta.truncated)];
+  return meta;
+}
+
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined);
+
+export function inspectCtrf(text: string): ResultsMeta {
+  if (text.length > MAX_RESULTS_BYTES) throw new Error(`CTRF results are larger than ${MAX_RESULTS_BYTES / (1024 * 1024)} MB; refusing to parse them.`);
+  let doc: unknown;
+  try { doc = JSON.parse(text); } catch (err) { throw new Error(`Not valid CTRF JSON: ${(err as Error).message}`); }
+  const results = (doc as { results?: Record<string, unknown> } | null)?.results ?? {};
+  const tests = Array.isArray(results.tests) ? results.tests : [];
+  const meta: ResultsMeta = { format: 'ctrf', testcases: tests.length, truncated: [] };
+  const summary = results.summary as { tests?: unknown } | undefined;
+  if (typeof summary?.tests === 'number' && Number.isInteger(summary.tests) && summary.tests >= 0) meta.declared = summary.tests;
+  const extras = [results.extra, (doc as { extra?: unknown } | null)?.extra, results.environment].filter((x): x is Record<string, unknown> => x !== null && typeof x === 'object');
+  for (const x of extras) {
+    meta.commit ??= str(x.commit) ?? str(x.commitSha) ?? str(x.sha);
+    meta.url ??= str(x.url) ?? str(x.appUrl) ?? str(x.baseUrl);
+    for (const k of ['aborted', 'truncated', 'interrupted', 'partial']) {
+      if (x[k] === true || (typeof x[k] === 'string' && TRUTHY.has((x[k] as string).toLowerCase()))) meta.truncated.push(`the report marks the run as ${k}`);
+    }
+  }
+  meta.truncated = [...new Set(meta.truncated)];
+  return meta;
+}
+
+/** Same format guess as parseResults: an explicit format, else .json or a leading "{" means CTRF. */
+export function inspectResults(text: string, file: string, format?: string): ResultsMeta {
+  const kind = format ?? (file.toLowerCase().endsWith('.json') || text.trimStart().startsWith('{') ? 'ctrf' : 'junit');
+  return kind === 'ctrf' ? inspectCtrf(text) : inspectJUnit(text);
+}
+
+export interface Completeness {
+  partial: boolean;
+  reasons: string[];
+  /** Titles of tests whose result cannot be trusted because the report ends inside them. */
+  interrupted?: string[];
+}
+
+/** Baseline: a whole number (the testcases a complete run has), or a path to an earlier results file. */
+export async function resolveBaseline(value: string | undefined): Promise<number | undefined> {
+  if (value === undefined || value.trim() === '') return undefined;
+  const v = value.trim();
+  if (/^\d{1,9}$/.test(v)) return Number(v);
+  const text = await readResultsFile(v);
+  return inspectResults(text, v).testcases;
+}
+
+/** Why a run looks incomplete. Conservative: only the signals below, each stated plainly. */
+export function assessCompleteness(meta: ResultsMeta | undefined, baseline?: number): Completeness {
+  const reasons: string[] = [];
+  if (meta) {
+    for (const t of meta.truncated) reasons.push(t);
+    if (meta.declared !== undefined && meta.declared !== meta.testcases) reasons.push(`the report summary says ${meta.declared} tests but holds ${meta.testcases} testcases`);
+    if (baseline !== undefined && meta.testcases < baseline) reasons.push(`${meta.testcases} testcases is fewer than the baseline of ${baseline}`);
+  }
+  return { partial: reasons.length > 0, reasons, ...(meta?.openCase !== undefined ? { interrupted: [meta.openCase] } : {}) };
+}

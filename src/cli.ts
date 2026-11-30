@@ -5,12 +5,16 @@
 //                                 validate proof files and print each criterion's tag;
 //                                 with --issue-body, fail if the issue's checkboxes differ
 
-// okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--check] [dir]
+// okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--check | --push] [dir]
 //                                 write .okproof/<n>.md from the GitHub issue (or a body file);
 //                                 with --check, change nothing and exit 1 if it would change
-// okproof ingest <file> [dir] [--lint [path|glob]]
-//                                 build ledgers from JUnit XML or CTRF JSON (--format junit|ctrf);
+// okproof ingest <file|glob> [dir] | --results <file|glob>... [--dir <folder>...] [--lint [path|glob]]
+//                                 build ledgers from JUnit XML or CTRF JSON (--format junit|ctrf); several files, globs and
+//                                 several proof folders (one comment section each) are merged;
 //                                 with --lint, tests lint finds weak count as asserting nothing
+// okproof explain <issue>.<n> [--results <file|glob>...] [--json]   which tests claim a criterion and why it is in its state
+// okproof suggest [--results <file|glob>...] [--tests <path>] [--json]   rank existing tests for untested criteria (advisory)
+// Flags for check, gate and lint: --json (one machine-readable document, schema in docs/json-output.md); gate and ingest: --allow-quarantined, --tag-scope suite, --checks
 // okproof gate   [dir] [--results <file> [--format junit|ctrf]] [--require-issues 142,143] [--allow-empty]
 //                                 exit 1 unless every proof file has a fresh, fully met ledger;
 //                                 with --results, ledgers are rebuilt in memory from the test results
@@ -20,32 +24,47 @@
 //                                 scaffold .okproof/, and optionally CI and agent files; never overwrites
 // okproof diff --base <ref> --test "<command>" --results <file> [--format junit|ctrf] [--timeout s] [--allow-preexisting] [dir]
 //                                 differential proof: run the tests on the base and on HEAD; a test that passes on both proves nothing
-// okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [dir]
+// okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [--mutate [--max-mutants n] [--allow-survivors]] [dir]
 //                                 revert each changed source file and see which criteria's tests notice
+// okproof report [--out file.html] <ledger.json|dir>...   one static HTML report from ledger files (history when several)
+// okproof attestation verify <ledger.json> --repo owner/name   check a signed ledger with gh attestation verify
 // okproof mcp                       serve okproof to coding agents over MCP (stdio)
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseProof, compareToIssueBody } from './proof.js';
 import { fetchIssue, syncProofFile, describeSync } from './sync.js';
-import { parseResults, runGate, sha256Hex, type LintRequest } from './trust.js';
-import { finalize } from './finalize.js';
-import { readResultsFile } from './results-file.js';
+import type { LintRequest } from './trust.js';
+import { runGate } from './gate-run.js';
+import { runIngest } from './ingest-run.js';
+import { runExplain } from './explain.js';
+import { renderSuggestions, suggestTests } from './suggest.js';
+import { parseTagScope, type TagScope } from './tag-scope.js';
+import { proofDirs, takeValues } from './args.js';
+import { parseIssueList } from './gate.js';
 import { AnthropicModel, MISSING_KEY_MESSAGE, type Effort } from './verify/model.js';
-import { replayOnly, verify } from './verify/run.js';
+import { parseConfirm, planVerify, DEFAULT_CONFIRM, replayOnly, verify, type Confirm } from './verify/run.js';
+import { setReadOnlyDefault } from './verify/actions.js';
 import { DEFAULT_BUDGET_TOKENS } from './verify/agent.js';
 import { runProbesCli } from './verify/probe-cli.js';
 import { WAIT_UNTIL_VALUES, type WaitUntil } from './driver/index.js';
 import { parseHeader, prepareAuth, type AuthOptions } from './verify/auth.js';
 import { startMcpServer } from './mcp/server.js';
-import { lintOutcomes, lintTests } from './lint.js';
+import { lintTests } from './lint.js';
 import { runInit, RUNNERS, type Runner } from './init.js';
 import { runDiffCommand, runRevertCommand } from './techcli.js';
 import { DEFAULT_MIN_LEVEL, parseLevel, type EvidenceLevel } from './evidence.js';
 import { repoFromRemote, runDoctor } from './doctor.js';
 import { spawnSync } from 'node:child_process';
+import { runReportCommand } from './report.js';
+import { runAttestationCommand } from './attestation.js';
+import { pushMissingCriteria } from './sync-push.js';
+import { runTagHash } from './taghash.js';
+import { runVerifyFindingsCli } from './findings-cli.js';
+import { runBriefCheckCli } from './brief-cli.js';
 
-const USAGE = 'Usage: okproof check [dir] [--issue-body <file> [--issue N]] | okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--check] [dir] | okproof ingest <junit.xml|ctrf.json> [dir] [--format junit|ctrf] [--lint [path|glob]] | okproof gate [dir] [--results <junit.xml|ctrf.json> [--format junit|ctrf]] [--require-issues 142,143] [--allow-empty] [--lint [path|glob]] | okproof lint [--tests <path|glob>] [--strict-relevance] [--max-claims N] [dir] | okproof init [--issue N --title T] [--runner playwright|junit|ctrf|vitest|jest|pytest] [--agents] [--workflow] [--yes] | okproof diff --base <ref> --test "<command>" --results <file> [--format junit|ctrf] [--timeout s] [--allow-preexisting] [dir] | okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [dir] | okproof doctor [--repo owner/name] [--dir .okproof] [--check <job name>] [--no-network] | okproof mcp | okproof verify --url <baseUrl> [--probes-only | --no-probes] [--wait-until load|domcontentloaded|networkidle] [--max-steps n] [--budget-tokens n] [--model id] [options]. Any command that builds or checks ledgers also takes --min-level E0..E4 (default E2); ingest and gate --results take --proof-matches-base';
+const USAGE = 'Usage: okproof check [dir] [--dir d]... [--json] [--issue-body <file> [--issue N]] | okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--check | --push] [dir] | okproof tag-hash <id> [dir] | okproof ingest <junit.xml|ctrf.json|glob> [dir] | --results <file|glob>... [--dir d]... [--format junit|ctrf] [--lint [path|glob]] [--allow-quarantined] [--tag-scope suite] | okproof gate [dir] [--results <junit.xml|ctrf.json> [--format junit|ctrf]] [--require-issues 142,143] [--allow-empty] [--allow-survivors] [--lint [path|glob]] [--json] [--allow-quarantined] [--checks] | okproof lint [--tests <path|glob>] [--strict-relevance] [--max-claims N] [--json] [dir] | okproof explain <id> [--results <file|glob>...] [--json] | okproof suggest [--results <file|glob>...] [--tests <path>] [--json] | okproof init [--issue N --title T] [--runner playwright|junit|ctrf|vitest|jest|pytest] [--agents] [--workflow] [--yes] | okproof diff --base <ref> --test "<command>" --results <file> [--format junit|ctrf] [--timeout s] [--allow-preexisting] [dir] | okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [--mutate [--max-mutants n] [--allow-survivors]] [dir] | okproof verify-findings <file> [--base <ref>] [--allow-commands] [--blocking-severity high] | okproof brief-check <brief.md> [dir] [--strict] | okproof doctor [--repo owner/name] [--dir .okproof] [--check <job name>] [--no-network] | okproof report [--out file.html] <ledger.json|dir>... | okproof attestation verify <ledger.json> --repo owner/name | okproof mcp | okproof verify --url <baseUrl> [--probes-only | --no-probes] [--no-variants] [--no-sequences] [--wait-until load|domcontentloaded|networkidle] [--max-steps n] [--budget-tokens n] [--model id] [--dry-run] [--read-only | --allow-destructive] [--confirm 2of3] [--concurrency n] [--check-links] [--replay-only [--json [file]] [--variants]] [options]. okproof gate also takes --replays <file> and --require-replays. Any command that builds or checks ledgers also takes --min-level E0..E4 (default E2), --expect-commit <sha[,sha]>, --expect-url <origin> and --baseline <n|results file>; ingest and gate --results take --proof-matches-base';
 const argv = process.argv.slice(2);
+const JSON_COMMANDS = new Set(['check', 'gate', 'lint', 'explain', 'suggest']);
 const lintRequest = (): LintRequest | undefined => (lintFlag === undefined ? undefined : { ...(typeof lintFlag === 'string' ? { tests: lintFlag } : tests !== undefined ? { tests } : {}), strictRelevance, ...(maxClaims !== undefined ? { maxClaims } : {}) });
 let format: string | undefined;
 let tests: string | undefined;
@@ -56,9 +75,17 @@ let maxClaims: number | undefined;
 let lintFlag: string | true | undefined;
 let minLevelFlag: string | undefined = process.env.OKPROOF_MIN_LEVEL || undefined;
 let proofMatchesBase = process.env.OKPROOF_PROOF_MATCHES_BASE === '1';
+let jsonFlag = false;
+let allowQuarantined = process.env.OKPROOF_ALLOW_QUARANTINED === '1';
+let checksFlag = process.env.OKPROOF_CHECKS === '1';
+let tagScopeFlag: string | undefined = process.env.OKPROOF_TAG_SCOPE || undefined;
 const args: string[] = [];
+let requireIssuesFlag: string | undefined = process.env.OKPROOF_REQUIRE_ISSUES || undefined;
 for (let i = 0; i < argv.length; i++) {
-  if (argv[i] === '--strict-assertions') strictAssertions = true;
+  // For ingest only: gate parses its own --require-issues.
+  if (argv[0] === 'ingest' && argv[i] === '--require-issues') requireIssuesFlag = argv[++i];
+  else if (argv[0] === 'ingest' && argv[i].startsWith('--require-issues=')) requireIssuesFlag = argv[i].slice('--require-issues='.length);
+  else if (argv[i] === '--strict-assertions') strictAssertions = true;
   else if (argv[i] === '--strict-relevance') strictRelevance = true;
   else if (argv[i] === '--max-claims' || argv[i].startsWith('--max-claims=')) {
     const raw = argv[i] === '--max-claims' ? argv[++i] : argv[i].slice('--max-claims='.length);
@@ -76,6 +103,19 @@ for (let i = 0; i < argv.length; i++) {
   else if (argv[i] === '--min-level') minLevelFlag = argv[++i];
   else if (argv[i].startsWith('--min-level=')) minLevelFlag = argv[i].slice('--min-level='.length);
   else if (argv[i] === '--proof-matches-base') proofMatchesBase = true;
+  // verify, verify-findings and brief-check parse their own --json.
+  else if (argv[i] === '--json' && JSON_COMMANDS.has(argv[0] ?? 'check')) jsonFlag = true;
+  else if (argv[i] === '--allow-quarantined') allowQuarantined = true;
+  else if (argv[i] === '--checks') checksFlag = true;
+  else if (argv[i] === '--tag-scope') tagScopeFlag = argv[++i];
+  else if (argv[i].startsWith('--tag-scope=')) tagScopeFlag = argv[i].slice('--tag-scope='.length);
+  // Build identity and completeness (see build-identity.ts): flags set the env the library reads.
+  else if (argv[i] === '--expect-commit') process.env.OKPROOF_EXPECT_COMMIT = argv[++i] ?? '';
+  else if (argv[i].startsWith('--expect-commit=')) process.env.OKPROOF_EXPECT_COMMIT = argv[i].slice('--expect-commit='.length);
+  else if (argv[i] === '--expect-url') process.env.OKPROOF_EXPECT_URL = argv[++i] ?? '';
+  else if (argv[i].startsWith('--expect-url=')) process.env.OKPROOF_EXPECT_URL = argv[i].slice('--expect-url='.length);
+  else if (argv[i] === '--baseline') process.env.OKPROOF_BASELINE = argv[++i] ?? '';
+  else if (argv[i].startsWith('--baseline=')) process.env.OKPROOF_BASELINE = argv[i].slice('--baseline='.length);
   else if (argv[i] === '--tests') tests = argv[++i];
   else if (argv[i].startsWith('--tests=')) tests = argv[i].slice('--tests='.length);
   else if (argv[i] === '--format') format = argv[++i];
@@ -139,17 +179,52 @@ async function runVerify(): Promise<number> {
     }
     waitUntil = w as WaitUntil;
   }
+  let confirm: Confirm | undefined;
+  if (f.has('confirm')) {
+    try {
+      confirm = parseConfirm(str('confirm') ?? '');
+    } catch (e) {
+      console.error((e as Error).message);
+      return 2;
+    }
+  }
+  // Read-only is the default in CI: a verifier pointed at a shared environment must not delete or pay for anything.
+  const allowDestructive = f.get('allow-destructive') === true;
+  setReadOnlyDefault(!allowDestructive && (f.get('read-only') === true || (process.env.CI === 'true' && f.get('read-only') !== 'false')));
+  const concurrencyText = str('concurrency');
+  const concurrency = concurrencyText === undefined ? 1 : Number(concurrencyText);
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 8) {
+    console.error(`--concurrency needs a whole number from 1 to 8, got "${concurrencyText}". The default is 1.`);
+    return 2;
+  }
+  if (f.get('replay-only') !== true && typeof (globalThis as { WebSocket?: unknown }).WebSocket !== 'function' && f.get('dry-run') !== true) {
+    console.error(`okproof verify needs Node 22 or later (this is Node ${process.versions.node}); its browser driver uses the global WebSocket. okproof check, ingest, gate and lint run on Node 20.`);
+    return 2;
+  }
+  if (f.get('dry-run') === true) {
+    const budgetRaw = str('budget-tokens');
+    const budget = budgetRaw === undefined ? DEFAULT_BUDGET_TOKENS : Number(budgetRaw);
+    for (const l of await planVerify({ dir, issue, maxSteps: Number(str('max-steps') ?? 15), budgetTokens: Number.isInteger(budget) && budget >= 0 ? budget : DEFAULT_BUDGET_TOKENS, probes: f.get('no-probes') !== true, confirm: confirm ?? DEFAULT_CONFIRM })) console.log(l);
+    return 0;
+  }
   if (f.get('replay-only') === true) {
-    const results = await replayOnly({ dir, issue, baseUrl: url, chrome: process.env.OKPROOF_CHROME, waitUntil, ...auth });
+    const results = await replayOnly({ dir, issue, baseUrl: url, chrome: process.env.OKPROOF_CHROME, waitUntil, confirm, variants: f.get('variants') === true, ...auth });
     if (results.length === 0) {
       console.error(`No repro files in ${dir}/repro. Run okproof verify first.`);
       return 2;
     }
     let reproduced = false;
+    const jsonFlag = f.get('json');
+    const say = jsonFlag === true ? (l: string) => console.error(l) : (l: string) => console.log(l);
     for (const r of results) {
-      console.log(`${r.criterionId}: ${r.reproduced ? 'BUG REPRODUCED' : 'not reproduced'}`);
-      for (const l of r.lines) console.log(`  ${l}`);
-      reproduced ||= r.reproduced;
+      say(`${r.criterionId}: ${r.refused ? 'REFUSED (repro leaves the app origin)' : r.reproduced ? 'BUG REPRODUCED' : 'not reproduced'}`);
+      for (const l of r.lines) say(`  ${l}`);
+      reproduced ||= r.reproduced || r.refused === true;
+    }
+    if (jsonFlag !== undefined) {
+      const payload = JSON.stringify({ at: new Date().toISOString(), results: results.map(({ file, sha256, criterionId, reproduced: rep, aborted, refused }) => ({ file, sha256, criterionId, reproduced: rep, ...(aborted ? { aborted } : {}), ...(refused ? { refused } : {}) })) }, null, 2);
+      if (typeof jsonFlag === 'string') await writeFile(jsonFlag, payload + '\n');
+      else process.stdout.write(payload + '\n');
     }
     return reproduced ? 1 : 0;
   }
@@ -165,7 +240,7 @@ async function runVerify(): Promise<number> {
   }
   const probesOnly = f.get('probes-only') === true;
   if (probesOnly || f.get('no-probes') !== true) {
-    return runProbesCli({ dir, issue, url, auth, waitUntil, mode: probesOnly ? 'only' : 'first', model: str('model'), effort: str('effort') as Effort | undefined, maxSteps: Number(str('max-steps') ?? 15), strictDetectors: f.has('strict-detectors'), budgetTokens });
+    return runProbesCli({ dir, issue, url, auth, waitUntil, mode: probesOnly ? 'only' : 'first', model: str('model'), effort: str('effort') as Effort | undefined, maxSteps: Number(str('max-steps') ?? 15), strictDetectors: f.has('strict-detectors'), budgetTokens, checkLinks: f.get('check-links') === true, confirm, concurrency, variants: f.get('no-variants') !== true, sequences: f.get('no-sequences') !== true });
   }
   let model: AnthropicModel;
   try {
@@ -175,7 +250,7 @@ async function runVerify(): Promise<number> {
     console.error(message === MISSING_KEY_MESSAGE ? `${message}\nTo re-run saved repro scripts without a model, add --replay-only.` : message);
     return 2;
   }
-  const runs = await verify({ dir, issue, baseUrl: url, model, maxSteps: Number(str('max-steps') ?? 15), budgetTokens, strictDetectors: f.has('strict-detectors'), waitUntil, ...auth, log: (l) => console.log(l) });
+  const runs = await verify({ dir, issue, baseUrl: url, model, maxSteps: Number(str('max-steps') ?? 15), budgetTokens, strictDetectors: f.has('strict-detectors'), checkLinks: f.get('check-links') === true, confirm, concurrency, waitUntil, variants: f.get('no-variants') !== true, ...auth, log: (l) => console.log(l) });
   let refuted = false;
   for (const run of runs) {
     for (const r of run.results) {
@@ -204,11 +279,13 @@ async function runSync(): Promise<number> {
   const valued = new Set(['issue', 'repo', 'body-file', 'title']);
   const v = new Map<string, string>();
   let check = false;
+  let push = false;
   const rest: string[] = [];
   const list = args.slice(1);
   for (let i = 0; i < list.length; i++) {
     const a = list[i]!;
     if (a === '--check') check = true;
+    else if (a === '--push') push = true;
     else if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       const k = eq === -1 ? a.slice(2) : a.slice(2, eq);
@@ -231,8 +308,13 @@ async function runSync(): Promise<number> {
   }
   const issue = Number(raw.replace(/^#/, ''));
   const dir = rest[0] ?? '.okproof';
+  if (push && (check || v.has('body-file'))) {
+    console.error(`--push writes to the GitHub issue, so it cannot be combined with --check or --body-file. ${USAGE}`);
+    return 2;
+  }
   let title: string | undefined = v.get('title');
   let body: string;
+  let updatedAt: string | undefined;
   const bodyFile = v.get('body-file');
   if (bodyFile !== undefined) {
     body = await readFile(bodyFile, 'utf8');
@@ -267,8 +349,21 @@ async function runSync(): Promise<number> {
     });
     title = title ?? fetched.title;
     body = fetched.body;
+    updatedAt = fetched.updatedAt;
+    if (push) {
+      // Opt-in: append criteria only the proof file has to the issue, so the sync below keeps them.
+      let mine: string[] = [];
+      try {
+        mine = parseProof(await readFile(join(dir, `${issue}.md`), 'utf8')).criteria.map((c) => c.text);
+      } catch {
+        /* no proof file yet: nothing to push */
+      }
+      const pushed = await pushMissingCriteria({ repo, issue, criteria: mine, token: process.env.GITHUB_TOKEN || process.env.GH_TOKEN, apiUrl: process.env.GITHUB_API_URL });
+      body = pushed.body;
+      for (const t of pushed.added) console.log(`  pushed to #${issue}: ${t}`);
+    }
   }
-  const result = await syncProofFile({ dir, issue, title, body, write: !check });
+  const result = await syncProofFile({ dir, issue, title, body, write: !check, issueUpdatedAt: updatedAt });
   const { lines, warnings } = describeSync(issue, result, !check);
   for (const l of lines) console.log(l);
   for (const w of warnings) console.error(w);
@@ -336,32 +431,62 @@ function minLevel(): EvidenceLevel {
   return minLevelFlag === undefined ? DEFAULT_MIN_LEVEL : parseLevel(minLevelFlag);
 }
 
+/** The --tag-scope flag (or OKPROOF_TAG_SCOPE); throws a message for a bad value. */
+function tagScope(): TagScope {
+  return parseTagScope(tagScopeFlag);
+}
+
+/** Issues the pull request links (ingest --require-issues, or OKPROOF_REQUIRE_ISSUES from the Action). */
+function requireIssues(): string[] {
+  return requireIssuesFlag === undefined ? [] : parseIssueList(requireIssuesFlag);
+}
+
 async function main(): Promise<number> {
   if (cmd === 'check') {
-    const f = flags(args.slice(1));
+    const dirFlags = takeValues(args.slice(1), 'dir');
+    const f = flags(dirFlags.rest);
     const value = (k: string): string | undefined => (typeof f.get(k) === 'string' ? (f.get(k) as string) : undefined);
     const bodyFile = value('issue-body');
     if (f.get('issue-body') === true) {
       console.error(`--issue-body needs a file holding the issue text. ${USAGE}`);
       return 2;
     }
-    const dir = positional(args.slice(1), ['issue-body', 'issue'])[0] ?? '.okproof';
+    const dirs = proofDirs(dirFlags.values, positional(dirFlags.rest, ['issue-body', 'issue'])[0]);
     const proofs = [];
-    for (const name of (await readdir(dir)).filter((n) => n.endsWith('.md') && !n.startsWith('ledger-'))) {
-      const proof = parseProof(await readFile(join(dir, name), 'utf8'));
-      proofs.push(proof);
-      console.log(`#${proof.issue} ${proof.title}`);
-      for (const c of proof.criteria) console.log(`  [okproof:${c.id}] ${c.text}${c.level !== undefined ? ` (requires E${c.level})` : ''}`);
+    const doc: { schemaVersion: number; command: string; ok: boolean; dirs: unknown[]; drift?: unknown } = { schemaVersion: 1, command: 'check', ok: true, dirs: [] };
+    const say = (line: string): void => {
+      if (!jsonFlag) console.log(line);
+    };
+    for (const dir of dirs) {
+      const inDir = [];
+      for (const name of (await readdir(dir)).filter((n) => n.endsWith('.md') && !n.startsWith('ledger-')).sort()) {
+        const proof = parseProof(await readFile(join(dir, name), 'utf8'));
+        proofs.push(proof);
+        inDir.push({ issue: proof.issue, title: proof.title, criteria: proof.criteria.map((c) => ({ id: c.id, text: c.text, ...(c.level !== undefined ? { level: c.level } : {}) })) });
+        say(`#${proof.issue} ${proof.title}`);
+        for (const c of proof.criteria) say(`  [okproof:${c.id}] ${c.text}${c.level !== undefined ? ` (requires E${c.level})` : ''}`);
+      }
+      doc.dirs.push({ dir, proofs: inDir });
     }
-    if (bodyFile === undefined) return 0;
+    if (bodyFile === undefined) {
+      if (jsonFlag) console.log(JSON.stringify(doc));
+      return 0;
+    }
     const wanted = value('issue');
     const target = wanted ? proofs.find((p) => p.issue === wanted.replace(/^#/, '')) : proofs.length === 1 ? proofs[0] : undefined;
     if (!target) {
-      console.error(wanted ? `No proof file for issue #${wanted.replace(/^#/, '')} in ${dir}.` : `${proofs.length} proof files in ${dir}: say which one the issue body belongs to with --issue <number>.`);
+      console.error(wanted ? `No proof file for issue #${wanted.replace(/^#/, '')} in ${dirs.join(', ')}.` : `${proofs.length} proof files in ${dirs.join(', ')}: say which one the issue body belongs to with --issue <number>.`);
       return 2;
     }
     const drift = compareToIssueBody(target, await readFile(bodyFile, 'utf8'));
-    if (drift.onlyInIssue.length === 0 && drift.onlyInProof.length === 0) {
+    const same = drift.onlyInIssue.length === 0 && drift.onlyInProof.length === 0;
+    if (jsonFlag) {
+      doc.ok = same;
+      doc.drift = { issue: target.issue, onlyInIssue: drift.onlyInIssue, onlyInProof: drift.onlyInProof };
+      console.log(JSON.stringify(doc));
+      return same ? 0 : 1;
+    }
+    if (same) {
       console.log(`#${target.issue}: proof file matches the issue body.`);
       return 0;
     }
@@ -371,46 +496,51 @@ async function main(): Promise<number> {
     return 1;
   }
   if (cmd === 'sync') return runSync();
+  if (cmd === 'tag-hash') return runTagHash(args.slice(1));
   if (cmd === 'ingest') {
-    const file = args[1];
-    if (!file) {
-      console.error(`Name the JUnit XML or CTRF JSON file to read. ${USAGE}`);
-      return 2;
-    }
     if (format !== undefined && format !== 'junit' && format !== 'ctrf') {
       console.error(`Unknown --format "${format}". Use junit or ctrf. ${USAGE}`);
       return 2;
     }
-    const text = await readResultsFile(file);
-    let outcomes = parseResults(text, file, format);
-    const lintReq = lintRequest();
-    let lintFailed = false;
-    if (lintReq) {
-      const dir = args[2] ?? '.okproof';
-      const l = await lintOutcomes(outcomes, { dir: '.', tests: lintReq.tests, proofDir: dir, strictRelevance: lintReq.strictRelevance, maxClaims: lintReq.maxClaims });
-      outcomes = l.outcomes;
-      for (const line of l.lines) console.log(line);
-      lintFailed = !l.ok;
-    }
-    const { lines } = await finalize(outcomes, {
-      dir: args[2] ?? '.okproof',
-      // The GitHub Action sets this when its `comment` input is false.
-      github: process.env.OKPROOF_NO_COMMENT !== '1',
+    return runIngest(args.slice(1), {
+      format,
       strictAssertions,
-      resultsSha256: sha256Hex(text),
+      lint: lintRequest(),
       minLevel: minLevel(),
       proofMatchesBase,
+      tagScope: tagScope(),
+      requireIssues: requireIssues(),
+      allowQuarantined,
+      // The GitHub Action sets this when its `comment` input is false.
+      noComment: process.env.OKPROOF_NO_COMMENT === '1',
     });
-    for (const line of lines) console.log(line);
-    return lintFailed ? 1 : 0;
   }
   if (cmd === 'gate') {
-    return runGate(args.slice(1), { format, strictAssertions, lint: lintRequest(), minLevel: minLevel(), proofMatchesBase });
+    return runGate(args.slice(1), { format, strictAssertions, lint: lintRequest(), minLevel: minLevel(), proofMatchesBase, tagScope: tagScope(), allowQuarantined, json: jsonFlag, checks: checksFlag });
   }
   if (cmd === 'lint') {
-    const result = await lintTests({ dir: args[1] ?? '.', tests, strictRelevance, maxClaims });
-    for (const line of result.lines) console.log(line);
+    const result = await lintTests({ dir: args[1] ?? '.', tests, strictRelevance, maxClaims, tagScope: tagScope() });
+    if (jsonFlag) {
+      const { lines: _lines, ...rest } = result;
+      console.log(JSON.stringify({ schemaVersion: 1, command: 'lint', ...rest }));
+    } else for (const line of result.lines) console.log(line);
     return result.ok ? 0 : 1;
+  }
+  if (cmd === 'explain') return runExplain(args.slice(1), { format, strictAssertions, lint: lintRequest(), tagScope: tagScope(), allowQuarantined, minLevel: minLevel(), json: jsonFlag });
+  if (cmd === 'suggest') {
+    const r = takeValues(args.slice(1), 'results');
+    const d = takeValues(r.rest, 'dir');
+    const m = takeValues(d.rest, 'max');
+    const maxText = m.values[0];
+    const max = maxText === undefined ? 3 : Number(maxText);
+    if (!Number.isInteger(max) || max < 1 || max > 20) {
+      console.error(`--max needs a whole number from 1 to 20. ${USAGE}`);
+      return 2;
+    }
+    const out = await suggestTests({ dirs: proofDirs(d.values, m.rest.filter((a) => !a.startsWith('--'))[0]), results: r.values, tests, max, format });
+    if (jsonFlag) console.log(JSON.stringify({ schemaVersion: 1, command: 'suggest', ...out }));
+    else for (const line of renderSuggestions(out)) console.log(line);
+    return 0;
   }
   if (cmd === 'diff') return runDiffCommand(args.slice(1), format);
   if (cmd === 'revert-check') return runRevertCommand(args.slice(1), format);
@@ -419,8 +549,12 @@ async function main(): Promise<number> {
     return 0;
   }
   if (cmd === 'verify') return runVerify();
+  if (cmd === 'verify-findings') return runVerifyFindingsCli(args.slice(1));
+  if (cmd === 'brief-check') return runBriefCheckCli(args.slice(1));
   if (cmd === 'init') return runInitCmd();
   if (cmd === 'doctor') return runDoctorCmd();
+  if (cmd === 'report') return runReportCommand(args.slice(1));
+  if (cmd === 'attestation') return runAttestationCommand(args.slice(1));
   console.error(`Unknown command "${cmd}". ${USAGE}`);
   return 2;
 }

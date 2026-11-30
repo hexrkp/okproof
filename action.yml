@@ -7,7 +7,7 @@ branding:
 
 inputs:
   results:
-    description: 'Path to a JUnit XML or CTRF JSON file from your test run in this job. Required unless allow-committed-ledgers is true; without it the gate would trust committed ledger files, which anyone who can commit can forge.'
+    description: 'Path to a JUnit XML or CTRF JSON file from your test run in this job. Several files or globs are allowed, one per line (for example results/*.xml for sharded runs). Required unless allow-committed-ledgers is true; without it the gate would trust committed ledger files, which anyone who can commit can forge.'
     required: false
     default: ''
   allow-committed-ledgers:
@@ -18,6 +18,22 @@ inputs:
     description: Folder holding the proof files and ledgers.
     required: false
     default: .okproof
+  proof-dirs:
+    description: 'Monorepo: several proof folders, one per line. When set it replaces dir for ingest, check and gate (each folder is gated on its own ledgers, and the comment has one section per folder). Issue sync and the changed-proof-file link check still use dir.'
+    required: false
+    default: ''
+  checks:
+    description: 'Publish one check run named okproof with a summary table and annotations on the failing criteria, from the gate step. Needs checks: write; on a fork or without the permission it falls back to the job summary with a note. "true" (default) or "false".'
+    required: false
+    default: 'true'
+  allow-quarantined:
+    description: 'Let flaky tests listed (with an owner and an unexpired date) in the proof folder quarantine.json stop blocking. They never count as evidence. Protect that file with CODEOWNERS. "true" or "false".'
+    required: false
+    default: 'false'
+  tag-scope:
+    description: '"test" (default) or "suite": with suite, tags in a JUnit classname or suite name (or a CTRF suite) also claim the tests inside it.'
+    required: false
+    default: test
   gate:
     description: Fail the step unless every criterion is proven. "true" or "false".
     required: false
@@ -62,6 +78,10 @@ inputs:
     description: 'The command that runs your tests and writes the results file (required when differential is on). It runs through the shell in a temporary checkout of the base and of HEAD, with OKPROOF_SIDE set to base or head.'
     required: false
     default: ''
+  replays:
+    description: 'Path to the file written by "okproof verify --replay-only --json <file>" earlier in this job. When set, every committed .okproof/repro/*.json must have a passing replay in it, or the gate fails. Commit repro files, not verify-*.json.'
+    required: false
+    default: ''
   min-level:
     description: 'Evidence level (E0 to E4) a criterion must reach when its proof line names none, for example {E3}. E2 means a clean tagged test with a real assertion; E3 adds adversarial verification (okproof verify); E4 adds proof produced in this CI job on a commit whose proof folder matches the base branch. See "Evidence levels" in the README.'
     required: false
@@ -80,6 +100,38 @@ inputs:
     default: 'true'
   max-claims:
     description: 'Most criteria one test may claim before lint flags it. Empty means the okproof default (3).'
+    required: false
+    default: ''
+  attest:
+    description: 'Sign the ledgers with a Sigstore attestation (GitHub OIDC). "true" or "false". Needs `id-token: write` and `attestations: write` on the job; skipped with a notice on a pull request from a fork. The attestation proves which workflow produced the ledger files; read its predicate result to know whether the criteria were met. Verify with: okproof attestation verify <ledger.json> --repo owner/name.'
+    required: false
+    default: 'false'
+  upload-ledgers:
+    description: 'Upload the ledger JSON files and a static okproof-report.html as a workflow artifact (also after a failed gate). "true" or "false". A failed upload never fails the job. Give each matrix leg its own artifact-name.'
+    required: false
+    default: 'true'
+  artifact-name:
+    description: Name of the uploaded artifact. Two uploads with one name in one workflow run collide, so set it when you call the action more than once.
+    required: false
+    default: okproof-ledgers
+  runtime:
+    description: 'Where the okproof build comes from. "published" (default) installs the exact version in the package.json of this action from npm and checks it with npm audit signatures, so what runs is the published, attested package; any failure stops the job. "source" runs npm ci and tsc in the action folder, for a ref that is not a release (the self-test of this repository, a fork).'
+    required: false
+    default: published
+  expect-commit:
+    description: 'Commit(s) the test results must have been produced from, comma separated. Default: this job''s commit and the pull request head. If the results (JUnit property okproof.commit, CTRF extra.commit) name another commit, every criterion is wrong-build and the gate fails. Results that name no commit are checked against GITHUB_SHA, which only shows where okproof ran. Set to off to disable.'
+    required: false
+    default: ''
+  expect-url:
+    description: 'Origin (https://app.example.com) the tested app must have, when the results record one. Empty skips the check.'
+    required: false
+    default: ''
+  baseline:
+    description: 'Number of testcases a complete run has, or a path to an earlier results file. A smaller run is partial: criteria with no evidence are partial, not untested. Empty skips the comparison (summary-count and truncation checks always run).'
+    required: false
+    default: ''
+  brief:
+    description: 'Path to a product brief or spec (markdown). When set, okproof brief-check compares its must/never/always rules with the proof files and fails on contradictions. Empty skips it.'
     required: false
     default: ''
   node-version:
@@ -102,7 +154,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: ${{ inputs.node-version }}
 
@@ -125,12 +177,12 @@ runs:
         DIR: ${{ inputs.dir }}
       run: node "$GITHUB_ACTION_PATH/scripts/action-options.mjs"
 
+    # Default: the published, attested package of the version of this action (see scripts/action-runtime.mjs).
     - name: Install okproof
       shell: bash
-      run: |
-        cd "$GITHUB_ACTION_PATH"
-        npm ci --ignore-scripts --no-audit --no-fund
-        npm run build
+      env:
+        RUNTIME: ${{ inputs.runtime }}
+      run: node "$GITHUB_ACTION_PATH/scripts/action-runtime.mjs"
 
     - name: Find issues to sync
       id: issues
@@ -169,7 +221,18 @@ runs:
       shell: bash
       env:
         DIR: ${{ inputs.dir }}
-      run: node "$GITHUB_ACTION_PATH/dist/src/cli.js" check "$DIR"
+        PROOF_DIRS: ${{ inputs.proof-dirs }}
+      run: |
+        dirargs=(); while IFS= read -r d; do [ -n "$d" ] && dirargs+=(--dir "$d"); done <<< "${PROOF_DIRS:-$DIR}"
+        node "$GITHUB_ACTION_PATH/dist/src/cli.js" check "${dirargs[@]}"
+
+    - name: Check proof files against the brief
+      if: inputs.brief != ''
+      shell: bash
+      env:
+        BRIEF: ${{ inputs.brief }}
+        DIR: ${{ inputs.dir }}
+      run: node "$GITHUB_ACTION_PATH/dist/src/cli.js" brief-check "$BRIEF" "$DIR"
 
     - name: Compare proof folder with the base branch
       id: base
@@ -219,13 +282,21 @@ runs:
         BASE_MATCH: ${{ steps.base.outputs.matches }}
         RESULTS: ${{ inputs.results }}
         DIR: ${{ inputs.dir }}
+        PROOF_DIRS: ${{ inputs.proof-dirs }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
+        OKPROOF_REQUIRE_ISSUES: ${{ steps.issues.outputs.required }}
         OKPROOF_NO_COMMENT: ${{ inputs.comment == 'true' && '0' || '1' }}
+        OKPROOF_ALLOW_QUARANTINED: ${{ inputs.allow-quarantined == 'true' && '1' || '0' }}
+        OKPROOF_TAG_SCOPE: ${{ inputs.tag-scope }}
+        OKPROOF_EXPECT_COMMIT: ${{ inputs.expect-commit != '' && inputs.expect-commit || format('{0},{1}', github.sha, github.event.pull_request.head.sha) }}
+        OKPROOF_EXPECT_URL: ${{ inputs.expect-url }}
+        OKPROOF_BASELINE: ${{ inputs.baseline }}
       run: |
+        dirargs=(); while IFS= read -r d; do [ -n "$d" ] && dirargs+=(--dir "$d"); done <<< "${PROOF_DIRS:-$DIR}"
         level=(--min-level "${MIN_LEVEL:-E2}")
         [ "$BASE_MATCH" = "true" ] && level+=(--proof-matches-base)
         if [ -n "$RESULTS" ]; then
-          node "$GITHUB_ACTION_PATH/dist/src/cli.js" ingest "$RESULTS" "$DIR" "${level[@]}"
+          node "$GITHUB_ACTION_PATH/dist/src/cli.js" ingest --results "$RESULTS" "${dirargs[@]}" "${level[@]}"
         else
           echo "No results input; using ledgers already in $DIR (allow-committed-ledgers)."
         fi
@@ -235,8 +306,10 @@ runs:
       shell: bash
       env:
         DIR: ${{ inputs.dir }}
+        DIRS: ${{ inputs.proof-dirs }}
         RESULTS: ${{ inputs.results }}
         MIN_LEVEL: ${{ inputs.min-level }}
+        REQUIRED: ${{ steps.issues.outputs.required }}
       run: node "$GITHUB_ACTION_PATH/scripts/action-outputs.mjs"
 
     - name: Check that changed proof files are linked
@@ -256,19 +329,71 @@ runs:
         REQUIRED: ${{ steps.issues.outputs.required }}
         MIN_LEVEL: ${{ inputs.min-level }}
         BASE_MATCH: ${{ steps.base.outputs.matches }}
+        PROOF_DIRS: ${{ inputs.proof-dirs }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        OKPROOF_CHECKS: ${{ inputs.checks == 'true' && '1' || '0' }}
+        OKPROOF_ALLOW_QUARANTINED: ${{ inputs.allow-quarantined == 'true' && '1' || '0' }}
+        OKPROOF_TAG_SCOPE: ${{ inputs.tag-scope }}
+        REPLAYS: ${{ inputs.replays }}
+        OKPROOF_EXPECT_COMMIT: ${{ inputs.expect-commit != '' && inputs.expect-commit || format('{0},{1}', github.sha, github.event.pull_request.head.sha) }}
+        OKPROOF_EXPECT_URL: ${{ inputs.expect-url }}
+        OKPROOF_BASELINE: ${{ inputs.baseline }}
       run: |
+        dirargs=(); while IFS= read -r d; do [ -n "$d" ] && dirargs+=(--dir "$d"); done <<< "${PROOF_DIRS:-$DIR}"
         # Gate from the results ingested in THIS job, never from a committed ledger.
         # Every issue the PR links must have its own proof file.
         if [ "$GATE" = "true" ]; then
           extra=(--min-level "${MIN_LEVEL:-E2}")
           [ -n "$REQUIRED" ] && extra+=(--require-issues "$REQUIRED")
+          [ -n "$REPLAYS" ] && extra+=(--replays "$REPLAYS")
           [ "$OKPROOF_ALLOW_EMPTY" = "1" ] && extra+=(--allow-empty)
           [ "$OKPROOF_REQUIRE_VERIFY" = "1" ] && extra+=(--require-verify)
           if [ -n "$RESULTS" ]; then
             [ "$BASE_MATCH" = "true" ] && extra+=(--proof-matches-base)
-            node "$GITHUB_ACTION_PATH/dist/src/cli.js" gate --results "$RESULTS" "${extra[@]}" "$DIR"
+            node "$GITHUB_ACTION_PATH/dist/src/cli.js" gate --results "$RESULTS" "${extra[@]}" "${dirargs[@]}"
           else
             echo "::warning::okproof: allow-committed-ledgers is on and no results input was given, so the ledger is not bound to a test run in this job. The gate is trusting committed ledger files, which anyone who can commit can forge. Set the results input to your JUnit or CTRF file."
-            node "$GITHUB_ACTION_PATH/dist/src/cli.js" gate "${extra[@]}" "$DIR"
+            node "$GITHUB_ACTION_PATH/dist/src/cli.js" gate "${extra[@]}" "${dirargs[@]}"
           fi
         fi
+
+    # After the gate, whatever its verdict, so a failed run still leaves its ledgers.
+    - name: Build the ledger report
+      id: report
+      if: ${{ !cancelled() && inputs.upload-ledgers == 'true' && steps.options.outputs.empty != 'true' }}
+      continue-on-error: true
+      shell: bash
+      env:
+        DIR: ${{ inputs.dir }}
+      run: node "$GITHUB_ACTION_PATH/dist/src/cli.js" report --out "$DIR/okproof-report.html" "$DIR"
+
+    - name: Prepare the attestation
+      id: attest
+      if: ${{ !cancelled() && inputs.attest == 'true' && steps.options.outputs.empty != 'true' }}
+      shell: bash
+      env:
+        ATTEST: ${{ inputs.attest }}
+        DIR: ${{ inputs.dir }}
+        PROVEN: ${{ steps.outputs.outputs.proven }}
+      run: node "$GITHUB_ACTION_PATH/scripts/action-attest.mjs"
+
+    # The ledger files are the subjects; the predicate carries the result, criteria verdicts, levels, commit and run URL.
+    - name: Sign the ledgers
+      if: ${{ !cancelled() && steps.attest.outputs.go == 'true' }}
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        subject-path: ${{ steps.attest.outputs.subjects }}
+        predicate-type: https://okproof.dev/attestation/ledger/v1
+        predicate-path: ${{ steps.attest.outputs.predicate }}
+
+    - name: Upload ledgers
+      if: ${{ !cancelled() && inputs.upload-ledgers == 'true' && steps.options.outputs.empty != 'true' }}
+      continue-on-error: true
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: |
+          ${{ inputs.dir }}/ledger-*.json
+          ${{ inputs.dir }}/okproof-report.html
+          ${{ inputs.dir }}/okproof-attestation.*.json
+        if-no-files-found: ignore

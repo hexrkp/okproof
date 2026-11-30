@@ -35,7 +35,7 @@ test('ledger: precedence is failed, then unproven, then met', () => {
     { title: 'x [okproof:7.1]', status: 'passed', assertions: 0 },
     { title: 'y [okproof:7.1]', status: 'flaky', assertions: 5 },
   ]);
-  assert.equal(flaky.entries[0].verdict, 'failed');
+  assert.equal(flaky.entries[0].verdict, 'flaky');
 });
 
 test('ledger: unknown counts are not weak unless strict', () => {
@@ -165,7 +165,7 @@ test('okproof_status shows unproven and names the weak test', async () => {
   const text = r.content[0].text;
   assert.equal(text.split('\n')[0], 'Not done: 1 of 2 criteria proven.');
   assert.match(text, /UNPROVEN {2}7\.1/);
-  assert.match(text, /- 7\.1 \(unproven\).*add a real assertion to first works \[okproof:7\.1\]/);
+  assert.match(text, /- 7\.1 \(unproven\).*add a real assertion to "first works \[okproof:7\.1\]"/);
   assert.match(text, /MET {2}7\.2/);
   await rm(cwd, { recursive: true, force: true });
 });

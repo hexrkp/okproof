@@ -21,6 +21,7 @@ export type Action =
   | { type: 'setViewport'; width: number; height: number }
   | { type: 'reload' }
   | { type: 'back' }
+  | { type: 'forward' }
   | { type: 'offline'; on: boolean }
   | { type: 'assertText'; text: string; present: boolean }
   | { type: 'assertUrl'; includes: string }
@@ -85,7 +86,35 @@ export interface ExecResult {
   message?: string;
 }
 
+/** Words that name a control whose click changes or destroys real data. Matched as whole words, case-insensitively. */
+const DESTRUCTIVE_WORDS = new Set(['delete', 'remove', 'destroy', 'drop', 'pay', 'purchase', 'transfer', 'erase', 'terminate', 'wipe']);
+const CANCEL_OBJECTS = new Set(['subscription', 'plan', 'membership', 'account', 'order']);
+
+/** True when a control's accessible name says it deletes, pays, transfers or cancels something. Heuristic, linear, no regex from input. */
+export function isDestructiveName(name: string): boolean {
+  const words: string[] = [];
+  let cur = '';
+  for (const ch of name.toLowerCase()) {
+    if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) cur += ch;
+    else if (cur) { words.push(cur); cur = ''; }
+  }
+  if (cur) words.push(cur);
+  for (let i = 0; i < words.length; i++) {
+    if (DESTRUCTIVE_WORDS.has(words[i]!)) return true;
+    if (words[i] === 'cancel' && words.slice(i + 1, i + 3).some((w) => CANCEL_OBJECTS.has(w))) return true;
+  }
+  return false;
+}
+
+let readOnlyDefault = false;
+/** Sets whether `execute` refuses destructive clicks when the context does not say. The CLI turns it on in CI. */
+export function setReadOnlyDefault(on: boolean): void {
+  readOnlyDefault = on;
+}
+
 export interface ExecContext {
+  /** Refuse clicks on controls named like delete, remove, pay, transfer or cancel subscription. Default: setReadOnlyDefault(). */
+  readOnly?: boolean;
   baseUrl: string;
   /** Live mode trusts action.ref from the latest snapshot; replay resolves by role+name. */
   resolveByLabel: boolean;
@@ -131,6 +160,9 @@ export async function execute(page: Page, action: Action, ctx: ExecContext): Pro
       case 'click':
       case 'dblclick':
       case 'type': {
+        if (action.type !== 'type' && (ctx.readOnly ?? readOnlyDefault) && isDestructiveName(action.name)) {
+          return { ran: false, error: `read-only mode: refusing to click ${describeTarget(action)}, which looks destructive. Pass --allow-destructive to permit it (use a disposable environment).` };
+        }
         let ref = ctx.resolveByLabel ? undefined : action.ref;
         if (!ref) {
           const entries = parseSnapshotRefs((await page.snapshot()).text);
@@ -159,6 +191,11 @@ export async function execute(page: Page, action: Action, ctx: ExecContext): Pro
         const moved = await page.back();
         await settle(page);
         return moved ? { ran: true } : { ran: false, error: 'No earlier history entry to go back to' };
+      }
+      case 'forward': {
+        const moved = await page.forward();
+        await settle(page);
+        return moved ? { ran: true } : { ran: false, error: 'No later history entry to go forward to' };
       }
       case 'offline':
         await page.setOffline(action.on);

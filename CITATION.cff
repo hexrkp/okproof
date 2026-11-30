@@ -1,0 +1,33 @@
+# CITATION.cff, Citation File Format 1.2.0: https://citation-file-format.github.io/
+# The version and date-released below describe the release this file was last
+# updated for. Update them when you cut a release (see RELEASING.md).
+cff-version: 1.2.0
+message: "If you use okproof in your work, please cite it using the metadata below."
+type: software
+title: "okproof"
+abstract: >-
+  okproof checks a pull request against the acceptance criteria in its issue,
+  criterion by criterion. Criteria are kept in a proof file, tests claim them by
+  tag, and a ledger marks each criterion met, failed, unproven or untested; a
+  GitHub Action gates the merge. It works with Playwright Test and any test
+  runner that writes JUnit XML or CTRF JSON, and has no runtime dependencies.
+authors:
+  - family-names: Pandey
+    given-names: Rudra Kumar
+    alias: rudr19
+repository-code: "https://github.com/rudr19/okproof"
+url: "https://rudr19.github.io/okproof/"
+repository-artifact: "https://www.npmjs.com/package/okproof"
+license: Apache-2.0
+version: 0.4.0
+date-released: 2026-11-29
+keywords:
+  - acceptance criteria
+  - definition of done
+  - test traceability
+  - AI coding agents
+  - pull request
+  - continuous integration
+  - Model Context Protocol
+  - JUnit
+  - Playwright

@@ -49,6 +49,17 @@ invites forgery. Keep proof files in git and ledgers out:
 .okproof/verify-*.json
 ```
 
+## Refutations in CI
+
+Commit `.okproof/repro/*.json` (they are model-free and reviewable) and keep
+`verify-*.json` out of git. A repro in the tree is a recorded bug. The gate treats it
+as a problem unless the job replayed that exact file (`okproof verify --replay-only
+--json replays.json`, checked by sha256) and the bug no longer reproduces:
+`okproof gate --replays replays.json`, or `--require-replays` to fail when no replay
+results are supplied. Replays never send your `--header` credentials to another
+origin: extra headers are added to requests for the app origin only, a replayed
+`goto` to another origin is refused, and a replay with credentials needs `--url`.
+
 ## One proof file per linked issue
 
 A pull request that says "Closes #142" must carry `.okproof/142.md`. The Action

@@ -1,0 +1,374 @@
+// okproof verify-findings: check review findings (machine or human) against the code,
+// deterministically, with no model. A finding says "src/a.ts:12 does X"; this
+// answers: is that code still there, does the claim reproduce, or did the
+// reviewer imagine the code?
+//
+//   confirmed              the quoted code still matches (at file:line, or moved), and, when
+//                          a repro is given and allowed to run, it reproduces the failure
+//   fixed                  the quote is gone from the file (it did exist in its history),
+//                          or the repro no longer reproduces
+//   false-positive-suspect the quote never existed in that file at that revision
+//   outside-scope          --base given and the file is not in the pull request's diff
+//   unverified             nothing to check against, or a check that could not run
+//
+// A repro command is only run with allowCommands (--allow-commands): a findings file is
+// untrusted input and must not be able to run code by default.
+import { readFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { isAbsolute, relative, resolve } from 'node:path';
+import type { Action } from './verify/actions.js';
+
+export type Severity = 'low' | 'medium' | 'high' | 'critical';
+export const SEVERITIES: readonly Severity[] = ['low', 'medium', 'high', 'critical'];
+export type FindingVerdict = 'confirmed' | 'fixed' | 'false-positive-suspect' | 'outside-scope' | 'unverified';
+
+export interface ReproCommand {
+  command: string;
+}
+export interface ReproActions {
+  actions: Action[];
+  baseUrl?: string;
+}
+export interface ReviewFinding {
+  id: string;
+  title: string;
+  claim: string;
+  file?: string;
+  line?: number;
+  quote?: string;
+  severity?: Severity;
+  /** The revision the review was written against (a commit-ish). Default: the history of the file. */
+  rev?: string;
+  repro?: ReproCommand | ReproActions;
+}
+
+export interface FindingResult {
+  id: string;
+  title: string;
+  severity: Severity;
+  verdict: FindingVerdict;
+  /** One plain sentence saying why. */
+  reason: string;
+  file?: string;
+  line?: number;
+}
+
+export interface VerifyFindingsOptions {
+  /** Repository root. Default: the working directory. */
+  cwd?: string;
+  /** Pull request base ref: findings about files outside `git diff base...HEAD` are outside-scope. */
+  base?: string;
+  /** Allow `repro.command` to run. Default false. */
+  allowCommands?: boolean;
+  /** App URL for action-list repros that carry no baseUrl. */
+  url?: string;
+  /** Lines of slack around `line` when matching the quote. Default 5. */
+  fuzz?: number;
+  /** Severity at or above which a confirmed finding blocks. Default high. */
+  blockingSeverity?: Severity;
+  /** Test hooks. */
+  runCommand?: (command: string, cwd: string) => { status: number | null; output: string };
+  replayActions?: (actions: Action[], baseUrl: string) => Promise<{ assertions: number; failed: number }>;
+}
+
+export const DEFAULT_BLOCKING: Severity = 'high';
+const MAX_QUOTE = 4000;
+const MAX_FINDINGS = 500;
+
+export const isSeverityName = (v: string): v is Severity => (SEVERITIES as readonly string[]).includes(v);
+const isSeverity = (v: unknown): v is Severity => typeof v === 'string' && (SEVERITIES as readonly string[]).includes(v);
+const rank = (s: Severity): number => SEVERITIES.indexOf(s);
+
+// ------------------------------------------------------------------ parsing
+
+function str(v: unknown): string | undefined {
+  return typeof v === 'string' && v.trim() !== '' ? v : undefined;
+}
+
+function toFinding(raw: unknown, index: number): ReviewFinding {
+  if (raw === null || typeof raw !== 'object') throw new Error(`finding #${index + 1} is not an object.`);
+  const o = raw as Record<string, unknown>;
+  const id = str(o.id) ?? (typeof o.id === 'number' ? String(o.id) : undefined);
+  if (!id) throw new Error(`finding #${index + 1} has no "id".`);
+  const title = str(o.title);
+  const claim = str(o.claim);
+  if (!title || !claim) throw new Error(`finding ${id} needs a "title" and a "claim".`);
+  const f: ReviewFinding = { id, title, claim };
+  const file = str(o.file);
+  if (file) f.file = file;
+  if (o.line !== undefined) {
+    const n = typeof o.line === 'string' && /^\d{1,7}$/.test(o.line) ? Number(o.line) : o.line;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) throw new Error(`finding ${id}: "line" must be a positive whole number.`);
+    f.line = n;
+  }
+  const quote = str(o.quote);
+  if (quote) f.quote = quote.length > MAX_QUOTE ? quote.slice(0, MAX_QUOTE) : quote;
+  if (o.severity !== undefined) {
+    const s = typeof o.severity === 'string' ? o.severity.toLowerCase() : o.severity;
+    if (!isSeverity(s)) throw new Error(`finding ${id}: "severity" must be one of ${SEVERITIES.join(', ')}.`);
+    f.severity = s;
+  }
+  const rev = str(o.rev);
+  if (rev) f.rev = rev;
+  const repro = o.repro ?? (str(o.test) ? { command: o.test } : undefined);
+  if (repro !== undefined) {
+    if (typeof repro === 'string') f.repro = { command: repro };
+    else if (repro !== null && typeof repro === 'object') {
+      const r = repro as Record<string, unknown>;
+      if (Array.isArray(r.actions)) f.repro = { actions: r.actions as Action[], ...(str(r.baseUrl) ? { baseUrl: str(r.baseUrl)! } : {}) };
+      else if (str(r.command)) f.repro = { command: str(r.command)! };
+      else throw new Error(`finding ${id}: "repro" needs "actions" (recorded actions) or "command".`);
+    } else throw new Error(`finding ${id}: "repro" must be an object or a command string.`);
+  }
+  return f;
+}
+
+/** The `- key: value` markdown form (docs/review-findings.md). One finding per "## id: title" heading. */
+export function parseFindingsMarkdown(text: string): unknown[] {
+  const out: Record<string, unknown>[] = [];
+  let cur: Record<string, unknown> | undefined;
+  for (const line of text.split(/\r?\n/)) {
+    const h = line.startsWith('#') ? line.replace(/^#+\s*/, '') : undefined;
+    if (h !== undefined && line.startsWith('##')) {
+      const colon = h.indexOf(':');
+      cur = colon === -1 ? { id: h.trim(), title: h.trim() } : { id: h.slice(0, colon).trim(), title: h.slice(colon + 1).trim() };
+      out.push(cur);
+      continue;
+    }
+    if (!cur) continue;
+    const m = /^\s*[-*]\s+([A-Za-z]+):\s*(.*)$/.exec(line);
+    if (!m) continue;
+    const key = m[1]!.toLowerCase();
+    let value = m[2]!.trim();
+    if (value.length >= 2 && value.startsWith('`') && value.endsWith('`')) value = value.slice(1, -1);
+    if (key === 'quote' && cur.quote !== undefined) cur.quote = `${cur.quote as string}\n${value}`;
+    else cur[key] = value;
+  }
+  return out;
+}
+
+/** Reads findings from JSON (an array, or {findings: [...]}) or from the markdown form. Throws a plain message on a bad file. */
+export function parseFindings(text: string, file = ''): ReviewFinding[] {
+  const t = text.trimStart();
+  let raw: unknown;
+  if (t.startsWith('[') || t.startsWith('{')) {
+    try {
+      raw = JSON.parse(text);
+    } catch (e) {
+      throw new Error(`${file || 'findings'} is not valid JSON: ${(e as Error).message}`);
+    }
+    if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) raw = (raw as { findings?: unknown }).findings;
+  } else raw = parseFindingsMarkdown(text);
+  if (!Array.isArray(raw)) throw new Error(`${file || 'findings'}: expected a list of findings (a JSON array, {"findings": [...]}, or "## id: title" sections).`);
+  if (raw.length > MAX_FINDINGS) throw new Error(`${file || 'findings'} has ${raw.length} findings; the limit is ${MAX_FINDINGS}.`);
+  const seen = new Set<string>();
+  return raw.map((r, i) => {
+    const f = toFinding(r, i);
+    if (seen.has(f.id)) throw new Error(`finding id ${f.id} appears twice.`);
+    seen.add(f.id);
+    return f;
+  });
+}
+
+// ------------------------------------------------------------------ checking
+
+/** Runs git with an argument array (never a shell). */
+function git(cwd: string, args: string[]): { ok: boolean; out: string } {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  return { ok: r.status === 0, out: r.stdout ?? '' };
+}
+
+const collapse = (s: string): string => s.trim().split(/\s+/).join(' ');
+
+function quoteLines(quote: string): string[] {
+  return quote.split(/\r?\n/).map(collapse).filter((l) => l !== '');
+}
+
+/** Where the quote's lines start in `content` (1-based), preferring a start near `line`. Linear in the file size per candidate. */
+export function findQuote(content: string, quote: string, line?: number, fuzz = 5): { at?: number; nearLine: boolean } {
+  const want = quoteLines(quote);
+  if (want.length === 0) return { nearLine: false };
+  const have = content.split(/\r?\n/).map(collapse);
+  const starts: number[] = [];
+  for (let i = 0; i < have.length; i++) {
+    if (have[i] !== want[0] && !(want.length === 1 && have[i]!.includes(want[0]!))) continue;
+    // The quote's remaining lines must follow, ignoring blank lines in the file.
+    let j = i + 1;
+    let k = 1;
+    while (k < want.length && j < have.length) {
+      if (have[j] === '') { j++; continue; }
+      if (have[j] !== want[k]) break;
+      j++;
+      k++;
+    }
+    if (k === want.length) starts.push(i + 1);
+  }
+  if (starts.length === 0) return { nearLine: false };
+  if (line !== undefined) {
+    const near = starts.find((s) => Math.abs(s - line) <= fuzz);
+    if (near !== undefined) return { at: near, nearLine: true };
+  }
+  return { at: starts[0], nearLine: false };
+}
+
+function insideRepo(cwd: string, file: string): string | undefined {
+  const abs = resolve(cwd, file);
+  const rel = relative(resolve(cwd), abs);
+  return rel === '' || rel.startsWith('..') || isAbsolute(rel) ? undefined : abs;
+}
+
+const toPosix = (p: string): string => p.replace(/\\/g, '/');
+
+function defaultRunCommand(command: string, cwd: string): { status: number | null; output: string } {
+  const r = spawnSync(command, { cwd, shell: true, encoding: 'utf8', timeout: 5 * 60 * 1000, maxBuffer: 16 * 1024 * 1024 });
+  return { status: r.status, output: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim().slice(-600) };
+}
+
+/** Did the quoted text ever exist in `file`, at `rev` when given, else anywhere in its history? undefined: git cannot say. */
+function existedBefore(cwd: string, file: string, quote: string, rev?: string): boolean | undefined {
+  if (git(cwd, ['rev-parse', '--git-dir']).ok === false) return undefined;
+  const path = toPosix(file);
+  if (rev) {
+    const shown = git(cwd, ['show', `${rev}:${path}`]);
+    return shown.ok ? findQuote(shown.out, quote).at !== undefined : false;
+  }
+  const lines = quoteLines(quote);
+  // Pickaxe on the longest line: a literal, whitespace-exact search of every change to the file.
+  const needle = [...lines].sort((a, b) => b.length - a.length)[0]!;
+  const log = git(cwd, ['log', '--all', '--format=%h', '-n', '1', '-S', needle, '--', path]);
+  if (!log.ok) return undefined;
+  return log.out.trim() !== '';
+}
+
+async function reproVerdict(f: ReviewFinding, o: VerifyFindingsOptions, cwd: string): Promise<{ reproduced?: boolean; note: string }> {
+  const r = f.repro;
+  if (!r) return { note: '' };
+  if ('command' in r) {
+    if (!o.allowCommands) return { note: `its repro command was not run (pass --allow-commands to run commands from a findings file)` };
+    const run = (o.runCommand ?? defaultRunCommand)(r.command, cwd);
+    if (run.status === null) return { note: `its repro command could not run or timed out` };
+    return run.status !== 0 ? { reproduced: true, note: `the repro command still fails (exit ${run.status})` } : { reproduced: false, note: 'the repro command passes now' };
+  }
+  const baseUrl = r.baseUrl ?? o.url;
+  if (!baseUrl) return { note: 'its recorded actions need an app URL (--url or repro.baseUrl)' };
+  const replay = o.replayActions;
+  if (!replay) return { note: 'replaying recorded actions is not available here' };
+  const res = await replay(r.actions, baseUrl);
+  if (res.assertions === 0) return { note: 'its recorded actions contain no assertion, so replaying them proves nothing' };
+  return res.failed > 0 ? { reproduced: true, note: `${res.failed} of ${res.assertions} recorded assertions still fail` } : { reproduced: false, note: 'every recorded assertion passes now' };
+}
+
+let diffCache: { key: string; files: Set<string> | undefined } | undefined;
+function diffFiles(cwd: string, base: string): Set<string> | undefined {
+  const key = `${cwd}\0${base}`;
+  if (diffCache?.key === key) return diffCache.files;
+  const r = git(cwd, ['diff', '--name-only', `${base}...HEAD`]);
+  const files = r.ok ? new Set(r.out.split(/\r?\n/).filter(Boolean).map(toPosix)) : undefined;
+  diffCache = { key, files };
+  return files;
+}
+
+export async function verifyFindings(findings: ReviewFinding[], o: VerifyFindingsOptions = {}): Promise<FindingResult[]> {
+  const cwd = resolve(o.cwd ?? '.');
+  const fuzz = o.fuzz ?? 5;
+  const out: FindingResult[] = [];
+  for (const f of findings) {
+    const base = { id: f.id, title: f.title, severity: f.severity ?? ('medium' as Severity), ...(f.file ? { file: f.file } : {}), ...(f.line ? { line: f.line } : {}) };
+    const done = (verdict: FindingVerdict, reason: string): void => void out.push({ ...base, verdict, reason });
+
+    // Scope first: a finding about code the pull request did not touch is not this PR's to fix.
+    if (o.base && f.file) {
+      const files = diffFiles(cwd, o.base);
+      if (files && !files.has(toPosix(f.file).replace(/^\.\//, ''))) {
+        done('outside-scope', `${f.file} is not in the diff against ${o.base}.`);
+        continue;
+      }
+    }
+
+    let quoteState: 'present' | 'moved' | 'gone' | 'never' | 'unknown' | 'none' = 'none';
+    let where = '';
+    if (f.quote) {
+      if (!f.file) {
+        done('unverified', 'the finding quotes code but names no file.');
+        continue;
+      }
+      const abs = insideRepo(cwd, f.file);
+      if (!abs) {
+        done('unverified', `${f.file} is outside the repository.`);
+        continue;
+      }
+      let content: string | undefined;
+      try {
+        content = await readFile(abs, 'utf8');
+      } catch {
+        content = undefined;
+      }
+      const hit = content === undefined ? undefined : findQuote(content, f.quote, f.line, fuzz);
+      if (hit?.at !== undefined) {
+        quoteState = hit.nearLine || f.line === undefined ? 'present' : 'moved';
+        // A quote that exists now but was not in the revision the review names was not what the reviewer saw.
+        if (f.rev && existedBefore(cwd, f.file, f.quote, f.rev) === false) {
+          done('false-positive-suspect', `the quoted code is in ${f.file} now but was not there at ${f.rev}, the revision the review names.`);
+          continue;
+        }
+        where = ` at ${f.file}:${hit.at}${quoteState === 'moved' ? ` (the finding said line ${f.line})` : ''}`;
+      } else {
+        const existed = existedBefore(cwd, f.file, f.quote, f.rev);
+        quoteState = existed === undefined ? 'unknown' : existed ? 'gone' : 'never';
+      }
+    }
+
+    if (quoteState === 'never') {
+      done('false-positive-suspect', `the quoted code never appears in ${f.file}${f.rev ? ` at ${f.rev}` : ' in its history'}, so the reviewer may have misread or invented it.`);
+      continue;
+    }
+    if (quoteState === 'gone') {
+      done('fixed', `the quoted code is no longer in ${f.file}.`);
+      continue;
+    }
+    if (quoteState === 'unknown') {
+      done('unverified', `the quoted code is not in ${f.file} now and git history is not available to say whether it ever was.`);
+      continue;
+    }
+
+    if (f.repro) {
+      const r = await reproVerdict(f, o, cwd);
+      if (r.reproduced === true) done('confirmed', `${quoteState === 'none' ? '' : `the quoted code is present${where}, and `}${r.note}.`);
+      else if (r.reproduced === false) done('fixed', `${r.note}${quoteState === 'none' ? '' : ` (the quoted code is still present${where})`}.`);
+      else done('unverified', `${quoteState === 'none' ? '' : `the quoted code is present${where}, but `}${r.note}.`);
+      continue;
+    }
+    if (quoteState === 'present' || quoteState === 'moved') {
+      done('confirmed', `the quoted code is still present${where}. No repro was given, so the claim itself was not run.`);
+      continue;
+    }
+    done('unverified', 'no quote and no repro to check the claim against.');
+  }
+  return out;
+}
+
+export const isBlocking = (r: FindingResult, threshold: Severity = DEFAULT_BLOCKING): boolean => r.verdict === 'confirmed' && rank(r.severity) >= rank(threshold);
+
+export function renderFindingsJson(results: FindingResult[], threshold: Severity = DEFAULT_BLOCKING): string {
+  return JSON.stringify({ version: 1, blockingSeverity: threshold, blocking: results.filter((r) => isBlocking(r, threshold)).map((r) => r.id), results }, null, 2);
+}
+
+const cell = (s: string): string => s.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+
+export function renderFindingsMarkdown(results: FindingResult[], threshold: Severity = DEFAULT_BLOCKING): string {
+  const counts = new Map<FindingVerdict, number>();
+  for (const r of results) counts.set(r.verdict, (counts.get(r.verdict) ?? 0) + 1);
+  const blocking = results.filter((r) => isBlocking(r, threshold));
+  const lines = [
+    '### okproof · review findings',
+    '',
+    `${results.length} finding${results.length === 1 ? '' : 's'}: ${[...counts].map(([v, n]) => `${n} ${v}`).join(' · ') || 'none'}. ${blocking.length > 0 ? `**${blocking.length} blocking** (confirmed, ${threshold} or above): ${blocking.map((r) => r.id).join(', ')}.` : `No confirmed finding at ${threshold} or above.`}`,
+    '',
+    '| Finding | Severity | Verdict | Why |',
+    '| --- | --- | --- | --- |',
+    ...results.map((r) => `| ${cell(`${r.id} ${r.title}`)} | ${r.severity} | ${r.verdict} | ${cell(r.reason)} |`),
+    '',
+    'Verdicts are deterministic, with no model: confirmed (code still matches, repro still fails) · fixed · false-positive-suspect (quote never existed) · outside-scope (not in the PR diff) · unverified.',
+  ];
+  return lines.join('\n') + '\n';
+}

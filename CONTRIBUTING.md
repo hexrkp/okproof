@@ -22,6 +22,7 @@ feature. This page is everything you need, from first fork to merged PR.
 - Good first contributions: a tagging recipe for a runner you use, a real-world
   JUnit or CTRF fixture (in `test/fixtures`), a clearer error message, or a docs
   fix.
+- Ready-made starter tasks are listed in [docs/good-first-issues.md](docs/good-first-issues.md).
 - Security problems: don't open a public issue. See [SECURITY.md](SECURITY.md).
 
 ## Development setup
@@ -163,6 +164,10 @@ a heuristic could be evaded: okproof is built for a world where an AI agent may 
 trying to make the gate pass without doing the work. Reviewers who are not the
 maintainer are welcome; an approving review from another contributor is
 appreciated and counts toward the project's code-review practice.
+
+Want to review? See [docs/reviewers-wanted.md](docs/reviewers-wanted.md) for what helps most and a
+checklist, and [docs/maintainers.md](docs/maintainers.md) for the current review policy.
+Questions: [SUPPORT.md](SUPPORT.md).
 
 Be respectful: see the [Code of Conduct](CODE_OF_CONDUCT.md).
 

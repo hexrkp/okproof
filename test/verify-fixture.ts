@@ -5,6 +5,8 @@ import { findChrome } from '../src/driver/index.js';
 import type { Msg } from '../src/verify/model.js';
 
 const hasWebSocket = typeof (globalThis as { WebSocket?: unknown }).WebSocket === 'function';
+/** Skip reason for tests that need `okproof verify` to get past its Node 22 check (global WebSocket). */
+export const needsNode22: string | false = hasWebSocket ? false : 'okproof verify needs Node 22 or later (global WebSocket)';
 export const skip = !findChrome() ? 'no Chrome found' : !hasWebSocket ? 'global WebSocket missing (needs Node 22)' : false;
 
 export interface Fixture {

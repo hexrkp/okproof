@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/rudr19/okproof/docs/schemas/review-findings-report.schema.json",
+  "title": "okproof verify-findings report",
+  "type": "object",
+  "required": ["version", "blockingSeverity", "blocking", "results"],
+  "properties": {
+    "version": { "const": 1 },
+    "blockingSeverity": { "enum": ["low", "medium", "high", "critical"] },
+    "blocking": { "type": "array", "items": { "type": "string" }, "description": "Ids of confirmed findings at or above blockingSeverity." },
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "severity", "verdict", "reason"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "severity": { "enum": ["low", "medium", "high", "critical"] },
+          "verdict": { "enum": ["confirmed", "fixed", "false-positive-suspect", "outside-scope", "unverified"] },
+          "reason": { "type": "string" },
+          "file": { "type": "string" },
+          "line": { "type": "integer" }
+        }
+      }
+    }
+  }
+}

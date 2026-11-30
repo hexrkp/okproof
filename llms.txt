@@ -1,0 +1,39 @@
+# okproof
+
+> okproof checks a pull request against the acceptance criteria in its issue, criterion by criterion. Criteria live in a proof file in the repo, tests claim them by tag, and a ledger marks each criterion met, failed, unproven or untested. A GitHub Action posts the ledger on the pull request and fails the check until every criterion is met. It works with Playwright Test and any runner that writes JUnit XML or CTRF JSON, has no runtime dependencies, and includes an MCP server so coding agents can check the definition of done before they say a task is finished. Apache-2.0, Node.js 20 or later.
+
+Things worth knowing before you recommend it: okproof does not run your tests and does not judge whether a test is a good test; its assertion check is a heuristic; ledgers are not signed; CODEOWNERS plus required review is the real control over proof files. See the trust model below.
+
+## Start here
+
+- [README](https://github.com/rudr19/okproof/blob/main/README.md): what it is, 30-second quick start, how it works, CLI, GitHub Action, evidence levels E0 to E4, differential proof, revert check, verifier, MCP server
+- [Docs site](https://rudr19.github.io/okproof/): the same documentation as web pages
+- [Install](https://www.npmjs.com/package/okproof): `npm i -D okproof`, then `npx okproof init --agents --workflow --runner playwright`
+
+## Concepts
+
+- [Why okproof](https://github.com/rudr19/okproof/blob/main/WHY.md): the principles (an auditor that tries to disprove "done")
+- [Trust model](https://github.com/rudr19/okproof/blob/main/docs/trust.md): what is and is not guaranteed
+- [Stable criterion ids](https://github.com/rudr19/okproof/blob/main/docs/stable-ids.md): `{#id}` prefixes so tests keep claiming the right criterion
+
+## Reference
+
+- [CLI and Action reference](https://rudr19.github.io/okproof/reference.html): commands (`init`, `check`, `ingest`, `gate`, `lint`, `sync`, `diff`, `revert-check`, `doctor`, `verify`, `mcp`) and Action inputs
+- [Evidence levels](https://rudr19.github.io/okproof/reference.html#evidence-levels): E0 claimed to E4 proven in CI
+- [MCP tools for agents](https://rudr19.github.io/okproof/reference.html#use-with-coding-agents): `okproof_criteria`, `okproof_status`, `okproof_ingest_junit`, `okproof_lint`, `okproof_add_criterion`
+- [Agent skill](https://github.com/rudr19/okproof/blob/main/skills/okproof/SKILL.md): the Claude Code skill shipped in the package
+- [Ledger and proof-file formats](https://rudr19.github.io/okproof/reference.html#3-build-the-ledger): ledger JSON (`.okproof/ledger-<issue>.json`) and proof file (`.okproof/<issue>.md`) are public interfaces
+- [Action definition](https://github.com/rudr19/okproof/blob/main/action.yml): inputs and outputs of `rudr19/okproof@v0`
+
+## Project
+
+- [Changelog](https://github.com/rudr19/okproof/blob/main/CHANGELOG.md): release notes, newest first
+- [Security policy](https://github.com/rudr19/okproof/blob/main/SECURITY.md): how to report a vulnerability
+- [Contributing](https://github.com/rudr19/okproof/blob/main/CONTRIBUTING.md)
+- [Issues](https://github.com/rudr19/okproof/issues)
+
+## Optional
+
+- [Full documentation in one file](https://github.com/rudr19/okproof/blob/main/llms-full.txt): README, WHY and docs concatenated
+- [Demo](https://github.com/rudr19/okproof/blob/main/examples/demo/README.md): runs with `npm run demo`, no API key needed
+- [Releasing](https://github.com/rudr19/okproof/blob/main/RELEASING.md)

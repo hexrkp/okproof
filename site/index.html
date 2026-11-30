@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>okproof: prove a pull request meets its acceptance criteria</title>
+<meta name="description" content="okproof checks a pull request against the acceptance criteria in its issue, criterion by criterion, and gates the merge. Works with Playwright, Jest, Vitest, pytest and any runner that writes JUnit XML. No runtime dependencies.">
+<link rel="canonical" href="https://rudr19.github.io/okproof/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="okproof">
+<meta property="og:title" content="okproof: prove a pull request meets its acceptance criteria">
+<meta property="og:description" content="Your agent says it's done. okproof checks each acceptance criterion against passing tests and gates the merge.">
+<meta property="og:url" content="https://rudr19.github.io/okproof/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="okproof: prove a pull request meets its acceptance criteria">
+<meta name="twitter:description" content="Your agent says it's done. okproof checks each acceptance criterion against passing tests and gates the merge.">
+<meta name="theme-color" content="#0a6b3a">
+<link rel="stylesheet" href="style.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "okproof",
+  "description": "Checks a pull request against the acceptance criteria in its issue, criterion by criterion, and gates the merge. Works with Playwright Test and any runner that writes JUnit XML or CTRF JSON.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Linux, macOS, Windows (Node.js 20 or later)",
+  "softwareVersion": "{{version}}",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "url": "https://rudr19.github.io/okproof/",
+  "downloadUrl": "https://www.npmjs.com/package/okproof",
+  "codeRepository": "https://github.com/rudr19/okproof",
+  "author": { "@type": "Person", "name": "Rudra Kumar Pandey", "url": "https://github.com/rudr19" },
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
+</head>
+<body>
+<header class="site-header"><div class="wrap"><a class="brand" href="index.html">okproof</a><nav aria-label="Main"><a href="index.html" aria-current="page">Home</a><a href="reference.html">Reference</a><a href="why.html">Why</a><a href="trust.html">Trust model</a><a href="stable-ids.html">Stable ids</a><a href="changelog.html">Changelog</a><a href="https://github.com/rudr19/okproof" rel="noopener">GitHub</a></nav></div></header>
+<main class="wrap">
+<section class="hero">
+<h1>Your agent says it's done. okproof proves it, criterion by criterion.</h1>
+<p class="lead">okproof compares a pull request with the acceptance criteria in its issue. Each criterion is marked met, failed, unproven or untested, and the merge check fails until every one is met. It is for teams that let coding agents (or people) open pull requests and want evidence that the work does what the issue asked.</p>
+<p><a class="button" href="#quick-start">Quick start</a><a class="button secondary" href="reference.html">Read the reference</a><a class="button secondary" href="https://github.com/rudr19/okproof" rel="noopener">View on GitHub</a></p>
+</section>
+
+<h2 id="install">Install</h2>
+<pre><code>npm i -D okproof
+npx okproof check</code></pre>
+<p>No runtime dependencies. Node.js 20 or later (the browser driver and verifier need Node 22). Version {{version}}, Apache-2.0.</p>
+
+<h2 id="quick-start">Quick start (30 seconds)</h2>
+<pre><code>npx okproof init --agents --workflow --runner playwright</code></pre>
+<p>Run that in your repo. It creates a <code>.okproof/</code> folder with an example proof file, writes a GitHub Actions workflow that runs your tests and gates the merge, and teaches coding agents the loop (an <code>AGENTS.md</code> and <code>CLAUDE.md</code> section, a skill, and an MCP server entry). <code>--runner</code> is one of <code>playwright</code>, <code>junit</code>, <code>ctrf</code>, <code>vitest</code>, <code>jest</code>, <code>pytest</code>. It never overwrites a file.</p>
+<ol>
+<li>Edit the proof file: list the acceptance criteria for the issue.</li>
+<li>Tag tests with <code>[okproof:&lt;id&gt;]</code> so each criterion has a test that claims it.</li>
+<li>Push. The pull request gets one okproof comment, and the check fails until every criterion is met.</li>
+</ol>
+
+<h2 id="how-it-works">How it works</h2>
+<div class="grid">
+<div class="card"><h3>1. Write a proof file</h3><p>Acceptance criteria live in <code>.okproof/&lt;issue&gt;.md</code> as a checklist, one line per criterion.</p></div>
+<div class="card"><h3>2. Claim by tag</h3><p>Tests name the criterion they cover, for example <code>member can upgrade [okproof:142.1]</code>.</p></div>
+<div class="card"><h3>3. Build the ledger</h3><p>okproof reads your JUnit XML or CTRF JSON and marks each criterion met, failed, unproven or untested.</p></div>
+<div class="card"><h3>4. Gate the merge</h3><p>The GitHub Action posts the ledger on the pull request and fails the check until every criterion is met.</p></div>
+</div>
+<p>A criterion is met only when a test tagged to it passed and, as far as okproof can tell, made a real assertion. That judgement uses the assertion counts your runner reports and okproof's own static lint, which is a heuristic: it catches common empty and trivial assertions, not every way to fool a test. okproof does not judge whether a test is a good test. Read the <a href="trust.html">trust model</a> for what is and is not guaranteed.</p>
+
+<h2 id="evidence-levels">Evidence levels</h2>
+<p>"Met" is not all the same, so okproof grades the evidence behind each criterion and lets a proof file say how much a criterion needs.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Level</th><th>Name</th><th>What it takes</th></tr></thead>
+<tbody>
+<tr><td>E0</td><td>claimed</td><td>The criterion exists. Nothing else.</td></tr>
+<tr><td>E1</td><td>a tagged test passed</td><td>At least one test tagged to the criterion passed.</td></tr>
+<tr><td>E2</td><td>solid test</td><td>Every tagged test passed cleanly, at least one made a real assertion, and lint does not call it unrelated. The default requirement.</td></tr>
+<tr><td>E3</td><td>survived adversarial verification</td><td>E2, plus a verifier run, a differential run or a revert check supports the criterion.</td></tr>
+<tr><td>E4</td><td>proven in CI</td><td>E3, produced in CI from the job's own results on a commit whose proof folder matches the base branch.</td></tr>
+</tbody></table></div>
+<p>Details, including differential proof (does the PR's change make the tests pass?) and the revert check, are in the <a href="reference.html#evidence-levels">reference</a>.</p>
+
+<h2 id="agents">Use with coding agents</h2>
+<p><code>okproof mcp</code> runs an MCP server over stdio so Claude Code, Cursor and Codex can check the definition of done before they say a task is finished. The tools are <code>okproof_criteria</code>, <code>okproof_status</code>, <code>okproof_ingest_junit</code>, <code>okproof_lint</code> and <code>okproof_add_criterion</code>. A skill file for Claude Code ships in the package. See <a href="reference.html#use-with-coding-agents">Use with coding agents</a>.</p>
+
+<h2 id="links">Links</h2>
+<ul>
+<li><a href="reference.html">Reference</a>: proof files, ledger, gate, Action, evidence levels, verifier, MCP server</li>
+<li><a href="why.html">Why okproof</a>: the principles</li>
+<li><a href="trust.html">Trust model</a> and <a href="stable-ids.html">stable criterion ids</a></li>
+<li><a href="changelog.html">Changelog</a></li>
+<li><a href="https://www.npmjs.com/package/okproof" rel="noopener">npm package</a> · <a href="https://github.com/rudr19/okproof" rel="noopener">GitHub repository</a> · <a href="https://github.com/rudr19/okproof/issues" rel="noopener">Issues</a></li>
+<li><a href="https://github.com/rudr19/okproof/blob/main/llms.txt" rel="noopener">llms.txt</a> for AI tools that read project summaries</li>
+</ul>
+</main>
+<footer class="site-footer"><div class="wrap">okproof is open source under Apache-2.0. <a href="https://github.com/rudr19/okproof" rel="noopener">Source</a> · <a href="https://www.npmjs.com/package/okproof" rel="noopener">npm</a></div></footer>
+</body>
+</html>

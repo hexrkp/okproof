@@ -1,6 +1,22 @@
 * @rudr19
 
-# Protect the proof files so criteria can't be weakened without a human review.
-# This repo's own .okproof/ (uncomment once the folder exists and add a second
-# reviewer, since the default owner above already covers it):
-# /.okproof/ @rudr19
+# Files that decide what "proven" means. The default owner above already covers
+# them; the explicit entries make that visible, keep `okproof doctor` happy, and
+# are the lines to give a second owner once there is one (see docs/maintainers.md).
+# Today every line names the same person, so this is not an independent review.
+
+# Acceptance criteria and verifier results: criteria must not be weakened without review.
+/.okproof/ @rudr19
+
+# CI, release and dependency automation, issue and PR templates.
+/.github/ @rudr19
+
+# The GitHub Action that runs the gate in other people's repositories.
+/action.yml @rudr19
+/scripts/action-*.mjs @rudr19
+
+# Release and supply-chain documents.
+/RELEASING.md @rudr19
+/SECURITY.md @rudr19
+/package.json @rudr19
+/package-lock.json @rudr19

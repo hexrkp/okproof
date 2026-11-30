@@ -1,6 +1,7 @@
 // Audit gap 4: the merge gate must treat the proof files as the source of
 // truth. A ledger alone is only a cache of one test run, so deleting or
 // editing a criterion, or having nothing to prove, must never pass.
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
@@ -12,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 
 function okproof(args: string[]) {
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  const env: NodeJS.ProcessEnv = cleanEnv();
   delete env.GITHUB_ACTIONS;
   delete env.GITHUB_TOKEN;
   delete env.GH_TOKEN;

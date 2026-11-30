@@ -1,0 +1,162 @@
+// okproof explain <id>: which tests claim a criterion, what each one did, and why
+// the criterion is in the state it is in.
+import { readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { proofDirs, takeValues } from './args.js';
+import type { EvidenceLevel } from './evidence.js';
+import { formatLevel } from './evidence.js';
+import { verdictLabel, type Ledger, type LedgerEntry } from './ledger.js';
+import { parseProof, type Criterion, type ProofFile } from './proof.js';
+import type { TagScope } from './tag-scope.js';
+import { ledgersFromResults, type LintRequest } from './trust.js';
+
+export const EXPLAIN_JSON_VERSION = 1;
+
+/** One sentence on why the entry has its verdict. Pure. */
+export function whyVerdict(entry: LedgerEntry | undefined, criterion: Pick<Criterion, 'id'>): string {
+  if (!entry) return 'no ledger entry: ingest test results first (okproof ingest, or pass --results).';
+  const notPassed = entry.tests.filter((t) => t.status !== 'passed');
+  switch (entry.verdict) {
+    case 'met':
+      return `${entry.tests.length} claiming test${entry.tests.length === 1 ? '' : 's'} passed cleanly and at least one made a real assertion.${entry.quarantined?.length ? ` ${entry.quarantined.length} quarantined flaky test${entry.quarantined.length === 1 ? ' is' : 's are'} set aside and not counted.` : ''}`;
+    case 'failed':
+      return notPassed.length > 0
+        ? `${notPassed.length} of ${entry.tests.length} claiming test${entry.tests.length === 1 ? '' : 's'} did not pass (${notPassed.map((t) => `${t.status}: ${t.title}`).join('; ')}). Every claiming test must pass.`
+        : 'a verifier refutation (confirmed by replay) fails this criterion even though its tests passed.';
+    case 'flaky':
+      return `its tests passed only after a retry (${notPassed.map((t) => t.title).join('; ')}). A flaky pass is not proof: fix the test, or quarantine it with an owner and an expiry and gate with --allow-quarantined.`;
+    case 'unproven':
+      return `the claiming tests passed but none asserted anything (${(entry.weak ?? entry.tests.map((t) => t.title)).join('; ')}). Silence is not proof: add a real assertion.`;
+    case 'untested':
+      return `no test title carries [okproof:${criterion.id}]. Tag a test, or run okproof suggest to find candidates.`;
+    case 'insufficient':
+      return `the tests would make it met, but the evidence is E${entry.level ?? 0} and the criterion requires E${entry.required ?? 0}. ${entry.gaps?.[0] ?? ''}`.trim();
+    case 'wrong-build':
+    case 'partial':
+      return entry.reason ?? String(entry.verdict);
+    default:
+      return String(entry.verdict);
+  }
+}
+
+export interface Explained {
+  schemaVersion: number;
+  command: 'explain';
+  id: string;
+  issue: string;
+  text: string;
+  /** Where the entry came from: a ledger rebuilt from --results, the committed ledger file, or nowhere. */
+  source: 'results' | 'committed-ledger' | 'none';
+  verdict: string;
+  level?: number;
+  required?: number;
+  why: string;
+  tests: { title: string; status: string; assertions?: number; evidence?: string; quarantined?: { owner: string; expires: string } }[];
+  gaps: string[];
+}
+
+export function explainEntry(proof: ProofFile, criterion: Criterion, entry: LedgerEntry | undefined, source: Explained['source']): Explained {
+  return {
+    schemaVersion: EXPLAIN_JSON_VERSION,
+    command: 'explain',
+    id: criterion.id,
+    issue: proof.issue,
+    text: criterion.text,
+    source,
+    verdict: entry ? entry.verdict : 'unknown',
+    ...(entry?.level !== undefined ? { level: entry.level } : {}),
+    ...(entry?.required !== undefined ? { required: entry.required } : {}),
+    why: whyVerdict(entry, criterion),
+    tests: (entry?.tests ?? []).map((t) => ({ title: t.title, status: t.status, ...(t.assertions !== undefined ? { assertions: t.assertions } : {}), ...(t.evidence ? { evidence: t.evidence } : {}), ...(t.quarantined ? { quarantined: t.quarantined } : {}) })),
+    gaps: entry?.gaps ?? [],
+  };
+}
+
+export function renderExplained(x: Explained): string[] {
+  const lines = [`${x.id}  ${x.text}`];
+  const level = x.level !== undefined && x.required !== undefined ? `   evidence ${formatLevel(x.level, x.required)}` : '';
+  lines.push(`verdict: ${x.verdict === 'unknown' ? 'unknown' : verdictLabel(x.verdict as LedgerEntry['verdict'])}${level}   (from ${x.source === 'results' ? 'the results you passed' : x.source === 'committed-ledger' ? 'the committed ledger file, which may be stale or hand-written' : 'no ledger'})`);
+  lines.push(`why: ${x.why}`);
+  lines.push(`claiming tests: ${x.tests.length}`);
+  for (const t of x.tests) lines.push(`  ${t.status.padEnd(8)} ${t.title}${t.assertions !== undefined ? `  [${t.assertions} assertion${t.assertions === 1 ? '' : 's'}]` : '  [assertions unknown]'}${t.quarantined ? `  [quarantined: owner ${t.quarantined.owner}, expires ${t.quarantined.expires}]` : ''}${t.evidence ? `  (${t.evidence})` : ''}`);
+  if (x.gaps.length > 0) lines.push('to reach a higher evidence level:', ...x.gaps.map((g) => `  - ${g}`));
+  return lines;
+}
+
+export interface ExplainOptions {
+  format?: string;
+  strictAssertions?: boolean;
+  lint?: LintRequest;
+  tagScope?: TagScope;
+  allowQuarantined?: boolean;
+  minLevel?: EvidenceLevel;
+  json?: boolean;
+}
+
+/** `okproof explain <id> [--dir d]... [--results r]... [--json]`. Returns the exit code. */
+export async function runExplain(list: string[], opts: ExplainOptions = {}): Promise<number> {
+  let results: string[];
+  let dirs: string[];
+  let id: string | undefined;
+  try {
+    const r = takeValues(list, 'results');
+    const d = takeValues(r.rest, 'dir');
+    const rest = d.rest.filter((a) => a !== '--json');
+    const unknown = rest.find((a) => a.startsWith('--'));
+    if (unknown) throw new Error(`Unknown option ${unknown} for okproof explain.`);
+    id = rest[0];
+    results = r.values;
+    dirs = proofDirs(d.values, rest[1]);
+    if (id === undefined) throw new Error('Name the criterion: okproof explain <issue>.<n> (for example okproof explain 142.3).');
+  } catch (e) {
+    console.error((e as Error).message);
+    return 2;
+  }
+  const json = opts.json === true || list.includes('--json');
+  for (const dir of dirs) {
+    let names: string[] = [];
+    try {
+      names = (await readdir(dir)).filter((n) => n.endsWith('.md') && !n.startsWith('ledger-')).sort();
+    } catch {
+      continue;
+    }
+    for (const n of names) {
+      let proof: ProofFile;
+      try {
+        proof = parseProof(await readFile(join(dir, n), 'utf8'));
+      } catch {
+        continue;
+      }
+      const criterion = proof.criteria.find((c) => c.id === id);
+      if (!criterion) continue;
+      let entry: LedgerEntry | undefined;
+      let source: Explained['source'] = 'none';
+      if (results.length > 0) {
+        const quiet: string[] = [];
+        let ledgers: Ledger[];
+        try {
+          ledgers = await ledgersFromResults(dir, results, { format: opts.format, strictAssertions: opts.strictAssertions, lint: opts.lint, minLevel: opts.minLevel, tagScope: opts.tagScope, allowQuarantined: opts.allowQuarantined, report: (l) => quiet.push(l) });
+        } catch (e) {
+          console.error(`Could not read test results: ${(e as Error).message}`);
+          return 2;
+        }
+        entry = ledgers.find((l) => l.issue === proof.issue)?.entries.find((e) => e.id === id);
+        source = 'results';
+      } else {
+        try {
+          const l = JSON.parse(await readFile(join(dir, `ledger-${proof.issue}.json`), 'utf8')) as Ledger;
+          entry = l.entries.find((e) => e.id === id);
+          source = entry ? 'committed-ledger' : 'none';
+        } catch {
+          /* no ledger yet */
+        }
+      }
+      const x = explainEntry(proof, criterion, entry, source);
+      if (json) console.log(JSON.stringify(x));
+      else for (const line of renderExplained(x)) console.log(line);
+      return 0;
+    }
+  }
+  console.error(`No criterion ${id} in ${dirs.join(', ')}. okproof check lists the ids.`);
+  return 2;
+}

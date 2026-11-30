@@ -1,0 +1,86 @@
+// Rendering for the PR comment, the job summary and the check run summary: one
+// body for all three, cut at a table-row boundary when it is too long, with
+// evidence linked to the CI run that produced it.
+import { renderLedgerMarkdown, type Ledger } from './ledger.js';
+
+/** Hidden marker a rerun uses to find and update its own comment. */
+export const COMMENT_MARKER = '<!-- okproof-ledger -->';
+
+/** owner/name as GitHub allows them. */
+export const REPO_PATTERN = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+
+export interface RunEnv {
+  GITHUB_SERVER_URL?: string;
+  GITHUB_REPOSITORY?: string;
+  GITHUB_RUN_ID?: string;
+}
+
+/**
+ * The URL of this CI run, built only from validated parts (an https server with no
+ * credentials, path, query or fragment; owner/name; a numeric run id). Anything else gives undefined.
+ */
+export function runUrl(env: RunEnv = process.env as RunEnv): string | undefined {
+  const { GITHUB_SERVER_URL: server, GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: id } = env;
+  if (!server || !repo || !id || !REPO_PATTERN.test(repo) || !/^\d{1,20}$/.test(id)) return undefined;
+  try {
+    const u = new URL(server);
+    if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash || (u.pathname !== '/' && u.pathname !== '')) return undefined;
+    return `${u.origin}/${repo}/actions/runs/${id}`;
+  } catch {
+    return undefined;
+  }
+}
+
+const isTableRow = (line: string): boolean => line.startsWith('|') && !line.startsWith('| ---') && !line.startsWith('| Criterion');
+
+/**
+ * Cuts `body` to at most `max` characters at a line boundary (never in the middle
+ * of a table row) and appends a footer saying how many criteria rows were left out.
+ */
+export function truncateAtRow(body: string, max: number, where = 'the job summary or the check run'): string {
+  if (body.length <= max) return body;
+  const lines = body.split('\n');
+  const footerFor = (hidden: number): string => `\n_${hidden > 0 ? `${hidden} more criteri${hidden === 1 ? 'on' : 'a'} not shown` : 'Ledger truncated'} — see ${where}, or \`.okproof/ledger-*.md\`, for the full table._\n`;
+  let used = 0;
+  let keep = 0;
+  const reserve = footerFor(99999).length;
+  while (keep < lines.length && used + lines[keep]!.length + 1 <= max - reserve) used += lines[keep++]!.length + 1;
+  const hidden = lines.slice(keep).filter(isTableRow).length;
+  return lines.slice(0, keep).join('\n') + '\n' + footerFor(hidden);
+}
+
+export interface ReportGroup {
+  /** Proof folder, shown as a section heading when there is more than one group. */
+  dir?: string;
+  ledgers: Ledger[];
+}
+
+export interface ReportOptions {
+  /** Evidence cells link here (the CI run). */
+  runUrl?: string;
+}
+
+const safeDir = (dir: string): string => [...dir].map((c) => (/[\w./-]/.test(c) ? c : '_')).join('');
+
+/**
+ * The comment / summary body. The headline comes from the gate result when given
+ * (the proof files are the source of truth, so a stale ledger is never "proven").
+ * Without one it is recomputed from the entries, never read from `ledger.proven`.
+ */
+export function renderReport(groups: ReportGroup[], gate?: { ok: boolean; problems: string[] }, options: ReportOptions = {}): string {
+  const all = groups.flatMap((g) => g.ledgers);
+  const proven = gate ? gate.ok : all.every((l) => l.entries.length > 0 && l.entries.every((e) => e.verdict === 'met'));
+  const head = proven ? '## okproof: every criterion proven' : '## okproof: not proven yet';
+  const why = gate && !gate.ok && gate.problems.length ? ['', ...gate.problems.map((p) => `- ${p}`)] : [];
+  const unproven = all.flatMap((l) => l.entries.filter((e) => e.verdict === 'unproven').map((e) => `#${l.issue} ${e.id}`));
+  const note = unproven.length ? ['', `Silence is not proof: ${unproven.join(', ')} only passed tests that made no assertions. Add a real assertion to each tagged test.`] : [];
+  const short = all.flatMap((l) => l.entries.filter((e) => e.verdict === 'insufficient').map((e) => `#${l.issue} ${e.id} (E${e.level ?? 0} of E${e.required ?? 0})`));
+  const levelNote = short.length ? ['', `Below the evidence level the criterion requires: ${short.join(', ')}. The Evidence column says what is missing.`] : [];
+  const flaky = all.flatMap((l) => l.entries.filter((e) => e.verdict === 'flaky').map((e) => `#${l.issue} ${e.id}`));
+  const flakyNote = flaky.length ? ['', `Flaky, not failed: ${flaky.join(', ')} passed only on a retry. A flaky pass is not proof; fix the test, or quarantine it with an owner and an expiry (docs: flaky tests).`] : [];
+  const quarantined = all.flatMap((l) => l.entries.flatMap((e) => (e.quarantined ?? []).map((q) => `#${l.issue} ${e.id}: ${q.title} (owner ${q.owner}, expires ${q.expires})`)));
+  const quarantineNote = quarantined.length ? ['', 'Quarantined flaky tests, set aside and not counted as evidence:', ...quarantined.map((q) => `- ${q.replace(/[\r\n]+/g, ' ')}`)] : [];
+  const multi = groups.length > 1;
+  const sections = groups.flatMap((g) => [...(multi && g.dir !== undefined ? ['', `### Proof folder \`${safeDir(g.dir)}\``] : []), '', ...g.ledgers.map((l) => renderLedgerMarkdown(l, { evidenceUrl: options.runUrl }))]);
+  return [COMMENT_MARKER, head, ...why, ...note, ...levelNote, ...flakyNote, ...quarantineNote, ...sections].join('\n');
+}

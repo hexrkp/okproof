@@ -1,6 +1,7 @@
 {
   "name": "okproof",
-  "version": "0.3.0",
+  "version": "0.4.0",
+  "mcpName": "io.github.rudr19/okproof",
   "description": "Prove agent-written pull requests against their acceptance criteria. Works with Playwright Test or any runner that writes JUnit XML.",
   "license": "Apache-2.0",
   "author": "Rudra Kumar Pandey",
@@ -8,7 +9,7 @@
     "type": "git",
     "url": "git+https://github.com/rudr19/okproof.git"
   },
-  "homepage": "https://github.com/rudr19/okproof#readme",
+  "homepage": "https://rudr19.github.io/okproof/",
   "bugs": {
     "url": "https://github.com/rudr19/okproof/issues"
   },
@@ -29,9 +30,11 @@
   "scripts": {
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p .",
     "test": "npm run build && node scripts/test.mjs",
+    "test:coverage": "npm run build && node scripts/test.mjs --coverage",
     "check": "node dist/src/cli.js check",
     "demo": "npm run build && node examples/demo/run-demo.mjs",
     "smoke": "node scripts/pack-smoke.mjs",
+    "llms": "node scripts/make-llms.mjs",
     "prepublishOnly": "npm test"
   },
   "devDependencies": {
@@ -61,12 +64,26 @@
     }
   },
   "keywords": [
-    "testing",
     "acceptance-criteria",
-    "playwright",
-    "junit",
+    "acceptance-testing",
+    "definition-of-done",
+    "test-traceability",
+    "requirements-traceability",
     "ai-agents",
-    "pull-request"
+    "coding-agents",
+    "mcp",
+    "model-context-protocol",
+    "github-action",
+    "ci",
+    "junit",
+    "ctrf",
+    "playwright",
+    "pull-request",
+    "quality-gate",
+    "code-review",
+    "testing",
+    "agentic",
+    "zero-dependencies"
   ],
   "peerDependencies": {
     "@anthropic-ai/sdk": ">=1.0.0 <2.0.0"

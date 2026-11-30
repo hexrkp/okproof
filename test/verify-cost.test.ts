@@ -1,9 +1,11 @@
+import { cleanEnv } from './helpers/clean-env.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '../src/driver/index.js';
 import { DEFAULT_BUDGET_TOKENS, SYSTEM_PROMPT, TOOLS, verifyCriterion } from '../src/verify/agent.js';
+import { needsNode22 } from './verify-fixture.js';
 import { AnthropicModel, ScriptedModel, type Msg, type ScriptedStep } from '../src/verify/model.js';
 import { diffSnapshots, FULL_EVERY } from '../src/verify/snapshot-diff.js';
 
@@ -185,8 +187,8 @@ test('a run that stays inside its budget concludes normally', async () => {
   assert.deepEqual(r.usage, { input: 200, output: 20 });
 });
 
-test('CLI: a bad --budget-tokens is refused before any model is built', () => {
-  const env = { ...process.env, OKPROOF_ANTHROPIC_API_KEY: '' };
+test('CLI: a bad --budget-tokens is refused before any model is built', { skip: needsNode22 }, () => {
+  const env = cleanEnv({ OKPROOF_ANTHROPIC_API_KEY: '' });
   for (const bad of ['abc', '-5', '1.5']) {
     const r = spawnSync(process.execPath, [cli, 'verify', '--url', 'http://127.0.0.1:1', '--budget-tokens', bad], { encoding: 'utf8', env });
     assert.equal(r.status, 2, bad);

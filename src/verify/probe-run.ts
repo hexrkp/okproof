@@ -11,13 +11,51 @@ import { criteriaHash } from './ledger.js';
 import type { ModelClient } from './model.js';
 import { matchProbes, probeById, runProbe, type ProbeId, type ProbeResult } from './probes.js';
 import { verifyOne, type VerifyOptions, type VerifyRun } from './run.js';
+import { hasActors, matchSequences, runTwoActors, sequenceById, wantsIsolation } from './sequences.js';
+import { attachVariants } from './variants.js';
 import type { ReproFile, ResultFinding, VerifyFile, VerifyResult } from './types.js';
 
 export interface ProbeVerifyOptions extends Omit<VerifyOptions, 'model'> {
   /** 'first' runs probes, then the model for what is left. 'only' never calls a model. */
   mode: 'first' | 'only';
   /** The model, or a function that makes it when first needed, so a missing key matters only if some criterion reaches the model. */
-  model?: ModelClient | (() => ModelClient);
+  model?: ModelClient | (() => ModelClient | Promise<ModelClient>);
+  /**
+   * How many criteria run at once (1 to 8, default 1). Results, files and the
+   * log are in criterion order whatever the value; probes are shared (each runs
+   * once) and the model is made once.
+   */
+  concurrency?: number;
+  /** Test hook: stands in for the browser-driving steps. */
+  deps?: { runProbe?: typeof runProbe; verifyOne?: typeof verifyOne };
+}
+
+export const MAX_CONCURRENCY = 8;
+
+/** Clamps a requested concurrency to a whole number from 1 to MAX_CONCURRENCY. */
+export function clampConcurrency(n: number | undefined): number {
+  if (n === undefined || !Number.isFinite(n)) return 1;
+  return Math.min(MAX_CONCURRENCY, Math.max(1, Math.floor(n)));
+}
+
+/** Runs `fn` over `items` with at most `limit` in flight; results keep the order of `items`. The first rejection stops new work and is rethrown. */
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  let failed: { error: unknown } | undefined;
+  const worker = async (): Promise<void> => {
+    while (!failed && next < items.length) {
+      const i = next++;
+      try {
+        out[i] = await fn(items[i]!, i);
+      } catch (error) {
+        failed ??= { error };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(clampConcurrency(limit), items.length) }, worker));
+  if (failed) throw failed.error;
+  return out;
 }
 
 export interface ProbeStats {
@@ -57,75 +95,114 @@ async function proofFiles(dir: string, issue?: string): Promise<string[]> {
 export async function verifyWithProbes(o: ProbeVerifyOptions): Promise<ProbeVerifyOutcome> {
   const dir = o.dir ?? '.okproof';
   const prepared = await prepareAuth(o);
-  const cache = new Map<ProbeId, ProbeResult>();
+  const doRunProbe = o.deps?.runProbe ?? runProbe;
+  const doVerifyOne = o.deps?.verifyOne ?? verifyOne;
+  const limit = clampConcurrency(o.concurrency);
+  // One promise per probe: criteria that need the same probe wait for the one run instead of repeating it.
+  const cache = new Map<string, Promise<ProbeResult>>();
+  // Plain counters. Each is bumped synchronously (no await between read and write), so parallel criteria cannot lose an update.
   const stats: ProbeStats = { criteria: 0, refutedByProbes: 0, noMatchingProbe: 0, survivedProbes: 0, modelUsed: 0 };
   const runs: VerifyRun[] = [];
-  let model: ModelClient | undefined;
   let modelError: string | undefined;
 
-  const getModel = (): ModelClient | undefined => {
-    if (model) return model;
-    if (modelError || !o.model) return undefined;
-    try {
-      model = typeof o.model === 'function' ? o.model() : o.model;
-    } catch (e) {
-      modelError = (e as Error).message;
-    }
-    return model;
-  };
-
-  const probeResult = async (id: ProbeId): Promise<ProbeResult> => {
-    const hit = cache.get(id);
-    if (hit) return hit;
-    const probe = probeById(id)!;
-    o.log?.(`probe ${id}`);
-    const r = await runProbe(probe, {
-      baseUrl: o.baseUrl,
-      chrome: o.chrome,
-      auth: prepared,
-      waitUntil: o.waitUntil,
-      screenshotDir: join(dir, 'screenshots'),
-      strictDetectors: o.strictDetectors,
-    });
-    const confirmed = r.findings.filter(counts).length;
-    o.log?.(`  ${r.error ? `error: ${r.error}` : !r.applicable ? `not applicable${r.note ? ` (${r.note})` : ''}` : confirmed > 0 ? `${confirmed} confirmed finding${confirmed > 1 ? 's' : ''}` : r.findings.length > 0 ? 'unconfirmed or minor findings only' : 'clean'}`);
-    cache.set(id, r);
-    return r;
+  // The model is made at most once, the first time a criterion needs it, and every criterion shares that promise.
+  let modelPromise: Promise<ModelClient | undefined> | undefined;
+  const getModel = (): Promise<ModelClient | undefined> => {
+    modelPromise ??= (async () => {
+      if (!o.model) return undefined;
+      try {
+        return typeof o.model === 'function' ? await o.model() : o.model;
+      } catch (e) {
+        modelError = (e as Error).message;
+        return undefined;
+      }
+    })();
+    return modelPromise;
   };
 
   for (const f of await proofFiles(dir, o.issue)) {
     const proof = parseProof(await readFile(join(dir, f), 'utf8'));
-    const results: VerifyResult[] = [];
-    for (const c of proof.criteria) {
-      stats.criteria++;
-      o.log?.(`criterion ${c.id} ${c.text}`);
-      const matched = matchProbes(c.text);
-      const probeResults: ProbeResult[] = [];
-      for (const p of matched) probeResults.push(await probeResult(p.id));
-      const refuting = probeResults.filter((r) => r.refuted);
-      if (refuting.length > 0) {
-        stats.refutedByProbes++;
-        const r = await refutedResult(c, refuting, dir, o.baseUrl);
-        o.log?.(`  refuted by probes (0 tokens)`);
-        results.push(r);
-        continue;
+    // Log lines. With one worker they go out at once; with several they are held per criterion and
+    // released in criterion order, so the log reads the same however the work interleaves.
+    const buffers: string[][] = proof.criteria.map(() => []);
+    let flushed = 0;
+    const done = new Set<number>();
+    const flush = (): void => {
+      while (done.has(flushed)) {
+        for (const l of buffers[flushed]!) o.log?.(l);
+        flushed++;
       }
-      if (matched.length === 0) stats.noMatchingProbe++;
-      else stats.survivedProbes++;
-      if (o.mode === 'only') {
-        results.push(unrefutedResult(c, probeResults, matched.length === 0 ? 'no-probe' : 'probes-clean'));
-        continue;
+    };
+    const logFor = (i: number) => (line: string): void => {
+      if (limit === 1) o.log?.(line);
+      else buffers[i]!.push(line);
+    };
+    // The first criterion (in order) that needs a probe nobody has run owns its log lines.
+    const keyOf = (id: ProbeId, isolated: boolean): string => `${id}${isolated ? ':isolated' : ''}`;
+    const owner = new Map<string, number>();
+    const matches = proof.criteria.map((c, i) => {
+      const m: { id: ProbeId }[] = [...matchProbes(c.text), ...(o.sequences ? matchSequences(c.text).map((id) => ({ id })) : [])];
+      for (const p of m) {
+        const k = keyOf(p.id, wantsIsolation(c.text));
+        if (!cache.has(k) && !owner.has(k)) owner.set(k, i);
       }
-      const m = getModel();
-      if (!m) {
-        results.push({ ...unrefutedResult(c, probeResults, 'no-model'), error: modelError ?? 'No model was given, so this criterion could not be tried by the agent.' });
-        continue;
+      return m;
+    });
+
+    const probeResult = (id: ProbeId, isolated: boolean, fallbackLog: (l: string) => void): Promise<ProbeResult> => {
+      const key = keyOf(id, isolated);
+      let hit = cache.get(key);
+      if (!hit) {
+        const log = owner.has(key) ? logFor(owner.get(key)!) : fallbackLog;
+        hit = (async () => {
+          log(`probe ${id}`);
+          const probeOpts = {
+            baseUrl: o.baseUrl,
+            chrome: o.chrome,
+            auth: prepared,
+            waitUntil: o.waitUntil,
+            screenshotDir: join(dir, 'screenshots'),
+            strictDetectors: o.strictDetectors,
+          };
+          const r = id === 'two-actors' ? await runTwoActors({ ...probeOpts, isolated }) : await doRunProbe((probeById(id) ?? sequenceById(id))!, probeOpts);
+          const confirmed = r.findings.filter(counts).length;
+          log(`  ${r.error ? `error: ${r.error}` : !r.applicable ? `not applicable${r.note ? ` (${r.note})` : ''}` : confirmed > 0 ? `${confirmed} confirmed finding${confirmed > 1 ? 's' : ''}` : r.findings.length > 0 ? 'unconfirmed or minor findings only' : 'clean'}`);
+          return r;
+        })();
+        cache.set(key, hit);
       }
-      stats.modelUsed++;
-      o.log?.(`  model: ${matched.length === 0 ? 'no matching probe' : 'survived its probes'}`);
-      const r = await verifyOne(c, { ...o, model: m, dir, prepared });
-      results.push({ ...r, probes: matched.map((p) => p.id) });
-    }
+      return hit;
+    };
+
+    const results = await mapLimit(proof.criteria, limit, async (c, i): Promise<VerifyResult> => {
+      const log = logFor(i);
+      try {
+        stats.criteria++;
+        log(`criterion ${c.id} ${c.text}`);
+        const matched = matches[i]!;
+        const probeResults: ProbeResult[] = [];
+        for (const p of matched) probeResults.push(await probeResult(p.id, wantsIsolation(c.text), log));
+        const refuting = probeResults.filter((r) => r.refuted);
+        if (refuting.length > 0) {
+          stats.refutedByProbes++;
+          const r = await refutedResult(c, refuting, dir, o.baseUrl, o.variants ? { chrome: o.chrome, waitUntil: o.waitUntil, auth: prepared } : undefined);
+          log(`  refuted by probes (0 tokens)`);
+          return r;
+        }
+        if (matched.length === 0) stats.noMatchingProbe++;
+        else stats.survivedProbes++;
+        if (o.mode === 'only') return unrefutedResult(c, probeResults, matched.length === 0 ? 'no-probe' : 'probes-clean');
+        const m = await getModel();
+        if (!m) return { ...unrefutedResult(c, probeResults, 'no-model'), error: modelError ?? 'No model was given, so this criterion could not be tried by the agent.' };
+        stats.modelUsed++;
+        log(`  model: ${matched.length === 0 ? 'no matching probe' : 'survived its probes'}`);
+        const r = await doVerifyOne(c, { ...o, model: m, dir, prepared });
+        return { ...r, probes: matched.map((p) => p.id) };
+      } finally {
+        done.add(i);
+        flush();
+      }
+    });
     const file = join(dir, `verify-${proof.issue}.json`);
     const body: VerifyFile = { issue: proof.issue, title: proof.title, baseUrl: o.baseUrl, criteriaHash: criteriaHash(proof), results };
     await writeFile(file, JSON.stringify(body, null, 2));
@@ -156,7 +233,7 @@ function unrefutedResult(c: Criterion, probes: ProbeResult[], outcome: 'no-probe
   };
 }
 
-async function refutedResult(c: Criterion, refuting: ProbeResult[], dir: string, baseUrl: string): Promise<VerifyResult> {
+async function refutedResult(c: Criterion, refuting: ProbeResult[], dir: string, baseUrl: string, variants?: { chrome?: string; waitUntil?: VerifyOptions['waitUntil']; auth?: Awaited<ReturnType<typeof prepareAuth>> }): Promise<VerifyResult> {
   const all: ResultFinding[] = refuting.flatMap((p) => p.findings);
   const ordered = [...refuting].sort((a, b) => Math.max(...b.findings.filter(counts).map((f) => f.severity)) - Math.max(...a.findings.filter(counts).map((f) => f.severity)));
   let repro: string | undefined;
@@ -175,6 +252,7 @@ async function refutedResult(c: Criterion, refuting: ProbeResult[], dir: string,
     };
     const path = join(dir, 'repro', i === 0 ? `${c.id}.json` : `${c.id}~${p.id}.json`);
     await writeFile(path, JSON.stringify(file, null, 2));
+    if (variants && !hasActors(file.actions)) await attachVariants(path, file, { baseUrl, ...variants });
     if (i === 0) repro = slash(path);
   }
   const top = ordered[0]!;

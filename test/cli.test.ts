@@ -1,3 +1,4 @@
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -16,7 +17,7 @@ async function ingest(extraEnv: Record<string, string>) {
   const xml = join(root, 'junit.xml');
   await writeFile(xml, '<testsuite><testcase name="does it [okproof:1.1]"/></testsuite>');
   const summary = join(root, 'summary.md');
-  const env: NodeJS.ProcessEnv = { ...process.env, GITHUB_ACTIONS: 'true', GITHUB_STEP_SUMMARY: summary, ...extraEnv };
+  const env: NodeJS.ProcessEnv = cleanEnv({ GITHUB_ACTIONS: 'true', GITHUB_STEP_SUMMARY: summary, ...extraEnv });
   delete env.GITHUB_TOKEN;
   delete env.GH_TOKEN;
   const r = spawnSync(process.execPath, [cli, 'ingest', xml, dir], { env, encoding: 'utf8' });
@@ -33,7 +34,8 @@ test('ingest publishes the job summary in GitHub Actions by default', async () =
 test('OKPROOF_NO_COMMENT=1 skips GitHub publishing but still writes the ledger', async () => {
   const { r, written, ledger } = await ingest({ OKPROOF_NO_COMMENT: '1' });
   assert.equal(r.status, 0);
-  assert.equal(written, '');
+  // The job summary is still written; only the pull request comment is skipped.
+  assert.match(written, /Does the thing/);
   assert.match(r.stdout, /1\/1 criteria met, proven/);
   assert.equal(JSON.parse(ledger).proven, true);
 });

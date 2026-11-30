@@ -1,3 +1,4 @@
+import { cleanEnv } from './helpers/clean-env.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -6,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ReproFile } from '../src/verify/types.js';
-import { skip, startApp } from './verify-fixture.js';
+import { needsNode22, skip, startApp } from './verify-fixture.js';
 
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 
@@ -33,7 +34,7 @@ async function reproDir(): Promise<string> {
 
 // Async on purpose: the test's own HTTP server must keep answering while the CLI runs.
 function run(args: string[], env: Record<string, string | undefined> = {}): Promise<{ status: number | null; stdout: string; stderr: string }> {
-  const e = { ...process.env, ...env };
+  const e = cleanEnv({ ...env });
   for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k];
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [cli, 'verify', ...args], { env: e as NodeJS.ProcessEnv });
@@ -65,7 +66,7 @@ test('verify --replay-only exits 1 while the bug reproduces and 0 once it is fix
   }
 });
 
-test('verify without a key exits 2 and explains OKPROOF_ANTHROPIC_API_KEY, ignoring ANTHROPIC_API_KEY', async () => {
+test('verify without a key exits 2 and explains OKPROOF_ANTHROPIC_API_KEY, ignoring ANTHROPIC_API_KEY', { skip: needsNode22 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'okproof-cli-'));
   try {
     await writeFile(join(dir, '7.md'), '## #7 Notes\n- [ ] x\n');

@@ -44,10 +44,15 @@ try {
     if (!packed.has(want)) fail(`tarball is missing ${want}`);
   }
   for (const path of packed) {
-    if (path.startsWith('src/') || path.startsWith('test/') || path.startsWith('.github/') || path.startsWith('dist/test/')) {
+    if (path.startsWith('src/') || path.startsWith('test/') || path.startsWith('.github/') || path.startsWith('dist/test/') || path.startsWith('editors/') || path === 'server.json') {
       fail(`tarball contains ${path}, which should not ship`);
     }
   }
+
+  // The registry manifest is checked in the repository, not shipped; it must match package.json.
+  const sj = run(process.execPath, [join(root, 'scripts', 'check-server-json.mjs'), root]);
+  if (sj.status !== 0) fail('server.json check: ' + sj.stderr);
+  else ok('server.json matches package.json');
 
   // 2. Extract. A relative archive name and cwd avoid drive-letter trouble in tar on Windows.
   const outDir = join(work, 'extracted');
@@ -80,9 +85,14 @@ try {
     join(project, '.okproof', '1.md'),
     '## #1 Smoke test\n- [ ] A visitor can sign in\n- [ ] A visitor can sign out\n',
   );
-  const env = { ...process.env, OKPROOF_NO_COMMENT: '1' };
-  delete env.GITHUB_ACTIONS;
-  delete env.GITHUB_STEP_SUMMARY;
+  // Start from a clean environment. Real CI runners set many GITHUB_* variables
+  // (GITHUB_OUTPUT makes the Action scripts write to a file, not stdout, and
+  // GITHUB_ACTIONS turns on comment publishing), which must not leak into the smoke checks.
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('GITHUB_') || key.startsWith('OKPROOF_') || key === 'GH_TOKEN' || key === 'CI' || key === 'RUNNER_TEMP') delete env[key];
+  }
+  env.OKPROOF_NO_COMMENT = '1';
   const cliRun = (...args) => run(process.execPath, [cli, ...args], { cwd: project, env });
   const expect = (label, r, code, mustInclude) => {
     if (r.status !== code) fail(`${label}: exit ${r.status}, wanted ${code}\n${r.stdout}${r.stderr}`);
@@ -107,6 +117,21 @@ try {
   writeFileSync(join(project, 'all.xml'), junit('<testcase classname="auth" name="sign out [okproof:1.2]"/>'));
   expect('okproof ingest (all passing)', cliRun('ingest', 'all.xml'), 0);
   expect('okproof gate with every criterion met', cliRun('gate'), 0);
+
+  // The Action's helper scripts import ../dist/src/*. On consumer runs that dist is the published
+  // package's, so run them against the extracted tarball (this is the offline proof for runtime: published).
+  mkdirSync(join(pkgDir, 'scripts'));
+  for (const name of ['action-outputs.mjs', 'action-linked-issues.mjs', 'action-proof-links.mjs']) {
+    writeFileSync(join(pkgDir, 'scripts', name), readFileSync(join(root, 'scripts', name), 'utf8'));
+  }
+  const outputs = run(process.execPath, [join(pkgDir, 'scripts', 'action-outputs.mjs')], { cwd: project, env: { ...env, DIR: '.okproof' } });
+  if (outputs.status !== 0 || !outputs.stdout.includes('proven=true')) fail(`action-outputs.mjs against the packed dist: expected proven=true
+${outputs.stdout}${outputs.stderr}`);
+  else ok('action-outputs.mjs runs against the packed dist (proven=true)');
+  const linked = run(process.execPath, [join(pkgDir, 'scripts', 'action-linked-issues.mjs')], { cwd: project, env: { ...env, SYNC: 'off', DIR: '.okproof' } });
+  if (linked.status !== 0) fail(`action-linked-issues.mjs against the packed dist exited ${linked.status}
+${linked.stdout}${linked.stderr}`);
+  else ok('action-linked-issues.mjs runs against the packed dist');
 
   // A proof file edited after the ledger was written must not pass.
   writeFileSync(join(project, '.okproof', '1.md'), '## #1 Smoke test\n- [ ] A visitor can sign in\n- [ ] A visitor can sign out\n- [ ] A visitor can reset a password\n');

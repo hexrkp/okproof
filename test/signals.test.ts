@@ -1,3 +1,4 @@
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -47,7 +48,7 @@ test('junit: a flaky testcase is never met in the ledger', () => {
   const proof = parseProof('## #1 Flaky\n- [ ] Works\n');
   const outcomes = parseJUnit(wrap('<flakyFailure message="m"/>'));
   const l = buildLedger(proof, [{ ...outcomes[0]!, assertions: 3 }]);
-  assert.equal(l.entries[0]!.verdict, 'failed');
+  assert.equal(l.entries[0]!.verdict, 'flaky');
   assert.equal(l.proven, false);
 });
 
@@ -207,19 +208,19 @@ test('lint: trivial weak tests are reported with their own message', async () =>
 
 test('lint CLI: --strict-relevance turns unrelated tests into exit 1; default is exit 0', async () => {
   const root = await project({ 'a.test.ts': "test('t [okproof:5.1]', () => { expect(health()).toBe('up'); });\n" });
-  const plain = spawnSync(process.execPath, [cli, 'lint', root], { encoding: 'utf8' });
+  const plain = spawnSync(process.execPath, [cli, 'lint', root], { encoding: 'utf8', env: cleanEnv() });
   assert.equal(plain.status, 0, plain.stdout + plain.stderr);
   assert.match(plain.stdout, /possibly unrelated/);
-  const strict = spawnSync(process.execPath, [cli, 'lint', '--strict-relevance', root], { encoding: 'utf8' });
+  const strict = spawnSync(process.execPath, [cli, 'lint', '--strict-relevance', root], { encoding: 'utf8', env: cleanEnv() });
   assert.equal(strict.status, 1, strict.stdout + strict.stderr);
-  const after = spawnSync(process.execPath, [cli, 'lint', root, '--strict-relevance'], { encoding: 'utf8' });
+  const after = spawnSync(process.execPath, [cli, 'lint', root, '--strict-relevance'], { encoding: 'utf8', env: cleanEnv() });
   assert.equal(after.status, 1);
   await rm(root, { recursive: true, force: true });
 });
 
 test('lint CLI: a trivial-assertion test exits 1 without any flag', async () => {
   const root = await project({ 'a.test.ts': "test('reset password by email [okproof:5.1]', () => { expect(true).toBe(true); });\n" });
-  const r = spawnSync(process.execPath, [cli, 'lint', root], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [cli, 'lint', root], { encoding: 'utf8', env: cleanEnv() });
   assert.equal(r.status, 1);
   await rm(root, { recursive: true, force: true });
 });

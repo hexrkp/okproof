@@ -57,7 +57,7 @@ export function decodeEntities(s: string): string {
   return parts.join('');
 }
 
-interface Tag {
+export interface Tag {
   /** Local name, lowercased (namespace prefix removed). */
   name: string;
   attrs: Record<string, string>;
@@ -70,7 +70,7 @@ interface Tag {
  * after it, or undefined when the text there is not a well-formed tag (the
  * caller then treats the "<" as text).
  */
-function readTag(xml: string, i: number): { tag: Tag; next: number } | undefined {
+export function readTag(xml: string, i: number): { tag: Tag; next: number } | undefined {
   const n = xml.length;
   let j = i + 1;
   const closing = xml.charCodeAt(j) === 47;
@@ -115,7 +115,7 @@ function readTag(xml: string, i: number): { tag: Tag; next: number } | undefined
 }
 
 /** Index after a DOCTYPE or other "<!..." declaration, honouring quotes and an internal [subset]. */
-function skipDeclaration(xml: string, i: number): number {
+export function skipDeclaration(xml: string, i: number): number {
   const n = xml.length;
   let depth = 0;
   let quote = 0;
@@ -133,6 +133,8 @@ function skipDeclaration(xml: string, i: number): number {
 
 interface Open {
   attrs: Record<string, string>;
+  suite?: string;
+  suiteFile?: string;
   skipped: boolean;
   failed: boolean;
   flaky: boolean;
@@ -147,9 +149,13 @@ function outcomeOf(t: Open): TestOutcome {
   const counted = attrs.assertions !== undefined && /^\d{1,9}$/.test(attrs.assertions.trim()) ? Number(attrs.assertions) : undefined;
   return {
     title: attrs.name ?? '',
+    ...(attrs.file ? { file: attrs.file } : {}),
     status,
     evidence: `${status}${seconds !== undefined && !Number.isNaN(seconds) ? ` in ${seconds.toFixed(1)}s` : ''}${where}`,
     ...(counted !== undefined ? { assertions: counted } : {}),
+    ...(attrs.classname ? { classname: attrs.classname } : {}),
+    ...(attrs.file || t.suiteFile ? { file: attrs.file || t.suiteFile } : {}),
+    ...(t.suite ? { suite: t.suite } : {}),
   };
 }
 
@@ -159,6 +165,9 @@ export function parseJUnit(xml: string): TestOutcome[] {
   }
   const outcomes: TestOutcome[] = [];
   let open: Open | undefined;
+  // Bounded nesting: a hostile run of unclosed <testsuite> tags must not make each testcase cost O(depth).
+  const suites: { name: string; file: string }[] = [];
+  let deeper = 0;
   const finish = (): void => {
     if (open) outcomes.push(outcomeOf(open));
     open = undefined;
@@ -196,17 +205,27 @@ export function parseJUnit(xml: string): TestOutcome[] {
     const { tag } = r;
     if (tag.closing) {
       if (tag.name === 'testcase' || tag.name === 'testsuite' || tag.name === 'testsuites') finish();
+      if (tag.name === 'testsuite') {
+        if (deeper > 0) deeper--;
+        else suites.pop();
+      }
       continue;
     }
     if (tag.name === 'testcase') {
       finish();
-      const t: Open = { attrs: tag.attrs, skipped: false, failed: false, flaky: false };
+      const suite = suites.map((s) => s.name).filter((s) => s !== '').join(' > ');
+      const suiteFile = [...suites].reverse().find((s) => s.file !== '')?.file;
+      const t: Open = { attrs: tag.attrs, ...(suite ? { suite } : {}), ...(suiteFile ? { suiteFile } : {}), skipped: false, failed: false, flaky: false };
       if (tag.selfClosing) outcomes.push(outcomeOf(t));
       else open = t;
       continue;
     }
     if (tag.name === 'testsuite' || tag.name === 'testsuites') {
       finish(); // an unclosed testcase ends where the next suite begins
+      if (tag.name === 'testsuite' && !tag.selfClosing) {
+        if (suites.length < 16) suites.push({ name: tag.attrs.name ?? '', file: tag.attrs.file ?? '' });
+        else deeper++;
+      }
       continue;
     }
     if (!open) continue;

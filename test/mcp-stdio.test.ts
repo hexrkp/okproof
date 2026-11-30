@@ -1,3 +1,4 @@
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -13,7 +14,7 @@ test('okproof mcp speaks MCP over stdio', async () => {
   await mkdir(join(cwd, '.okproof'));
   await writeFile(join(cwd, '.okproof', '5.md'), '## #5 Demo\n- [ ] It works\n');
 
-  const child = spawn(process.execPath, [cli, 'mcp'], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [cli, 'mcp'], { cwd, env: cleanEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
   let stdout = '';
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (d) => (stdout += d));

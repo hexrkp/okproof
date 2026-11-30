@@ -3,10 +3,13 @@
 // ledger against it. It never trusts a ledger's own `proven` field.
 import { access, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { parseProof, type ProofFile } from './proof.js';
 import type { Ledger } from './ledger.js';
 import { criteriaHash, readVerifyFile } from './verify/ledger.js';
 import { techniqueFindings } from './techniques.js';
+import { staleTagProblems } from './taghash.js';
+import { ledgerBuildProblem, resolveExpectation, verifyUrlProblem, type BuildExpectation } from './build-identity.js';
 import { DEFAULT_MIN_LEVEL, effectiveLevel, requiredLevel, shortfall, type EvidenceLevel } from './evidence.js';
 
 export interface GateOptions {
@@ -22,8 +25,27 @@ export interface GateOptions {
   allowPreexisting?: boolean;
   /** Accept criteria whose tests stay green when the change is reverted (okproof revert-check). */
   allowUncovered?: boolean;
+  /** Accept criteria with surviving mutants (okproof revert-check --mutate). */
+  allowSurvivors?: boolean;
   /** Evidence level required of a criterion whose proof line names none. Default E2. */
   minLevel?: EvidenceLevel;
+  /** Issues the pull request links: each needs its own proof file, or the gate fails. */
+  requireIssues?: string[];
+  /** Fail when a proof file is not named for the issue its heading names (the CLI gate, the PR comment and MCP status all set it). */
+  checkNames?: boolean;
+  /** Results of `verify --replay-only` run in this job: every repro file needs a passing one (see replayProblems). */
+  replays?: ReplayResults;
+  /** Treat every repro file as a problem unless `replays` holds a passing result for it (implied when `replays` is given). */
+  requireReplays?: boolean;
+  /** The build the tests must have run against (default: OKPROOF_EXPECT_COMMIT / OKPROOF_EXPECT_URL). */
+  expect?: BuildExpectation;
+}
+
+/** What `okproof verify --replay-only --json` writes: one entry per repro file replayed. */
+export interface ReplayResults {
+  /** ISO time the replays ran. */
+  at?: string;
+  results: { file: string; sha256?: string; criterionId: string; reproduced: boolean; aborted?: boolean; refused?: boolean }[];
 }
 
 export interface GateResult {
@@ -70,6 +92,35 @@ async function verifyCheck(dir: string, proof: ProofFile, requireVerify: boolean
   return {};
 }
 
+/**
+ * A committed repro file is a refutation that persists in the tree. In CI it only counts as handled when this job
+ * replayed it (okproof verify --replay-only --json) and the bug no longer reproduces.
+ */
+async function replayProblems(dir: string, issue: string, replays: ReplayResults | undefined, required: boolean): Promise<string[]> {
+  if (!replays && !required) return [];
+  const out: string[] = [];
+  for (const name of await reproFiles(dir, issue)) {
+    const how = `Run okproof verify --replay-only --json replays.json and pass --replays replays.json to the gate, or delete ${dir}/repro/${name} once the bug is fixed.`;
+    if (!replays) {
+      out.push(`#${issue}: repro/${name} has no replay result from this job. ${how}`);
+      continue;
+    }
+    const hit = replays.results.find((r) => r.file === name);
+    let sha = '';
+    try {
+      sha = createHash('sha256').update(await readFile(join(dir, 'repro', name), 'utf8')).digest('hex');
+    } catch {
+      /* unreadable: the hash will not match */
+    }
+    if (!hit) out.push(`#${issue}: repro/${name} was not replayed in this job. ${how}`);
+    else if (hit.sha256 !== sha) out.push(`#${issue}: the replay result for repro/${name} is for a different version of the file. ${how}`);
+    else if (hit.refused) out.push(`#${issue}: repro/${name} tried to leave the app origin and was refused. Re-record it with okproof verify.`);
+    else if (hit.reproduced) out.push(`#${issue}: repro/${name} still reproduces the bug in this job's replay (${hit.criterionId}).`);
+    else if (hit.aborted) out.push(`#${issue}: the replay of repro/${name} stopped before it finished, so it does not show the bug is gone. Re-record it with okproof verify or delete it if the page changed on purpose.`);
+  }
+  return out;
+}
+
 const RERUN = 'Re-run your tests (or okproof ingest) to rebuild the ledger.';
 
 /** Why a ledger no longer describes its proof file, or undefined if it still does. */
@@ -89,7 +140,76 @@ export function staleness(proof: ProofFile, ledger: Ledger): string | undefined 
   return `#${proof.issue} STALE: the proof file changed after the ledger was written (${parts.join('; ') || 'duplicate criteria'}). ${RERUN}`;
 }
 
+/** Reads the file `okproof verify --replay-only --json <file>` wrote. Throws a plain message when it is not that. */
+export async function readReplays(path: string): Promise<ReplayResults> {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(await readFile(path, 'utf8'));
+  } catch {
+    throw new Error(`Could not read replay results from ${path}. Write them with okproof verify --replay-only --json ${path}.`);
+  }
+  const results = (doc as { results?: unknown } | null)?.results;
+  if (!Array.isArray(results) || !results.every((r) => r && typeof r.file === 'string' && typeof r.reproduced === 'boolean')) {
+    throw new Error(`${path} is not a replay results file (expected { results: [{ file, sha256, reproduced }] }).`);
+  }
+  return doc as ReplayResults;
+}
+
+/** One verdict everywhere: the proof-file checks that need more than one file, run for every caller that passes the options. */
 export async function evaluateGate(dir: string, options: GateOptions = {}): Promise<GateResult> {
+  const core = await evaluateGateCore(dir, options);
+  const extra: string[] = [];
+  if (options.checkNames) extra.push(...(await proofNameProblems(dir)));
+  if (options.requireIssues && options.requireIssues.length > 0) extra.push(...(await requiredIssueProblems(dir, options.requireIssues)));
+  if (extra.length === 0) return core;
+  return { ok: false, problems: [...core.problems, ...extra], notes: core.notes };
+}
+
+async function proofNames(dir: string): Promise<string[]> {
+  try {
+    return (await readdir(dir)).filter((n) => n.endsWith('.md') && !n.startsWith('ledger-')).sort();
+  } catch {
+    return [];
+  }
+}
+
+/** A proof file must be named for the issue its heading names, or it can stand in for another issue. */
+export async function proofNameProblems(dir: string): Promise<string[]> {
+  const problems: string[] = [];
+  for (const name of await proofNames(dir)) {
+    let issue: string;
+    try {
+      issue = parseProof(await readFile(join(dir, name), 'utf8')).issue;
+    } catch {
+      continue;
+    }
+    const stem = name.slice(0, -'.md'.length);
+    if (stem !== issue) problems.push(`${name}: heading says #${issue} but the file is named for #${stem}. Rename the file or fix the heading.`);
+  }
+  return problems;
+}
+
+/** Parses "142,143" (or "#142, #143") into issue numbers as strings. Throws on anything else. */
+export function parseIssueList(list: string): string[] {
+  const out: string[] = [];
+  for (const part of list.split(',')) {
+    const p = part.trim().replace(/^#/, '');
+    if (p === '') continue;
+    if (!/^[1-9]\d{0,8}$/.test(p)) throw new Error(`--require-issues takes issue numbers like 142,143, got "${part.trim()}".`);
+    if (!out.includes(p)) out.push(p);
+  }
+  return out;
+}
+
+/** One problem for each required issue that has no proof file named for it. */
+export async function requiredIssueProblems(dir: string, issues: string[]): Promise<string[]> {
+  const have = new Set((await proofNames(dir)).map((n) => n.slice(0, -'.md'.length)));
+  return issues
+    .filter((n) => !have.has(n))
+    .map((n) => `#${n} is linked by the pull request but there is no proof file ${join(dir, `${n}.md`).replace(/\\/g, '/')}. Add one (okproof sync --issue ${n}, or sync: write in the Action); renaming another issue's proof file does not count.`);
+}
+
+async function evaluateGateCore(dir: string, options: GateOptions = {}): Promise<GateResult> {
   const problems: string[] = [];
   const notes: string[] = [];
   let names: string[];
@@ -133,6 +253,7 @@ export async function evaluateGate(dir: string, options: GateOptions = {}): Prom
     const v = await verifyCheck(dir, proof, options.requireVerify === true || proof.requireVerify === true);
     if (v.problem) problems.push(v.problem);
     if (v.note) notes.push(v.note);
+    problems.push(...(await replayProblems(dir, proof.issue, options.replays, options.requireReplays === true || options.replays !== undefined)));
 
     const injected = options.ledgers?.find((l) => l.issue === proof.issue);
     if (options.ledgers && !injected) {
@@ -157,6 +278,11 @@ export async function evaluateGate(dir: string, options: GateOptions = {}): Prom
       problems.push(stale);
       continue;
     }
+    const expectation = options.expect ?? resolveExpectation();
+    const wrongBuild = ledgerBuildProblem(proof.issue, ledger, expectation);
+    if (wrongBuild) problems.push(wrongBuild);
+    const urlProblem = await verifyUrlProblem(dir, proof.issue, expectation);
+    if (urlProblem) problems.push(urlProblem);
     // Verdict from the entries themselves, in the proof file's order.
     const entries = new Map(ledger.entries.map((e) => [e.id, e]));
     // The proof file sets the required level, never the ledger. Only a ledger rebuilt in this job
@@ -176,6 +302,10 @@ export async function evaluateGate(dir: string, options: GateOptions = {}): Prom
           problems.push(`#${proof.issue} criterion ${c.id} has E${level} evidence but requires E${required}: ${shortfall(c.id, e, level, required)}. ${c.text}`);
         } else if (e?.verdict === 'unproven') {
           problems.push(`#${proof.issue} criterion ${c.id} is UNPROVEN (no assertions): add a real assertion to ${(e.weak ?? []).join(', ') || 'its tagged tests'}. ${c.text}`);
+        } else if (e?.verdict === 'wrong-build') {
+          if (!wrongBuild) problems.push(`#${proof.issue} criterion ${c.id} is wrong-build: tested a different build. ${(e as { reason?: string }).reason ?? ''} ${c.text}`.replace(/ +/g, ' '));
+        } else if (e?.verdict === 'partial') {
+          problems.push(`#${proof.issue} criterion ${c.id} is partial: the test run looks incomplete, so nothing covers it. ${(e as { reason?: string }).reason ?? ''} ${c.text}`.replace(/ +/g, ' '));
         } else {
           problems.push(`#${proof.issue} criterion ${c.id} is ${e?.verdict ?? 'untested'}: ${c.text}`);
         }
@@ -185,6 +315,7 @@ export async function evaluateGate(dir: string, options: GateOptions = {}): Prom
     }
     // Differential and revert-check results, when present, can fail a criterion the tests call met.
     for (const f of await techniqueFindings(dir, proof, options)) problems.push(f.message);
+    problems.push(...staleTagProblems(proof, ledger));
   }
 
   // A ledger with no proof file means a proof file was deleted.

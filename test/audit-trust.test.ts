@@ -1,5 +1,6 @@
 // Audit gaps 1 and 2: the gate must not trust a committed ledger, and a proof
 // file renamed or swapped for another issue must not dodge the drift checks.
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
@@ -15,7 +16,7 @@ const trustDoc = fileURLToPath(new URL('../../docs/trust.md', import.meta.url));
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 
 function okproof(args: string[], cwd?: string) {
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  const env: NodeJS.ProcessEnv = cleanEnv();
   delete env.GITHUB_ACTIONS;
   delete env.GITHUB_TOKEN;
   delete env.GH_TOKEN;

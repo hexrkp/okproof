@@ -1,0 +1,42 @@
+{
+  "name": "okproof-vscode",
+  "displayName": "okproof",
+  "description": "Diagnostics, CodeLens and go-to-definition for okproof criterion tags.",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "publisher": "rudr19",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Testing",
+    "Linters"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rudr19/okproof.git",
+    "directory": "editors/vscode"
+  },
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "workspaceContains:.okproof/*.md"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "okproof.openCriterion",
+        "title": "okproof: Open criterion"
+      }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p . && node postcompile.cjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "@types/vscode": "1.85.0",
+    "typescript": "5.6.3"
+  }
+}
