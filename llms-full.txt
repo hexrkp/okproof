@@ -1688,8 +1688,8 @@ okproof is maintained by Rudra Kumar Pandey:
 - [@hexrkp](https://github.com/hexrkp)
 - [@okproof](https://github.com/okproof), the owner of the repository.
 
-**A review, approval or merge by the maintainer's own accounts is not an
-independent second review**, and nothing here should be read as one. The project has no independent reviewer today. Independent reviewers are
+**A review, approval or merge by a maintainer is not an independent second
+review**, and nothing here should be read as one. The project has no independent reviewer today. Independent reviewers are
 wanted: see [reviewers-wanted.md](reviewers-wanted.md).
 
 ## What review exists today
@@ -1707,9 +1707,8 @@ wanted: see [reviewers-wanted.md](reviewers-wanted.md).
 | Signed commits on `main` | Required. GitHub signs squash merges made through the pull request page, so no one needs a local signing key to merge. |
 | `.okproof/`, `.github/`, `action.yml` owned in CODEOWNERS | Yes, by `@okproof` and `@hexrkp` ([CODEOWNERS](../.github/CODEOWNERS)) |
 
-So every change needs passing checks and an approval before it merges. Both
-are the maintainer's own accounts, so this is a separation of roles and a record
-of the review, not an independent review. The repository administrator can still
+So every change needs passing checks and an approval before it merges. This
+is a record of review by a maintainer, not an independent review. The repository administrator can still
 merge through a pull request without the approval (the ruleset bypass), and
 GitHub does not allow a second administrator on a repository owned by a
 personal account. Outside contributions are reviewed by the maintainer, which is
@@ -2207,7 +2206,7 @@ Copy this into your review.
 - [ ] No new runtime dependency, no `RegExp` built from input, no secrets or tokens in code, tests or logs.
 - [ ] Docs and the "Unreleased" changelog entry match what the code does, with nothing described as shipped that is not.
 - [ ] I could not find a way for an author (human or agent) to make this pass without doing the work, or I describe how.
-- [ ] I am not the author, and I am not the maintainer or another account of the maintainer.
+- [ ] I am not the author and I am not a maintainer.
 
 ## What you get
 

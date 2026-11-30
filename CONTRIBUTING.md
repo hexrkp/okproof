@@ -153,9 +153,8 @@ something related to the criterion.
 
 okproof is maintained by Rudra Kumar Pandey
 ([@hexrkp](https://github.com/hexrkp), [@okproof](https://github.com/okproof)).
-Approvals from the maintainer's own accounts are not an independent review.
-Independent reviews from other people are welcome and are what the project is
-looking for.
+The project has had no independent review yet. Independent reviews from other
+people are welcome and are what the project is looking for.
 
 ## Reviews and decisions
 

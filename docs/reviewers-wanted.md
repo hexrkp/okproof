@@ -33,7 +33,7 @@ Copy this into your review.
 - [ ] No new runtime dependency, no `RegExp` built from input, no secrets or tokens in code, tests or logs.
 - [ ] Docs and the "Unreleased" changelog entry match what the code does, with nothing described as shipped that is not.
 - [ ] I could not find a way for an author (human or agent) to make this pass without doing the work, or I describe how.
-- [ ] I am not the author, and I am not the maintainer or another account of the maintainer.
+- [ ] I am not the author and I am not a maintainer.
 
 ## What you get
 
