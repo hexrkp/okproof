@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
 ### Security
 
 - `okproof_verify_findings` (MCP): repro commands in a findings file now run only when the person who starts the server passes `okproof mcp --allow-commands` (or sets `OKPROOF_MCP_ALLOW_COMMANDS=1`) and the agent asks for them. Before, the agent's own `allow_commands: true` was enough to run shell commands from an untrusted file.
@@ -30,9 +32,6 @@ All notable changes are listed here. The format follows
 - `okproof sync --table <heading> [--id-col ID] [--text-col Expected]`: criteria from a table of cases, with the case id as the stable id.
 - A warning when a results file looks like Playwright's JUnit output, where a retried test is a plain pass.
 - docs/reviewing-prs.md (a read-only guide for reviewers), and the skill says what to do when the MCP tools are not connected.
-
-## [0.4.0] - 2026-11-29
-
 - Several results files: `--results` takes repeated values and globs for `ingest` and `gate`; outcomes merge (file, classname, suite, name), the worst status and lowest assertion count win across files; ledgers record `results: [{path, sha256}]` and `run: {id, sha, timestamp}`.
 - Monorepos: repeatable `--dir` and the Action's `proof-dirs` input; each folder is gated on its own ledgers, one comment section per folder.
 - Check run: `okproof gate --checks` and the Action's `checks` input publish one `okproof` check run with annotations; a token that cannot write checks falls back to the job summary.
