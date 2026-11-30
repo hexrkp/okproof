@@ -40,6 +40,10 @@ export interface InitOptions {
   runner?: Runner;
   agents?: boolean;
   workflow?: boolean;
+  /** Write Claude Code hooks (.claude/settings.json and .claude/hooks/*.mjs). */
+  hooks?: boolean;
+  /** Apply changes to an existing .claude/settings.json (init never prompts; without this it only shows them). */
+  yes?: boolean;
 }
 
 export interface InitResult {
@@ -48,6 +52,12 @@ export interface InitResult {
   skipped: string[];
   lines: string[];
 }
+
+const HOOKS_DOC = 'https://github.com/okproof/okproof/blob/main/docs/agent-hooks.md';
+export const HOOK_SETTINGS = '.claude/settings.json';
+export const HOOK_STOP_SCRIPT = '.claude/hooks/okproof-stop.mjs';
+export const HOOK_PROTECT_SCRIPT = '.claude/hooks/okproof-protect.mjs';
+
 
 // Pins copied from this repo's own workflows (see .github/workflows/ci.yml).
 const CHECKOUT = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1';
@@ -258,12 +268,89 @@ async function mergeMcp(t: Tracker, cwd: string): Promise<void> {
   t.updated.push(`${rel} (okproof server added)`);
 }
 
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+interface HookPlan {
+  settingsExists: boolean;
+  json: Obj;
+  /** One line per entry that will be added. Empty: the settings already hold both hooks. */
+  additions: string[];
+}
+
+/** The settings entries okproof adds. The command names the script; $CLAUDE_PROJECT_DIR is set by Claude Code. */
+function hookEntries(): { event: 'Stop' | 'PreToolUse'; script: string; group: Obj }[] {
+  const cmd = (script: string): string => `node "$CLAUDE_PROJECT_DIR/${script}"`;
+  return [
+    { event: 'Stop', script: HOOK_STOP_SCRIPT, group: { hooks: [{ type: 'command', command: cmd(HOOK_STOP_SCRIPT), timeout: 120 }] } },
+    { event: 'PreToolUse', script: HOOK_PROTECT_SCRIPT, group: { matcher: 'Edit|Write|MultiEdit', hooks: [{ type: 'command', command: cmd(HOOK_PROTECT_SCRIPT) }] } },
+  ];
+}
+
+/** True when a hook group already runs this script. Matching on the script path keeps a second run a no-op. */
+function runsScript(groups: unknown[], script: string): boolean {
+  return groups.some((g) => isObj(g) && Array.isArray(g.hooks) && g.hooks.some((h) => isObj(h) && typeof h.command === 'string' && h.command.includes(script)));
+}
+
+/** Reads the settings and works out what to add, without writing. Throws (changing nothing) when the file cannot be merged safely. */
+async function planHooks(cwd: string): Promise<HookPlan> {
+  const abs = join(cwd, HOOK_SETTINGS);
+  const settingsExists = await exists(abs);
+  let json: Obj = {};
+  if (settingsExists) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse((await readFile(abs, 'utf8')).replace(/^\uFEFF/, ''));
+    } catch {
+      throw new Error(`${HOOK_SETTINGS} is not valid JSON (comments and trailing commas are not allowed there either), so okproof left it and wrote nothing. Fix the file, or add the hooks by hand: see https://github.com/okproof/okproof/blob/main/docs/agent-hooks.md.`);
+    }
+    if (!isObj(parsed)) throw new Error(`${HOOK_SETTINGS} is not a JSON object, so okproof left it and wrote nothing.`);
+    json = parsed;
+  }
+  if (json.hooks !== undefined && !isObj(json.hooks)) throw new Error(`"hooks" in ${HOOK_SETTINGS} is not an object, so okproof left the file alone and wrote nothing. Add the hooks by hand: see https://github.com/okproof/okproof/blob/main/docs/agent-hooks.md.`);
+  const hooks = (json.hooks ?? {}) as Obj;
+  const additions: string[] = [];
+  const next: Obj = { ...hooks };
+  for (const { event, script, group } of hookEntries()) {
+    const current = hooks[event];
+    if (current !== undefined && !Array.isArray(current)) throw new Error(`"hooks.${event}" in ${HOOK_SETTINGS} is not a list, so okproof left the file alone and wrote nothing. Add the hooks by hand: see https://github.com/okproof/okproof/blob/main/docs/agent-hooks.md.`);
+    if (current !== undefined && runsScript(current, script)) continue;
+    next[event] = [...(current ?? []), group];
+    const matcher = typeof group.matcher === 'string' ? ` (matcher ${group.matcher})` : '';
+    additions.push(`hooks.${event}${matcher}: ${(group.hooks as Obj[])[0]!.command as string}`);
+  }
+  return { settingsExists, json: additions.length > 0 ? { ...json, hooks: next } : json, additions };
+}
+
+async function applyHooks(t: Tracker, cwd: string, plan: HookPlan, yes: boolean): Promise<void> {
+  const version = packageVersion();
+  const read = (name: string): Promise<string> => readFile(fileURLToPath(new URL(`../../skills/okproof/hooks/${name}`, import.meta.url)), 'utf8');
+  if (plan.additions.length === 0) {
+    t.skipped.push(`${HOOK_SETTINGS} (okproof hooks already present)`);
+  } else if (plan.settingsExists && !yes) {
+    // Never change a settings file the user already has without being asked.
+    t.skipped.push(`${HOOK_SETTINGS} (exists; not changed. Would add: ${plan.additions.join(' | ')}. Re-run with --yes to apply)`);
+    return;
+  } else {
+    const abs = join(cwd, HOOK_SETTINGS);
+    await mkdir(dirname(abs), { recursive: true });
+    await writeFile(abs, JSON.stringify(plan.json, null, 2) + '\n');
+    if (plan.settingsExists) t.updated.push(`${HOOK_SETTINGS} (added ${plan.additions.join(' | ')})`);
+    else t.created.push(`${HOOK_SETTINGS} (${plan.additions.join(' | ')})`);
+  }
+  await t.create(HOOK_STOP_SCRIPT, (await read('okproof-stop.mjs')).replace('__OKPROOF_VERSION__', version));
+  await t.create(HOOK_PROTECT_SCRIPT, await read('okproof-protect.mjs'));
+}
+
 export async function runInit(opts: InitOptions): Promise<InitResult> {
   const { cwd } = opts;
   const runner = opts.runner ?? 'playwright';
   if (!RUNNERS.includes(runner)) throw new Error(`Unknown --runner "${runner}". Use one of: ${RUNNERS.join(', ')}.`);
   if (opts.issue !== undefined && !/^[\w-]+$/.test(opts.issue)) throw new Error('--issue must be an issue number (letters, digits, - and _ only).');
   const t = new Tracker(cwd);
+  // Read the hook settings first: an unusable file must stop init before anything is written.
+  const hookPlan = opts.hooks ? await planHooks(cwd) : undefined;
 
   const proof = exampleProof(opts.issue, opts.title);
   await t.create(`.okproof/${proof.name}`, proof.content);
@@ -278,6 +365,8 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
     await mergeMcp(t, cwd);
   }
 
+  if (hookPlan) await applyHooks(t, cwd, hookPlan, opts.yes === true);
+
   const lines: string[] = [];
   for (const f of t.created) lines.push(`created  ${f}`);
   for (const f of t.updated) lines.push(`updated  ${f}`);
@@ -291,6 +380,15 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
   lines.push('  4. Run your tests with a JUnit reporter, then: npx okproof ingest junit.xml && npx okproof gate');
   if (!opts.workflow) lines.push('  5. Add CI with: npx okproof init --workflow --runner <runner>');
   else lines.push('  5. Commit .github/workflows/okproof.yml and make the "prove" job a required check.');
+  if (opts.hooks && hookPlan) {
+    const installed = hookPlan.additions.length === 0 || !hookPlan.settingsExists || opts.yes === true;
+    if (installed) {
+      lines.push('  Hooks: the Stop hook blocks the agent from finishing while okproof gate fails; the PreToolUse hook blocks edits under .okproof/.');
+      lines.push(`  To remove them: delete ${HOOK_STOP_SCRIPT} and ${HOOK_PROTECT_SCRIPT}, then delete the two entries in ${HOOK_SETTINGS} whose command names those scripts (hooks.Stop and hooks.PreToolUse). Limits: ${HOOKS_DOC}`);
+    } else {
+      lines.push(`  Hooks: not installed yet. Re-run with --yes to add them to the existing ${HOOK_SETTINGS}.`);
+    }
+  }
   lines.push('  Tip: protect .okproof/ with CODEOWNERS (for example "/.okproof/ @your-team") so criteria cannot change without review.');
   return { created: t.created, updated: t.updated, skipped: t.skipped, lines };
 }
