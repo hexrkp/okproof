@@ -69,9 +69,10 @@ test('junit: a rerun property outside any testcase does not make tests flaky', (
   assert.equal(out[0].status, 'passed');
 });
 
-test('junit: precedence skipped, then failed, then flaky', () => {
-  const out = parseJUnit(wrap(`<testcase name="a"><flakyFailure/><failure/></testcase><testcase name="b"><failure/><skipped/></testcase>`));
-  assert.deepEqual(out.map((o) => o.status), ['failed', 'skipped']);
+test('junit: precedence failed, then skipped, then flaky', () => {
+  // A failure is never hidden by a skip: the verdict is not met either way, but the reason must say failed.
+  const out = parseJUnit(wrap(`<testcase name="a"><flakyFailure/><failure/></testcase><testcase name="b"><failure/><skipped/></testcase><testcase name="c"><skipped/><flakyFailure/></testcase>`));
+  assert.deepEqual(out.map((o) => o.status), ['failed', 'failed', 'skipped']);
 });
 
 test('junit: 8000 unclosed testcase tags parse in linear time', () => {
