@@ -3,7 +3,8 @@
 // and run in linear time on hostile input.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { issueBodyCriteria, matchHeading, matchItem, parseProof } from '../src/proof.js';
+import { compareToIssueBody, issueBodyCriteria, matchHeading, matchItem, parseProof, splitStableId } from '../src/proof.js';
+import { issueCriteria } from '../src/sync.js';
 
 // The expressions the scans replaced, kept here only as the reference for the differential test.
 const OLD_HEADING = /^##\s+#?([\w-]+)\s*(.*)$/;
@@ -161,4 +162,28 @@ test('parseProof and issueBodyCriteria keep their behaviour', () => {
   ]);
   assert.deepEqual(issueBodyCriteria('intro\n- [ ] a   b\n* [x] {#id} c\r\n- not a box\n'), ['a b', 'c']);
   assert.throws(() => parseProof('- [ ] before heading\n## #1 T\n'), /heading/);
+});
+
+test('parseProof: checkboxes inside code fences are examples, not criteria', () => {
+  const p = parseProof('## #7 Fenced\n- [ ] real one\n```md\n- [ ] an example in a fence\n```\n~~~\n- [ ] a tilde fence example\n~~~\n- [ ] real two\n');
+  assert.deepEqual(p.criteria.map((c) => c.text), ['real one', 'real two']);
+  // an unclosed fence swallows the rest, as markdown does
+  assert.deepEqual(parseProof('## #7 T\n- [ ] a\n```\n- [ ] b\n').criteria.map((c) => c.text), ['a']);
+});
+
+test('parseProof: a second issue heading is an error; a plain section title is not', () => {
+  assert.throws(() => parseProof('## #7 First\n- [ ] a\n## #8 Second\n- [ ] b\n'), /second issue heading "## #8"/);
+  const p = parseProof('## #7 First\n- [ ] a\n## Notes\n- [ ] b\n');
+  assert.deepEqual(p.criteria.map((c) => c.text), ['a', 'b']);
+  // a heading inside a fence is not a heading
+  assert.equal(parseProof('## #7 First\n- [ ] a\n```\n## #8 not real\n```\n').criteria.length, 1);
+});
+
+test('compareToIssueBody with the sync scanner agrees with okproof sync on fences and sections', () => {
+  const proof = parseProof('## #7 T\n- [ ] Saves\n- [ ] Loads\n');
+  const body = '## Acceptance criteria\n- [ ] Saves\n- [ ] Loads\n\n## Definition of done\n- [ ] Docs updated\n\n```\n- [ ] example\n```\n';
+  const plain = compareToIssueBody(proof, body);
+  assert.deepEqual(plain.onlyInIssue, ['Docs updated', 'example']);
+  const same = compareToIssueBody(proof, body, (b) => issueCriteria(b).map((t) => splitStableId(t).text));
+  assert.deepEqual(same, { onlyInIssue: [], onlyInProof: [] });
 });

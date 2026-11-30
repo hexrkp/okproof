@@ -31,8 +31,8 @@
 // okproof mcp [--allow-commands]     serve okproof to coding agents over MCP (stdio); the flag lets the agent run repro commands from findings
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseProof, compareToIssueBody } from './proof.js';
-import { fetchIssue, syncProofFile, describeSync } from './sync.js';
+import { parseProof, compareToIssueBody, splitStableId } from './proof.js';
+import { fetchIssue, syncProofFile, describeSync, issueCriteria } from './sync.js';
 import type { LintRequest } from './trust.js';
 import { runGate } from './gate-run.js';
 import { runIngest } from './ingest-run.js';
@@ -478,7 +478,7 @@ async function main(): Promise<number> {
       console.error(wanted ? `No proof file for issue #${wanted.replace(/^#/, '')} in ${dirs.join(', ')}.` : `${proofs.length} proof files in ${dirs.join(', ')}: say which one the issue body belongs to with --issue <number>.`);
       return 2;
     }
-    const drift = compareToIssueBody(target, await readFile(bodyFile, 'utf8'));
+    const drift = compareToIssueBody(target, await readFile(bodyFile, 'utf8'), (b) => issueCriteria(b).map((t) => splitStableId(t).text));
     const same = drift.onlyInIssue.length === 0 && drift.onlyInProof.length === 0;
     if (jsonFlag) {
       doc.ok = same;
