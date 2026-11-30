@@ -108,7 +108,7 @@ function fenceMarker(line: string): { ch: string; len: number } | undefined {
  * For each line: true when it is a fence marker or inside a fenced code block. A fence closes only with the same
  * character, at least as many of them, and nothing else on the line (as in CommonMark); an unclosed fence runs to the end.
  */
-function fenceMask(lines: string[]): boolean[] {
+export function fenceMask(lines: string[]): boolean[] {
   const mask: boolean[] = [];
   let open: { ch: string; len: number } | undefined;
   for (const line of lines) {
