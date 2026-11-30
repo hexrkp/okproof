@@ -117,7 +117,8 @@ function rowFor(issue: string, e: LedgerEntry, changes: CriteriaChange[], locs: 
   };
 }
 
-const cell = (s: string): string => s.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+/** One markdown table cell: backslashes first (so the escape added for a pipe is not undone by a backslash already there), then pipes, then line breaks. */
+export const cell = (s: string): string => s.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 
 export function renderReviewMarkdown(r: Review): string {
   const lines: string[] = ['### okproof · reviewer table', ''];
