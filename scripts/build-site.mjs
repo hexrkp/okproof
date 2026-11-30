@@ -298,6 +298,23 @@ function splitRow(line) {
 const startsBlock = (line) =>
   FENCE.test(line) || parseHeading(line) !== null || UL.test(line) || OL.test(line) || HR.test(line) || /^\s{0,3}>/.test(line);
 
+/** Drops a leading `<p ...>` ... `</p>` block (the README's logo, which GitHub renders and this site does not need), with string code only. */
+export function withoutHtmlHeader(md) {
+  const lines = md.split(/\r?\n/);
+  let start = -1;
+  for (let i = 0; i < lines.length && i < 12; i++) {
+    if (lines[i].trimStart().startsWith('<p ')) {
+      start = i;
+      break;
+    }
+  }
+  if (start < 0) return md;
+  for (let j = start; j < lines.length && j < start + 12; j++) {
+    if (lines[j].includes('</p>')) return [...lines.slice(0, start), ...lines.slice(j + 1)].join('\n');
+  }
+  return md;
+}
+
 export function renderBlocks(src, ctx) {
   const lines = src.replace(/\r\n?/g, '\n').split('\n');
   const out = [];
@@ -490,6 +507,7 @@ function layout({ title, description, canonical, body, active }) {
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(description)}">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -554,6 +572,7 @@ export function buildSite({ root = process.cwd(), out = join(root, '_site') } = 
     let md = readFileSync(join(root, src), 'utf8');
     // badge rows are noise on a docs page
     md = md.split(/\r?\n/).filter((l) => !/^\s*\[!\[.*\]\(.*\)\]\(.*\)\s*$/.test(l)).join('\n');
+    md = withoutHtmlHeader(md);
     const html = renderBlocks(md, ctx);
     const title = TITLES[src] ?? `${ctx.title ?? basename(src, '.md')} | okproof`;
     const description = DESCRIPTIONS[src] ?? plainSummary(md);
