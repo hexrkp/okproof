@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `docs/assertion-proof.md`: what counts as an assertion, runner by runner (reporter, Playwright JUnit, CTRF, JUnit, lint), what happens when the count is unknown, and the limits.
+
 ## [0.4.0] - 2026-11-29
 
 ### Security

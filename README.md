@@ -118,6 +118,8 @@ Write JUnit XML (or CTRF JSON), then `npx okproof ingest <file>`.
 | Go | `gotestsum --junitfile junit.xml ./...` (needs gotestsum) | `npx okproof ingest junit.xml` |
 | Anything with CTRF | a CTRF reporter writing `ctrf-report.json` | `npx okproof ingest ctrf-report.json` |
 
+How okproof knows a test made an assertion differs by input: see [What counts as an assertion, runner by runner](docs/assertion-proof.md).
+
 ## Several results files, several proof folders
 
 Sharded Playwright runs, Cypress (one file per spec), Jest projects and monorepos write more than one results file.
@@ -443,7 +445,7 @@ weak. The GitHub Action does this by default (`strict-assertions: false` relaxes
 it); with lint on, a real assertion lint finds in the test source replaces an
 unknown count, so node:test, Vitest and Jest users are not punished.
 
-How each runner reports counts:
+How each runner reports counts (the full table, with what happens when the count is unknown and what is not guaranteed, is in [What counts as an assertion, runner by runner](docs/assertion-proof.md)):
 
 - **Playwright reporter**: counts `expect` steps in the result's step tree, nested ones and `expect.soft` included. A result with no step list is unknown.
 - **JUnit**: the `assertions="N"` attribute on `<testcase>` (PHPUnit style). Absent means unknown. A testcase that passed only after a retry is `flaky`, so never met: `<flakyFailure>`/`<flakyError>` (Maven Surefire), `<rerunFailure>`/`<rerunError>`, or a `rerun`/`reruns`/`rerun_count` property that is not `0`.
