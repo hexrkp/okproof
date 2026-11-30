@@ -178,12 +178,13 @@ jobs:
       # available"). The registry checks npm when it publishes, so publishing straight away fails with
       # "version was not found". Wait until npm shows this exact version.
       - name: Wait until npm shows this version
+        timeout-minutes: 15 # a hard cap, even if a request stalls
         run: |
           set -uo pipefail
           name="$(node -p "require('./package.json').name")"
           version="$(node -p "require('./package.json').version")"
           for i in $(seq 1 40); do
-            found="$(curl --silent --location "https://registry.npmjs.org/$name/$version" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s).version)}catch{}})")"
+            found="$(curl --silent --location --connect-timeout 10 --max-time 20 "https://registry.npmjs.org/$name/$version" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s).version)}catch{}})")"
             if [ "$found" = "$version" ]; then echo "npm shows $name@$version"; exit 0; fi
             echo "npm does not show $name@$version yet ($i/40), waiting 15 seconds"
             sleep 15

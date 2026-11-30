@@ -259,4 +259,8 @@ test('release.yml: the MCP registry job waits for npm to show the version before
   assert.ok(wait < login && login < publish, 'it runs before the login and the publish');
   assert.match(job, /registry\.npmjs\.org\/\$name\/\$version/, 'it asks the registry for this exact version');
   assert.match(job, /exit 1/, 'it fails the job if the version never appears');
+  const waitStep = job.slice(wait, login);
+  assert.match(waitStep, /--max-time 20/, 'each request has a timeout, so a stalled connection cannot hang the step');
+  assert.match(waitStep, /--connect-timeout/, 'and a connect timeout');
+  assert.match(waitStep, /timeout-minutes: 15/, 'the step itself has a hard cap');
 });
