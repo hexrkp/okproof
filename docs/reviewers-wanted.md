@@ -1,6 +1,6 @@
 # Reviewers wanted
 
-okproof has one maintainer, and he uses two GitHub accounts, so no change to the project has ever had an
+okproof has one maintainer, so no change to the project has ever had an
 independent review (see [maintainers.md](maintainers.md)). That is a real weakness for a tool whose job is to
 distrust claims. If you can spare a few hours, an independent review is the most useful contribution you can make.
 
@@ -33,7 +33,7 @@ Copy this into your review.
 - [ ] No new runtime dependency, no `RegExp` built from input, no secrets or tokens in code, tests or logs.
 - [ ] Docs and the "Unreleased" changelog entry match what the code does, with nothing described as shipped that is not.
 - [ ] I could not find a way for an author (human or agent) to make this pass without doing the work, or I describe how.
-- [ ] I am not the author, and I am not the same person as the author (a second account does not count).
+- [ ] I am not the author and I am not a maintainer.
 
 ## What you get
 

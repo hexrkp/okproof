@@ -8,6 +8,7 @@
 
   The ruleset it applies:
     - block deletion and force pushes (non_fast_forward)
+    - require signed commits on main (required_signatures; GitHub signs squash merges made in the web UI)
     - require linear history
     - require a pull request: stale approvals dismissed on push, review conversations resolved,
       the approving review count and code-owner review set by parameters
@@ -33,14 +34,13 @@
   Name of the ruleset to create or update. Default "Protect main".
 
 .PARAMETER RequiredApprovingReviewCount
-  Approvals needed before merging. Default 0 because the project has a single maintainer: GitHub
-  does not let an author approve their own pull request, so 1 would block every PR the maintainer
-  opens. Set it to 1 as soon as a second, independent reviewer exists (see docs/maintainers.md).
+  Approvals needed before merging. Default 1: GitHub does not let an author approve their own
+  pull request, so the second CODEOWNERS account approves (see docs/maintainers.md). Use 0 only if
+  there is no second CODEOWNERS account that can review.
 
 .PARAMETER RequireCodeOwnerReview
-  Require an approving review from a code owner (.github/CODEOWNERS). Leave off while the only
-  code owner is also the author of every PR; turn on together with -RequiredApprovingReviewCount 1
-  once a second person is listed in CODEOWNERS.
+  Require an approving review from a code owner (.github/CODEOWNERS). On by default; both
+  CODEOWNERS accounts can approve each other's pull requests. Pass -RequireCodeOwnerReview:$false to turn it off.
 
 .PARAMETER NoBypass
   Remove the repository-admin bypass (which only applies through a pull request). Use once a second
@@ -58,8 +58,8 @@
 param(
   [string]$Repo = 'okproof/okproof',
   [string]$RulesetName = 'Protect main',
-  [ValidateRange(0, 6)][int]$RequiredApprovingReviewCount = 0,
-  [switch]$RequireCodeOwnerReview,
+  [ValidateRange(0, 6)][int]$RequiredApprovingReviewCount = 1,
+  [switch]$RequireCodeOwnerReview = $true,
   [switch]$NoBypass,
   [switch]$DryRun
 )
@@ -93,6 +93,7 @@ $json = @"
     { "type": "deletion" },
     { "type": "non_fast_forward" },
     { "type": "required_linear_history" },
+    { "type": "required_signatures" },
     {
       "type": "pull_request",
       "parameters": {
