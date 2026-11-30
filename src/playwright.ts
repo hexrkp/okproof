@@ -3,6 +3,7 @@
 //   reporter: [['list'], ['okproof/playwright', { dir: '.okproof' }]]
 //
 // Typed structurally so okproof needs no dependency on @playwright/test.
+import { isAbsolute, relative, basename } from 'node:path';
 import { finalize, type FinalizeOptions } from './finalize.js';
 import type { TestOutcome } from './ledger.js';
 
@@ -51,13 +52,48 @@ const STATUS: Record<PwTestResult['status'], string> = {
   interrupted: 'interrupted',
 };
 
+/**
+ * The title okproof reads tags from: the test's own title, plus any enclosing describe titles that
+ * carry an [okproof:...] tag (a tag on a describe covers the tests inside it).
+ */
+export function titleWithSuiteTags(title: string, titlePath: string[]): string {
+  const extra: string[] = [];
+  for (const segment of titlePath.slice(0, -1)) {
+    let from = 0;
+    for (;;) {
+      const open = segment.indexOf('[okproof:', from);
+      if (open < 0) break;
+      const close = segment.indexOf(']', open);
+      if (close < 0) break;
+      const tag = segment.slice(open, close + 1);
+      if (!title.includes(tag) && !extra.includes(tag)) extra.push(tag);
+      from = close + 1;
+    }
+  }
+  return extra.length === 0 ? title : `${title} ${extra.join(' ')}`;
+}
+
+/** A trace path without the runner's absolute directory: relative to the working directory when inside it, else the file name. */
+export function shortEvidencePath(path: string, cwd: string = process.cwd()): string {
+  if (!isAbsolute(path)) return path;
+  const rel = relative(cwd, path);
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) ? rel.split('\\').join('/') : basename(path);
+}
+
 export default class OkproofPlaywrightReporter {
   private readonly options: FinalizeOptions;
   /** Latest result per test; a pass after a retry is recorded as flaky. */
   private readonly results = new Map<string, TestOutcome>();
 
+  /** True for a --shard run: this process saw only some of the tests. */
+  private sharded = false;
+
   constructor(options: FinalizeOptions = {}) {
     this.options = options;
+  }
+
+  onBegin(config?: { shard?: unknown }): void {
+    this.sharded = config?.shard !== undefined && config.shard !== null;
   }
 
   onTestEnd(test: PwTestCase, result: PwTestResult): void {
@@ -65,14 +101,18 @@ export default class OkproofPlaywrightReporter {
     let status = STATUS[result.status];
     if (status === 'passed' && result.retry > 0) status = 'flaky';
     const trace = result.attachments.find((a) => a.name === 'trace' && a.path)?.path;
-    const evidence = trace ?? `${status} in ${(result.duration / 1000).toFixed(1)}s`;
+    const evidence = trace ? shortEvidencePath(trace) : `${status} in ${(result.duration / 1000).toFixed(1)}s`;
     const assertions = countAssertions(result.steps);
-    this.results.set(key, { title: test.title, ...(test.location?.file ? { file: test.location.file } : {}), status, evidence, ...(assertions !== undefined ? { assertions } : {}) });
+    this.results.set(key, { title: titleWithSuiteTags(test.title, test.titlePath()), ...(test.location?.file ? { file: test.location.file } : {}), status, evidence, ...(assertions !== undefined ? { assertions } : {}) });
   }
 
   async onEnd(): Promise<void> {
-    const { lines } = await finalize([...this.results.values()], this.options);
+    // A shard sees only some of the tests, so its ledger would mark the others untested and its PR comment
+    // would fight the other shards'. Write nothing to GitHub from a shard; gate on the merged results instead.
+    const options: FinalizeOptions = this.sharded ? { ...this.options, github: false } : this.options;
+    const { lines } = await finalize([...this.results.values()], options);
     for (const line of lines) console.log(line);
+    if (this.sharded) console.log('okproof: sharded run, so no PR comment was written. Merge the shards\' results and run okproof gate --results on them.');
   }
 
   printsToStdio(): boolean {
