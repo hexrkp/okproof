@@ -46,3 +46,11 @@ test('results: Playwright-style JUnit gets a warning that retries are invisible;
   assert.match(pw.warnings[0]!, /okproof reporter or CTRF/);
   assert.deepEqual((await loadResults(['plain.xml'], { cwd: dir })).warnings, []);
 });
+
+test('lint discovery: __tests__ files are found at any depth', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'okproof-disc2-'));
+  await mkdir(join(root, 'src', '__tests__', 'deep', 'er'), { recursive: true });
+  await writeFile(join(root, 'src', '__tests__', 'deep', 'er', 'x.ts'), 'test("z [okproof:1.1]", () => {});');
+  const found = (await discoverTestFiles(root)).files.map((f) => f.replace(/\\/g, '/'));
+  assert.ok(found.some((f) => f.endsWith('src/__tests__/deep/er/x.ts')), found.join(', '));
+});

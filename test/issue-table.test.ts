@@ -92,3 +92,44 @@ test('okproof sync --table --push is refused before anything is sent to GitHub',
   // no connection attempt: the unreachable API address would have produced a fetch error instead
   assert.doesNotMatch(r.stderr, /ECONNREFUSED|fetch failed/i);
 });
+
+test('outer pipes are optional (GitHub Flavored Markdown tables)', () => {
+  const body = 'ID | Expected\n--- | ---\nS1 | Works\nS2 | Also works\n';
+  assert.equal(tableCriteriaBody(body, { idCol: 'ID', textCol: 'Expected' }), '- [ ] {#s1} Works\n- [ ] {#s2} Also works\n');
+  assert.deepEqual(splitRow('a | b'), ['a', 'b']);
+  assert.equal(splitRow('no pipes here'), undefined);
+});
+
+test('a pipe after two backslashes is a delimiter; after one it is a literal pipe', () => {
+  assert.deepEqual(splitRow('| a\\\\| b |'), ['a\\', 'b']);
+  assert.deepEqual(splitRow('| a\\| b |'), ['a| b']);
+});
+
+test('an id made only of digits still gets a letter, so the proof parser accepts it', () => {
+  assert.equal(caseIdToStableId('7'), 'case-7');
+  assert.equal(caseIdToStableId('S7'), 's7');
+  const body = '| ID | Expected |\n| - | - |\n| 1 | One |\n| 2 | Two |\n';
+  const out = tableCriteriaBody(body, { idCol: 'ID', textCol: 'Expected' });
+  assert.deepEqual(parseProof('## #9 T\n' + out).criteria.map((c) => c.id), ['9.case-1', '9.case-2']);
+});
+
+test('a heading that ends in # keeps it unless a space precedes the closing run', () => {
+  const body = '## C#\n\n| ID | Expected |\n| - | - |\n| a | x |\n';
+  assert.equal(tableCriteriaBody(body, { heading: 'C#', idCol: 'ID', textCol: 'Expected' }), '- [ ] {#a} x\n');
+  const closed = '## Cases ##\n\n| ID | Expected |\n| - | - |\n| a | x |\n';
+  assert.equal(tableCriteriaBody(closed, { heading: 'Cases', idCol: 'ID', textCol: 'Expected' }), '- [ ] {#a} x\n');
+});
+
+test('a heading inside a code fence is not the heading; the real one is found', () => {
+  const body = '```\n## Cases\n```\n\n## Cases\n\n| ID | Expected |\n| - | - |\n| real | yes |\n';
+  assert.equal(tableCriteriaBody(body, { heading: 'Cases', idCol: 'ID', textCol: 'Expected' }), '- [ ] {#real} yes\n');
+  const onlyFenced = '```\n## Cases\n```\n| ID | Expected |\n| - | - |\n| a | x |\n';
+  assert.throws(() => tableCriteriaBody(onlyFenced, { heading: 'Cases', idCol: 'ID', textCol: 'Expected' }), /No heading "Cases"/);
+});
+
+test('fences follow the markdown rules: a different marker or a shorter run does not close one', () => {
+  const body = '````\n```\n| ID | Expected |\n| - | - |\n| a | not a table, still fenced |\n````\n\n| ID | Expected |\n| - | - |\n| b | real |\n';
+  assert.equal(tableCriteriaBody(body, { idCol: 'ID', textCol: 'Expected' }), '- [ ] {#b} real\n');
+  const tilde = '~~~\n```\n| ID | Expected |\n| - | - |\n| a | fenced |\n~~~\n| ID | Expected |\n| - | - |\n| c | real |\n';
+  assert.equal(tableCriteriaBody(tilde, { idCol: 'ID', textCol: 'Expected' }), '- [ ] {#c} real\n');
+});

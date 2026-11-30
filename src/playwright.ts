@@ -53,12 +53,25 @@ const STATUS: Record<PwTestResult['status'], string> = {
 };
 
 /**
- * The title okproof reads tags from: the test's own title, plus any enclosing describe titles that
- * carry an [okproof:...] tag (a tag on a describe covers the tests inside it).
+ * The describe titles between the file and the test. Playwright's titlePath() is [root, project, file, ...describes, test],
+ * so the project and file entries must never be read for tags (a file called "[okproof:7.card].spec.ts" would otherwise
+ * claim the criterion for every test in it). The file entry is found by the test's own file path; without it, none are read.
  */
-export function titleWithSuiteTags(title: string, titlePath: string[]): string {
+export function describeTitles(titlePath: string[], file?: string): string[] {
+  if (file === undefined) return [];
+  const slash = (p: string): string => p.split('\\').join('/');
+  const f = slash(file);
+  const at = titlePath.findIndex((s, i) => i < titlePath.length - 1 && s !== '' && (f === slash(s) || f.endsWith('/' + slash(s))));
+  return at < 0 ? [] : titlePath.slice(at + 1, -1);
+}
+
+/**
+ * The title okproof reads tags from: the test's own title, plus any [okproof:...] tag on an enclosing describe
+ * (a tag on a describe covers the tests inside it).
+ */
+export function titleWithSuiteTags(title: string, titlePath: string[], file?: string): string {
   const extra: string[] = [];
-  for (const segment of titlePath.slice(0, -1)) {
+  for (const segment of describeTitles(titlePath, file)) {
     let from = 0;
     for (;;) {
       const open = segment.indexOf('[okproof:', from);
@@ -103,7 +116,7 @@ export default class OkproofPlaywrightReporter {
     const trace = result.attachments.find((a) => a.name === 'trace' && a.path)?.path;
     const evidence = trace ? shortEvidencePath(trace) : `${status} in ${(result.duration / 1000).toFixed(1)}s`;
     const assertions = countAssertions(result.steps);
-    this.results.set(key, { title: titleWithSuiteTags(test.title, test.titlePath()), ...(test.location?.file ? { file: test.location.file } : {}), status, evidence, ...(assertions !== undefined ? { assertions } : {}) });
+    this.results.set(key, { title: titleWithSuiteTags(test.title, test.titlePath(), test.location?.file), ...(test.location?.file ? { file: test.location.file } : {}), status, evidence, ...(assertions !== undefined ? { assertions } : {}) });
   }
 
   async onEnd(): Promise<void> {

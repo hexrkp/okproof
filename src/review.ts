@@ -8,6 +8,7 @@ import { diffCriteria, describeChange, proofDirRelative, resolveCriteriaBase, ty
 import { formatLevel } from './evidence.js';
 import type { Ledger, LedgerEntry, TestOutcome } from './ledger.js';
 import type { LintResult } from './lint.js';
+import { loadResults, splitResultsSpec } from './results-merge.js';
 import { ledgersFromResults, type LintRequest } from './trust.js';
 import { repoRoot } from './worktree.js';
 import { spawnSync } from 'node:child_process';
@@ -40,6 +41,8 @@ export interface Review {
   schemaVersion: 1;
   base?: string;
   rows: ReviewRow[];
+  /** Notes about the results files themselves (for example that retries are invisible in Playwright's JUnit output). */
+  warnings: string[];
   /** Criteria changes with no row to attach to (removed criteria). */
   removed: CriteriaChange[];
 }
@@ -70,9 +73,13 @@ export async function buildReview(opts: ReviewOptions): Promise<Review> {
   const changedFiles = baseSha ? changedPaths(root, baseSha) : undefined;
   const rows: ReviewRow[] = [];
   const removed: CriteriaChange[] = [];
+  const warnings: string[] = [];
+  // Read the results once: every proof folder shares the run, and the notes about the files belong to the review.
+  const loaded = await loadResults(splitResultsSpec(opts.results), { format: opts.format });
+  warnings.push(...loaded.warnings);
   for (const dir of opts.dirs) {
     let lint: LintResult | undefined;
-    const ledgers: Ledger[] = await ledgersFromResults(dir, opts.results, { format: opts.format, lint: opts.lint ?? {}, onLint: (l) => void (lint = l) });
+    const ledgers: Ledger[] = await ledgersFromResults(dir, opts.results, { format: opts.format, lint: opts.lint ?? {}, onLint: (l) => void (lint = l), loaded });
     const changes = baseSha ? await diffCriteria(root, proofDirRelative(root, dir), baseSha, opts.minLevel) : [];
     const where = new Map<string, { file: string; line: number }[]>();
     for (const f of [...(lint?.weak ?? []), ...(lint?.asserting ?? [])]) {
@@ -83,7 +90,7 @@ export async function buildReview(opts: ReviewOptions): Promise<Review> {
     }
     removed.push(...changes.filter((c) => c.kind === 'removed' || c.kind === 'file-removed'));
   }
-  return { schemaVersion: 1, ...(baseSha ? { base: baseSha } : {}), rows, removed };
+  return { schemaVersion: 1, ...(baseSha ? { base: baseSha } : {}), rows, warnings, removed };
 }
 
 function rowFor(issue: string, e: LedgerEntry, changes: CriteriaChange[], locs: { file: string; line: number }[], changedFiles: Set<string> | undefined): ReviewRow {
@@ -125,6 +132,7 @@ export const cell = (s: string): string => s.replace(/\\/g, '\\\\').replace(/\|/
 export function renderReviewMarkdown(r: Review): string {
   const lines: string[] = ['### okproof · reviewer table', ''];
   if (r.rows.length === 0 && r.removed.length === 0) return lines.concat('No criteria to review.').join('\n');
+  for (const w of r.warnings) lines.push(`> ${w.replace(/^okproof: /, '')}`, '');
   if (!r.base) lines.push('_No base given: the criteria-change and "test changed" columns are blank. Pass `--base <ref>`._', '');
   lines.push('| Criterion | Change | Result | Level | Claiming tests | Flags |', '| --- | --- | --- | --- | --- | --- |');
   for (const row of r.rows) {

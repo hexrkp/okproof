@@ -66,3 +66,12 @@ test('okproof review without --base says the columns are blank; without --result
   assert.match(run(root, ['review', '--results', 'junit.xml']).stdout, /No base given/);
   assert.equal(run(root, ['review']).status, 2);
 });
+
+test('okproof review shows the warning that Playwright-style JUnit hides retries', async () => {
+  const root = await pr();
+  await writeFile(join(root, 'pw.xml'), '<testsuite name="a"><testcase classname="pay" name="card [okproof:7.card]" file="tests/pay.test.js"><system-out>[[ATTACHMENT|trace.zip]]</system-out></testcase></testsuite>');
+  const out = run(root, ['review', '--results', 'pw.xml', '--base', 'main']).stdout;
+  assert.match(out, /Playwright's JUnit output/);
+  const j = JSON.parse(run(root, ['review', '--results', 'pw.xml', '--base', 'main', '--json']).stdout);
+  assert.equal(j.warnings.length, 1);
+});

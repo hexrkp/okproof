@@ -101,7 +101,7 @@ const SKIP_DIRS = new Set(['node_modules', 'dist', '.git']);
 const SOURCE_EXT = new Set(['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts', 'py', 'go', 'java', 'kt', 'cs']);
 /** Languages whose tests are methods in classes, with braces for bodies. */
 const CLIKE_EXT = new Set(['java', 'kt', 'cs']);
-const TEST_NAME = /(?:\.(?:test|spec|e2e|cy)\.[a-z]{2,3}|(?:^|\/)__tests__\/[^/]+\.(?:[cm]?[jt]sx?)|(?:^|\/)test_[^/]*\.py|_test\.(?:py|go)|(?:Tests?|Spec|IT)\.(?:java|kt|cs)|(?:^|\/)Test[^/]*\.(?:java|kt|cs))$/;
+const TEST_NAME = /(?:\.(?:test|spec|e2e|cy)\.[a-z]{2,3}|(?:^|\/)__tests__\/.+\.(?:[cm]?[jt]sx?)|(?:^|\/)test_[^/]*\.py|_test\.(?:py|go)|(?:Tests?|Spec|IT)\.(?:java|kt|cs)|(?:^|\/)Test[^/]*\.(?:java|kt|cs))$/;
 
 // ---------------------------------------------------------------------------
 // Scanners

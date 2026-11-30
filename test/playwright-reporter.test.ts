@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import Reporter, { shortEvidencePath, titleWithSuiteTags } from '../src/playwright.js';
 
 test('a tag on a describe covers the tests inside it; a tag already in the title is not repeated', () => {
-  assert.equal(titleWithSuiteTags('pays', ['', 'pay.spec.ts', 'checkout [okproof:7.card]', 'pays']), 'pays [okproof:7.card]');
-  assert.equal(titleWithSuiteTags('pays [okproof:7.card]', ['', 'f', 'checkout [okproof:7.card]', 'pays [okproof:7.card]']), 'pays [okproof:7.card]');
-  assert.equal(titleWithSuiteTags('plain', ['', 'f', 'group', 'plain']), 'plain');
+  assert.equal(titleWithSuiteTags('pays', ['', 'chromium', 'tests/pay.spec.ts', 'checkout [okproof:7.card]', 'pays'], '/repo/tests/pay.spec.ts'), 'pays [okproof:7.card]');
+  assert.equal(titleWithSuiteTags('pays [okproof:7.card]', ['', 'chromium', 'f.spec.ts', 'checkout [okproof:7.card]', 'pays [okproof:7.card]'], '/repo/f.spec.ts'), 'pays [okproof:7.card]');
+  assert.equal(titleWithSuiteTags('plain', ['', 'chromium', 'f.spec.ts', 'group', 'plain'], '/repo/f.spec.ts'), 'plain');
 });
 
 test('evidence paths lose the runner directory', () => {
@@ -27,7 +27,7 @@ async function runReporter(config: unknown) {
   const r = new Reporter({ dir, github: true });
   r.onBegin(config as never);
   r.onTestEnd(
-    { title: 'pays', titlePath: () => ['', 'pay.spec.ts', 'checkout [okproof:7.card]', 'pays'], id: 't1' } as never,
+    { title: 'pays', titlePath: () => ['', 'chromium', 'pay.spec.ts', 'checkout [okproof:7.card]', 'pays'], id: 't1', location: { file: '/repo/pay.spec.ts' } } as never,
     { status: 'passed', retry: 0, duration: 10, attachments: [], steps: [{ category: 'expect' }] } as never,
   );
   const logs: string[] = [];
@@ -51,4 +51,13 @@ test('reporter: a describe-level tag is seen, and a normal run writes the ledger
 test('reporter: a sharded run says it wrote no PR comment', async () => {
   const { logs } = await runReporter({ shard: { current: 1, total: 3 } });
   assert.ok(logs.some((l) => /sharded run, so no PR comment was written/.test(l)), logs.join('\n'));
+});
+
+test('a project or file name that contains a tag does not claim the criterion for its tests', () => {
+  const path = ['', 'web [okproof:7.card]', 'tests/[okproof:7.card].spec.ts', 'checkout', 'pays'];
+  assert.equal(titleWithSuiteTags('pays', path, '/repo/tests/[okproof:7.card].spec.ts'), 'pays');
+});
+
+test('without the test file, no suite title is read for tags', () => {
+  assert.equal(titleWithSuiteTags('pays', ['', 'chromium', 'pay.spec.ts', 'checkout [okproof:7.card]', 'pays']), 'pays');
 });

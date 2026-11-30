@@ -14,18 +14,33 @@ export interface TableSpec {
   textCol: string;
 }
 
-/** Splits one table row into trimmed cells; a backslash-escaped pipe stays inside its cell. */
+/** Number of backslashes directly before index `end` (exclusive). */
+function backslashesBefore(s: string, end: number): number {
+  let n = 0;
+  while (end - 1 - n >= 0 && s[end - 1 - n] === '\\') n++;
+  return n;
+}
+
+/**
+ * Splits one table row into trimmed cells. As in GitHub Flavored Markdown the outer pipes are optional, `\|` is a
+ * literal pipe inside a cell, and `\\` is a literal backslash (so a `|` after two backslashes is a delimiter again).
+ * A line with no pipe is not a row.
+ */
 export function splitRow(line: string): string[] | undefined {
   let s = line.trim();
-  if (!s.startsWith('|')) return undefined;
-  s = s.slice(1);
-  if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+  if (!s.includes('|')) return undefined;
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|') && backslashesBefore(s, s.length - 1) % 2 === 0) s = s.slice(0, -1);
   const cells: string[] = [];
   let cur = '';
   for (let i = 0; i < s.length; i++) {
     const ch = s[i]!;
-    if (ch === '\\' && s[i + 1] === '|') {
+    const next = s[i + 1];
+    if (ch === '\\' && next === '|') {
       cur += '|';
+      i++;
+    } else if (ch === '\\' && next === '\\') {
+      cur += '\\';
       i++;
     } else if (ch === '|') {
       cells.push(cur.trim());
@@ -40,7 +55,11 @@ function isSeparator(cells: string[]): boolean {
   return cells.length > 0 && cells.every((c) => c.length > 0 && [...c].every((ch) => ch === '-' || ch === ':' || ch === ' ') && c.includes('-'));
 }
 
-/** A case id as a stable criterion id: lower case letters, digits and hyphens. Undefined when nothing usable is left. */
+/**
+ * A case id as a stable criterion id: lower case letters, digits and hyphens. An id that is only digits gets a
+ * `case-` prefix, because a numeric stable id could be mistaken for a position and is refused by the proof parser.
+ * Undefined when nothing usable is left.
+ */
 export function caseIdToStableId(raw: string): string | undefined {
   let out = '';
   let lastHyphen = true;
@@ -55,9 +74,11 @@ export function caseIdToStableId(raw: string): string | undefined {
     }
   }
   while (out.endsWith('-')) out = out.slice(0, -1);
-  return out === '' ? undefined : out;
+  if (out === '') return undefined;
+  return [...out].every((ch) => ch >= '0' && ch <= '9') ? `case-${out}` : out;
 }
 
+/** The text of an ATX heading line, or undefined. A closing run of `#` only counts when a space precedes it ("C#" stays "C#"). */
 function headingText(line: string): string | undefined {
   let i = 0;
   while (i < 3 && line[i] === ' ') i++;
@@ -66,36 +87,65 @@ function headingText(line: string): string | undefined {
   const level = i - start;
   if (level < 1 || level > 6 || (line[i] !== ' ' && line[i] !== '\t')) return undefined;
   let text = line.slice(i).trim();
-  while (text.endsWith('#')) text = text.slice(0, -1).trimEnd();
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '#') end--;
+  if (end < text.length && (end === 0 || text[end - 1] === ' ' || text[end - 1] === '\t')) text = text.slice(0, end).trimEnd();
   return text.replace(/\*\*|__/g, '').replace(/:$/, '').trim();
+}
+
+/** A fence marker line: up to 3 spaces, then 3 or more backticks or tildes. */
+function fenceMarker(line: string): { ch: string; len: number } | undefined {
+  let i = 0;
+  while (i < 3 && line[i] === ' ') i++;
+  const ch = line[i];
+  if (ch !== '`' && ch !== '~') return undefined;
+  let n = 0;
+  while (line[i + n] === ch) n++;
+  return n >= 3 ? { ch, len: n } : undefined;
+}
+
+/**
+ * For each line: true when it is a fence marker or inside a fenced code block. A fence closes only with the same
+ * character, at least as many of them, and nothing else on the line (as in CommonMark); an unclosed fence runs to the end.
+ */
+function fenceMask(lines: string[]): boolean[] {
+  const mask: boolean[] = [];
+  let open: { ch: string; len: number } | undefined;
+  for (const line of lines) {
+    const m = fenceMarker(line);
+    if (open) {
+      mask.push(true);
+      if (m && m.ch === open.ch && m.len >= open.len && line.trim() === m.ch.repeat(m.len)) open = undefined;
+    } else if (m) {
+      mask.push(true);
+      open = m;
+    } else mask.push(false);
+  }
+  return mask;
 }
 
 /**
  * The criteria in one table, as the checkbox lines `okproof sync` already understands:
  * `- [ ] {#<case id>} <text>`. Throws a plain message when the table or a column is missing,
- * or two rows share an id.
+ * or two rows share an id. Headings and tables inside code fences are ignored.
  */
 export function tableCriteriaBody(body: string, spec: TableSpec): string {
   const lines = body.split(/\r?\n/);
+  const fenced = fenceMask(lines);
   let at = 0;
   if (spec.heading !== undefined) {
     const want = spec.heading.trim().toLowerCase();
-    const h = lines.findIndex((l) => headingText(l)?.toLowerCase() === want);
+    const h = lines.findIndex((l, i) => !fenced[i] && headingText(l)?.toLowerCase() === want);
     if (h < 0) throw new Error(`No heading "${spec.heading}" in the issue.`);
     at = h + 1;
   }
-  let fence = false;
   for (let i = at; i < lines.length; i++) {
+    if (fenced[i]) continue;
     const line = lines[i]!;
-    if (line.trimStart().startsWith('```') || line.trimStart().startsWith('~~~')) {
-      fence = !fence;
-      continue;
-    }
-    if (fence) continue;
     // A new heading ends the search when a heading was asked for.
     if (spec.heading !== undefined && headingText(line) !== undefined) break;
     const header = splitRow(line);
-    const sep = i + 1 < lines.length ? splitRow(lines[i + 1]!) : undefined;
+    const sep = i + 1 < lines.length && !fenced[i + 1] ? splitRow(lines[i + 1]!) : undefined;
     if (!header || !sep || !isSeparator(sep)) continue;
     const idx = header.findIndex((c) => c.toLowerCase() === spec.idCol.trim().toLowerCase());
     const txt = header.findIndex((c) => c.toLowerCase() === spec.textCol.trim().toLowerCase());
@@ -103,7 +153,7 @@ export function tableCriteriaBody(body: string, spec: TableSpec): string {
     if (txt < 0) throw new Error(`The table has no "${spec.textCol}" column (it has: ${header.join(', ')}).`);
     const out: string[] = [];
     const seen = new Set<string>();
-    for (let r = i + 2; r < lines.length; r++) {
+    for (let r = i + 2; r < lines.length && !fenced[r]; r++) {
       const cells = splitRow(lines[r]!);
       if (!cells) break;
       const id = caseIdToStableId(cells[idx] ?? '');
