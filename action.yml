@@ -26,6 +26,10 @@ inputs:
     description: 'Publish one check run named okproof with a summary table and annotations on the failing criteria, from the gate step. Needs checks: write; on a fork or without the permission it falls back to the job summary with a note. "true" (default) or "false".'
     required: false
     default: 'true'
+  criteria-guard:
+    description: 'Fail the gate when the pull request weakens the acceptance criteria compared with the base branch: a criterion removed or reworded, an evidence level lowered, pre added, {verify} dropped, or a positional id moved. A reviewer approves such a change by adding the label okproof-criteria-change. "true" (default) or "false". Needs the base branch to be fetchable; skipped when base-ref is empty.'
+    required: false
+    default: 'true'
   allow-quarantined:
     description: 'Let flaky tests listed (with an owner and an unexpired date) in the proof folder quarantine.json stop blocking. They never count as evidence. Protect that file with CODEOWNERS. "true" or "false".'
     required: false
@@ -246,6 +250,7 @@ runs:
         # is judged against. All folders the run uses are compared (proof-dirs replaces dir, as everywhere else).
         match=false
         if [ -n "$BASE_REF" ] && git fetch --no-tags --depth=1 origin "refs/heads/$BASE_REF" >/dev/null 2>&1; then
+          echo "sha=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
           match=true
           while IFS= read -r d; do
             [ -n "$d" ] || continue
@@ -335,6 +340,9 @@ runs:
         REQUIRED: ${{ steps.issues.outputs.required }}
         MIN_LEVEL: ${{ inputs.min-level }}
         BASE_MATCH: ${{ steps.base.outputs.matches }}
+        BASE_SHA: ${{ steps.base.outputs.sha }}
+        CRITERIA_GUARD: ${{ inputs.criteria-guard }}
+        CRITERIA_OK: ${{ contains(github.event.pull_request.labels.*.name, 'okproof-criteria-change') }}
         PROOF_DIRS: ${{ inputs.proof-dirs }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
         OKPROOF_CHECKS: ${{ inputs.checks == 'true' && '1' || '0' }}
@@ -354,6 +362,10 @@ runs:
           [ -n "$REPLAYS" ] && extra+=(--replays "$REPLAYS")
           [ "$OKPROOF_ALLOW_EMPTY" = "1" ] && extra+=(--allow-empty)
           [ "$OKPROOF_REQUIRE_VERIFY" = "1" ] && extra+=(--require-verify)
+          if [ "$CRITERIA_GUARD" = "true" ] && [ -n "$BASE_SHA" ]; then
+            extra+=(--base "$BASE_SHA")
+            [ "$CRITERIA_OK" = "true" ] && extra+=(--allow-criteria-change)
+          fi
           if [ -n "$RESULTS" ]; then
             [ "$BASE_MATCH" = "true" ] && extra+=(--proof-matches-base)
             node "$GITHUB_ACTION_PATH/dist/src/cli.js" gate --results "$RESULTS" "${extra[@]}" "${dirargs[@]}"

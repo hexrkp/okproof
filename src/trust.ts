@@ -139,11 +139,15 @@ export interface GateArgs {
   /** Replay results written by okproof verify --replay-only --json <file>. */
   replays?: string;
   requireReplays: boolean;
+  /** Compare the proof folders with this base (a ref or a commit): a weakened criterion fails the gate. */
+  base?: string;
+  /** A reviewer approved the criteria changes. */
+  allowCriteriaChange: boolean;
 }
 
 /** Parses the arguments after `okproof gate`. `--format` and `--lint` are handled by the caller. */
 export function parseGateArgs(list: string[]): GateArgs {
-  const out: GateArgs = { dirs: [], results: [], requireIssues: [], allowEmpty: false, allowPreexisting: false, allowUncovered: false, allowSurvivors: false, requireVerify: false, allowQuarantined: false, json: false, requireReplays: false };
+  const out: GateArgs = { dirs: [], results: [], requireIssues: [], allowEmpty: false, allowPreexisting: false, allowUncovered: false, allowSurvivors: false, requireVerify: false, allowQuarantined: false, json: false, requireReplays: false, allowCriteriaChange: false };
   const dirFlags: string[] = [];
   let positional: string | undefined;
   const need = (flag: string, v: string | undefined): string => {
@@ -160,6 +164,9 @@ export function parseGateArgs(list: string[]): GateArgs {
     else if (a === '--allow-quarantined') out.allowQuarantined = true;
     else if (a === '--json') out.json = true;
     else if (a === '--require-replays') out.requireReplays = true;
+    else if (a === '--allow-criteria-change') out.allowCriteriaChange = true;
+    else if (a === '--base') out.base = need(a, list[++i]);
+    else if (a.startsWith('--base=')) out.base = a.slice('--base='.length);
     else if (a === '--replays') out.replays = need(a, list[++i]);
     else if (a.startsWith('--replays=')) out.replays = a.slice('--replays='.length);
     else if (a === '--results') out.results.push(need(a, list[++i]));

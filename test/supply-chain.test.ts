@@ -209,3 +209,13 @@ test('init workflow can publish the check run (checks: write)', () => {
   const yml = workflowFor('playwright', okproofActionRef({ commit: SHA, version: '0.4.0' }));
   assert.match(yml, /checks: write/);
 });
+
+test('action.yml: the criteria guard is wired from the base step to the gate, with a label override', async () => {
+  const yml = await readFile(join(root, 'action.yml'), 'utf8');
+  assert.match(yml, /criteria-guard:/);
+  assert.match(yml, /echo "sha=\$\(git rev-parse FETCH_HEAD\)" >> "\$GITHUB_OUTPUT"/);
+  assert.match(yml, /BASE_SHA: \$\{\{ steps\.base\.outputs\.sha \}\}/);
+  assert.match(yml, /contains\(github\.event\.pull_request\.labels\.\*\.name, 'okproof-criteria-change'\)/);
+  assert.match(yml, /extra\+=\(--base "\$BASE_SHA"\)/);
+  assert.match(yml, /extra\+=\(--allow-criteria-change\)/);
+});
