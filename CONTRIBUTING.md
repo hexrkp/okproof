@@ -151,11 +151,11 @@ something related to the criterion.
 
 ## Maintainers
 
-okproof is maintained by Rudra Kumar Pandey, who uses two GitHub accounts:
-[@hexrkp](https://github.com/hexrkp) (primary) and
-[@okproof](https://github.com/okproof) (owns the repository). Both are the same person, so a
-review from one account is not an independent second review. Independent reviews
-from other people are welcome and are what the project is looking for.
+okproof is maintained by Rudra Kumar Pandey
+([@hexrkp](https://github.com/hexrkp), [@okproof](https://github.com/okproof)).
+Approvals from the maintainer's own accounts are not an independent review.
+Independent reviews from other people are welcome and are what the project is
+looking for.
 
 ## Reviews and decisions
 

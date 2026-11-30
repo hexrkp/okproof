@@ -2,15 +2,13 @@
 
 ## Who maintains okproof
 
-okproof is maintained by one person, Rudra Kumar Pandey, who uses two GitHub
-accounts:
+okproof is maintained by Rudra Kumar Pandey:
 
-- [@hexrkp](https://github.com/hexrkp): primary account, formerly `rudr19`.
-- [@okproof](https://github.com/okproof): his own second account, and the owner of the repository.
+- [@hexrkp](https://github.com/hexrkp)
+- [@okproof](https://github.com/okproof), the owner of the repository.
 
-**Both accounts are the same person.** A review, approval or merge from one of
-them is not an independent second review, and nothing here should be read as
-one. The project has no independent reviewer today. Independent reviewers are
+**A review, approval or merge by the maintainer's own accounts is not an
+independent second review**, and nothing here should be read as one. The project has no independent reviewer today. Independent reviewers are
 wanted: see [reviewers-wanted.md](reviewers-wanted.md).
 
 ## What review exists today
@@ -20,7 +18,7 @@ wanted: see [reviewers-wanted.md](reviewers-wanted.md).
 | Pull request required to change `main` | Yes (ruleset "Protect main") |
 | Required status checks | Yes: test matrix, CodeQL analysis, DCO sign-off, dependency review, Action self-test (see `scripts/apply-rulesets.ps1` for the exact names) |
 | Approving reviews required | 1. GitHub does not let an author approve their own pull request, so a change by one account is approved by the other. |
-| Code-owner review required | Yes. Both accounts are code owners, so each can approve the other's pull requests. |
+| Code-owner review required | Yes. Both maintainer accounts are code owners, so each can approve the other's pull requests. |
 | Stale approvals dismissed on new pushes | Yes |
 | Review conversations must be resolved | Yes |
 | Force push and branch deletion | Blocked |
@@ -29,8 +27,8 @@ wanted: see [reviewers-wanted.md](reviewers-wanted.md).
 | `.okproof/`, `.github/`, `action.yml` owned in CODEOWNERS | Yes, by `@okproof` and `@hexrkp` ([CODEOWNERS](../.github/CODEOWNERS)) |
 
 So every change needs passing checks and an approval before it merges. Both
-accounts are the same person, so this is a separation of roles and a record of
-the review, not an independent review. The repository administrator can still
+are the maintainer's own accounts, so this is a separation of roles and a record
+of the review, not an independent review. The repository administrator can still
 merge through a pull request without the approval (the ruleset bypass), and
 GitHub does not allow a second administrator on a repository owned by a
 personal account. Outside contributions are reviewed by the maintainer, which is
@@ -45,7 +43,7 @@ When someone other than the maintainer agrees to review regularly:
    once the repository is owned by an organization with two administrators.
 3. Update this page and the OpenSSF Best Practices answers.
 
-Until then the documents say what is true: one person with two accounts,
+Until then the documents say what is true: one maintainer,
 automated gates, an approval before merge, and independent reviewers wanted.
 
 ## Decisions

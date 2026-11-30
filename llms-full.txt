@@ -1683,15 +1683,13 @@ Source file: docs/maintainers.md
 
 ## Who maintains okproof
 
-okproof is maintained by one person, Rudra Kumar Pandey, who uses two GitHub
-accounts:
+okproof is maintained by Rudra Kumar Pandey:
 
-- [@hexrkp](https://github.com/hexrkp): primary account, formerly `rudr19`.
-- [@okproof](https://github.com/okproof): his own second account, and the owner of the repository.
+- [@hexrkp](https://github.com/hexrkp)
+- [@okproof](https://github.com/okproof), the owner of the repository.
 
-**Both accounts are the same person.** A review, approval or merge from one of
-them is not an independent second review, and nothing here should be read as
-one. The project has no independent reviewer today. Independent reviewers are
+**A review, approval or merge by the maintainer's own accounts is not an
+independent second review**, and nothing here should be read as one. The project has no independent reviewer today. Independent reviewers are
 wanted: see [reviewers-wanted.md](reviewers-wanted.md).
 
 ## What review exists today
@@ -1700,30 +1698,34 @@ wanted: see [reviewers-wanted.md](reviewers-wanted.md).
 | --- | --- |
 | Pull request required to change `main` | Yes (ruleset "Protect main") |
 | Required status checks | Yes: test matrix, CodeQL analysis, DCO sign-off, dependency review, Action self-test (see `scripts/apply-rulesets.ps1` for the exact names) |
-| Approving reviews required | 0. With a single maintainer, GitHub does not let the author approve their own pull request, so requiring 1 would block every change. |
-| Code-owner review required | No, for the same reason |
+| Approving reviews required | 1. GitHub does not let an author approve their own pull request, so a change by one account is approved by the other. |
+| Code-owner review required | Yes. Both maintainer accounts are code owners, so each can approve the other's pull requests. |
 | Stale approvals dismissed on new pushes | Yes |
 | Review conversations must be resolved | Yes |
 | Force push and branch deletion | Blocked |
 | Linear history | Required |
+| Signed commits on `main` | Required. GitHub signs squash merges made through the pull request page, so no one needs a local signing key to merge. |
 | `.okproof/`, `.github/`, `action.yml` owned in CODEOWNERS | Yes, by `@okproof` and `@hexrkp` ([CODEOWNERS](../.github/CODEOWNERS)) |
 
-So changes are gated by automated checks, and the maintainer reads every change,
-but a change by the maintainer is reviewed by the maintainer. Outside
-contributions are reviewed by the maintainer, which is a real second pair of
-eyes on the contribution but not on the maintainer's own code.
+So every change needs passing checks and an approval before it merges. Both
+are the maintainer's own accounts, so this is a separation of roles and a record
+of the review, not an independent review. The repository administrator can still
+merge through a pull request without the approval (the ruleset bypass), and
+GitHub does not allow a second administrator on a repository owned by a
+personal account. Outside contributions are reviewed by the maintainer, which is
+a real second pair of eyes on the contribution but not on the maintainer's own code.
 
 ## What changes when a second reviewer exists
 
 When someone other than the maintainer agrees to review regularly:
 
 1. Add them to `.github/CODEOWNERS` for `/.okproof/`, `/.github/` and `/action.yml`.
-2. Run `scripts/apply-rulesets.ps1 -RequiredApprovingReviewCount 1 -RequireCodeOwnerReview`
-   (add `-NoBypass` once there are two admins).
+2. Keep `-RequiredApprovingReviewCount 1 -RequireCodeOwnerReview` on, and add `-NoBypass`
+   once the repository is owned by an organization with two administrators.
 3. Update this page and the OpenSSF Best Practices answers.
 
-Until then the documents say what is true: one maintainer, automated gates,
-independent reviewers wanted.
+Until then the documents say what is true: one maintainer,
+automated gates, an approval before merge, and independent reviewers wanted.
 
 ## Decisions
 
@@ -2054,7 +2056,7 @@ Settings, General, Social preview, Edit, Upload an image. To regenerate it, see
 Run `scripts/apply-rulesets.ps1 -DryRun` and read the output, then without `-DryRun`. It updates the existing
 "Protect main" ruleset (it already requires a PR, the checks, resolved conversations, linear history and blocks
 force-push and deletion) so that it also requires the dependency-review and Action self-test checks, and makes
-the review count and code-owner review parameters. Default approvals are 0 because there is one maintainer;
+the review count and code-owner review parameters. Default approvals are 1, approved by the other CODEOWNERS account;
 see [maintainers.md](maintainers.md).
 
 ## Starter issues
@@ -2172,7 +2174,7 @@ Source file: docs/reviewers-wanted.md
 
 # Reviewers wanted
 
-okproof has one maintainer, and he uses two GitHub accounts, so no change to the project has ever had an
+okproof has one maintainer, so no change to the project has ever had an
 independent review (see [maintainers.md](maintainers.md)). That is a real weakness for a tool whose job is to
 distrust claims. If you can spare a few hours, an independent review is the most useful contribution you can make.
 
@@ -2205,7 +2207,7 @@ Copy this into your review.
 - [ ] No new runtime dependency, no `RegExp` built from input, no secrets or tokens in code, tests or logs.
 - [ ] Docs and the "Unreleased" changelog entry match what the code does, with nothing described as shipped that is not.
 - [ ] I could not find a way for an author (human or agent) to make this pass without doing the work, or I describe how.
-- [ ] I am not the author, and I am not the same person as the author (a second account does not count).
+- [ ] I am not the author, and I am not the maintainer or another account of the maintainer.
 
 ## What you get
 

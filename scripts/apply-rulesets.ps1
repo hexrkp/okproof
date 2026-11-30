@@ -36,7 +36,7 @@
 .PARAMETER RequiredApprovingReviewCount
   Approvals needed before merging. Default 1: GitHub does not let an author approve their own
   pull request, so the second CODEOWNERS account approves (see docs/maintainers.md). Use 0 only if
-  there is no second account that can review.
+  there is no second CODEOWNERS account that can review.
 
 .PARAMETER RequireCodeOwnerReview
   Require an approving review from a code owner (.github/CODEOWNERS). On by default; both
