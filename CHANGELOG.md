@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
 ### Added
 
 - Several results files: `--results` takes repeated values and globs for `ingest` and `gate`; outcomes merge (file, classname, suite, name), the worst status and lowest assertion count win across files; ledgers record `results: [{path, sha256}]` and `run: {id, sha, timestamp}`.
@@ -16,43 +18,10 @@ All notable changes are listed here. The format follows
 - `--json` for `check`, `gate` and `lint`; `okproof explain <id>`; `okproof suggest` and the `okproof_suggest` MCP tool. See docs/json-output.md.
 - Ingest and gate warn about tests that claim a criterion no proof file lists.
 - README guides for runners and languages, and the Cypress per-spec `[hash]` recipe.
-
-### Changed
-
-- A criterion whose tests passed only on retry is now `flaky` instead of `failed` (still not met).
-- The job summary is written even when the pull request comment is off. Comments are cut at a table row with a "N more criteria" footer, and evidence links to the CI run.
-- `buildLedger` indexes outcomes by claimed id: linear instead of criteria times outcomes.
-### Security
-
-- Replay is origin-locked: a replayed `goto` to another origin is refused, `--replay-only` with credentials needs `--url` and refuses a repro recorded against another origin, and `--header` values are added to same-origin requests only (Fetch interception) instead of every request.
-- A marked PR comment is adopted only when the token's own identity wrote it, so another user's lookalike comment cannot silence okproof.
-- MCP: `okproof_add_criterion` validates before writing (and allows 20 adds per session); paths are resolved through symlinks; input lines over 1 MB are dropped; criterion and test text in tool output is shown as quoted data.
-- On Linux as root, Chrome's `--no-sandbox` now prints a warning.
-
-### Added
-
 - `okproof gate --replays <file>` / `--require-replays`, and `verify --replay-only --json [file]`: a committed `repro/*.json` needs a passing replay from the same job; the Action has a `replays` input.
 - `okproof_status` takes `results` (rebuild in memory) and shows run identity; it refuses "Done" when the ledger predates HEAD. Ledgers record `run: { commit, run_id, at }`.
 - `okproof verify --dry-run`, `--read-only` (default when `CI=true`) / `--allow-destructive`, `--confirm 2of3`, `--concurrency`, `--check-links`.
 - `ingest --require-issues` and `OKPROOF_REQUIRE_ISSUES`.
-
-### Fixed
-
-- One gate verdict everywhere: the PR comment, the Action `proven` output and MCP status apply the same linked-issue and file-name checks as `okproof gate` (`evaluateGate` options `requireIssues`, `checkNames`).
-- Lint results are matched to runner outcomes by full test title (and file when known), not substring, so a weak `login` test no longer marks `login works` weak.
-- The assertion heuristic counts call forms only, so a variable named `assertions` is not an assertion.
-- The Node 22 requirement of the browser driver and verifier is reported clearly on Node 20.
-### Docs and community
-
-- Launch kit in `docs/launch/` (post, Show HN and Reddit variants, thread, 90-second demo script), all describing only what 0.3.0 ships.
-- README: animated terminal of the real demo output (`docs/assets/demo.svg`) and an OpenSSF Best Practices badge placeholder (commented out until the project is registered). `scripts/make-assets.mjs` regenerates it and the 1280x640 social preview with okproof's own driver; see `docs/assets/README.md`. The roadmap no longer lists the revert check as unbuilt (it shipped in 0.3.0).
-- `docs/bestpractices-answers.md`: draft OpenSSF Best Practices (passing) answers, with the maintainer-only items marked.
-- `scripts/apply-rulesets.ps1`: maintainer script to apply the `main` ruleset (required checks, review count and code-owner review as parameters, `-DryRun`). `docs/maintainers.md` states the review policy, including that both maintainer accounts are one person.
-- CODEOWNERS names `.okproof/`, `.github/`, `action.yml` and release files explicitly.
-- `docs/good-first-issues.md` (six starter issues) and `scripts/create-issues.ps1` to file them; `docs/reviewers-wanted.md`; `SUPPORT.md`; `docs/repo-settings.md` (topics and the `gh repo edit` command); `docs/adoption.md` (pilot guide and tracker).
-- The feature request template now asks for acceptance criteria.
-- Docs site, CITATION.cff, llms.txt, discoverability kit: a GitHub Pages site built from the docs by `scripts/build-site.mjs` (no dependencies; `.github/workflows/pages.yml`), `CITATION.cff`, `llms.txt` and `llms-full.txt` (`npm run llms`), more accurate npm `keywords` and `homepage`, a clearer skill description, and maintainer checklists in `docs/discoverability/`.
-- MCP Registry listing: `mcpName` in package.json, `server.json` at the repository root, `scripts/check-server-json.mjs` (run by the tests and `npm run smoke`), an optional `mcp-registry` release job (off unless the repository variable `MCP_REGISTRY` is `true`), and docs/mcp-registry.md and docs/mcp-directories.md. `server.json` is not shipped in the npm tarball.
 - `editors/vscode/`: a small VS Code extension (diagnostics for malformed and unknown `[okproof:id]` tags, CodeLens with claiming-test counts on criterion lines, go to definition from a tag). A separate package, not part of the npm tarball; its logic is tested from the root.
 - `okproof revert-check --mutate [--max-mutants n] [--allow-survivors]`: deterministic mutation of the lines a PR changed, one test run per mutant in a temporary worktree. Criteria with surviving mutants are `weakly-covered` and fail the gate unless allowed. Writes `.okproof/mutate-<issue>.json`. See docs/mutation-and-revert-check.md.
 - Optional tag text hash `[okproof:142.3#a1b2]` and `okproof tag-hash <id>`: the gate and `okproof lint` report a hashed tag whose criterion text changed. Tags without a hash are unchanged.
@@ -65,6 +34,45 @@ All notable changes are listed here. The format follows
 - `okproof verify-findings <file>` and the MCP tool `okproof_verify_findings`: check review findings against the code (confirmed, fixed, false-positive-suspect, outside-scope, unverified) with no model. See `docs/review-findings.md`.
 - `okproof brief-check <brief.md> [dir]` and the Action input `brief`: compare a product brief's must/never/always/shall rules with the proof files.
 - JSON schemas under `docs/schemas/`.
+- Attested runtime: the Action installs the exact published `okproof` version of its own `package.json` from npm and checks it with `npm audit signatures` (input `runtime: published`, the default; `source` builds from the action folder for a ref that is not a release). `okproof init` pins the Action to a full commit sha.
+- Signed ledgers: the Action input `attest` signs the ledgers with a Sigstore attestation (GitHub OIDC); `okproof attestation verify <ledger.json> --repo owner/name` checks one. `upload-ledgers` and `artifact-name` upload the ledgers and a static report as a workflow artifact.
+- `okproof report [--out file.html] <ledger.json|dir>...`: one static HTML report from ledger files, with history when several are given.
+- Issue provenance: `okproof sync` records a digest of the issue and of the proof file in one comment line, so the gate can say whether the issue or the proof file changed since the last sync.
+- MCP Registry listing: `mcpName` in package.json, `server.json` at the repository root, `scripts/check-server-json.mjs` (run by the tests and `npm run smoke`), an optional `mcp-registry` release job (off unless the repository variable `MCP_REGISTRY` is `true`), and docs/mcp-registry.md and docs/mcp-directories.md. `server.json` is not shipped in the npm tarball.
+
+### Changed
+
+- A criterion whose tests passed only on retry is now `flaky` instead of `failed` (still not met).
+- The job summary is written even when the pull request comment is off. Comments are cut at a table row with a "N more criteria" footer, and evidence links to the CI run.
+- `buildLedger` indexes outcomes by claimed id: linear instead of criteria times outcomes.
+- One run identity in every ledger: `run` carries both `commit`/`run_id`/`at` and `sha`/`id`/`timestamp` (same values); readers accept either set.
+- A re-run on the same commit updates the existing `okproof` check run (found by name and head sha) and sends only annotations it does not already show, instead of creating a second run.
+- Proof headings and checkbox items are scanned with plain string code instead of regular expressions that backtrack polynomially on long runs of white space (CodeQL `js/polynomial-redos`); accepted input is unchanged.
+
+### Security
+
+- Replay is origin-locked: a replayed `goto` to another origin is refused, `--replay-only` with credentials needs `--url` and refuses a repro recorded against another origin, and `--header` values are added to same-origin requests only (Fetch interception) instead of every request.
+- A marked PR comment is adopted only when the token's own identity wrote it, so another user's lookalike comment cannot silence okproof.
+- MCP: `okproof_add_criterion` validates before writing (and allows 20 adds per session); paths are resolved through symlinks; input lines over 1 MB are dropped; criterion and test text in tool output is shown as quoted data.
+- On Linux as root, Chrome's `--no-sandbox` now prints a warning.
+
+### Fixed
+
+- One gate verdict everywhere: the PR comment, the Action `proven` output and MCP status apply the same linked-issue and file-name checks as `okproof gate` (`evaluateGate` options `requireIssues`, `checkNames`).
+- Lint results are matched to runner outcomes by full test title (and file when known), not substring, so a weak `login` test no longer marks `login works` weak.
+- The assertion heuristic counts call forms only, so a variable named `assertions` is not an assertion.
+- The Node 22 requirement of the browser driver and verifier is reported clearly on Node 20.
+
+### Docs and community
+
+- Launch kit in `docs/launch/` (post, Show HN and Reddit variants, thread, 90-second demo script), all describing only what 0.4.0 ships.
+- README: animated terminal of the real demo output (`docs/assets/demo.svg`) and the OpenSSF Best Practices badge. `scripts/make-assets.mjs` regenerates it and the 1280x640 social preview with okproof's own driver; see `docs/assets/README.md`. The roadmap no longer lists the revert check as unbuilt (it shipped in 0.3.0).
+- `docs/bestpractices-answers.md`: draft OpenSSF Best Practices (passing) answers, with the maintainer-only items marked.
+- `scripts/apply-rulesets.ps1`: maintainer script to apply the `main` ruleset (required checks, review count and code-owner review as parameters, `-DryRun`). `docs/maintainers.md` states the review policy, including that both maintainer accounts are one person.
+- CODEOWNERS names `.okproof/`, `.github/`, `action.yml` and release files explicitly.
+- `docs/good-first-issues.md` (six starter issues) and `scripts/create-issues.ps1` to file them; `docs/reviewers-wanted.md`; `SUPPORT.md`; `docs/repo-settings.md` (topics and the `gh repo edit` command); `docs/adoption.md` (pilot guide and tracker).
+- The feature request template now asks for acceptance criteria.
+- Docs site, CITATION.cff, llms.txt, discoverability kit: a GitHub Pages site built from the docs by `scripts/build-site.mjs` (no dependencies; `.github/workflows/pages.yml`), `CITATION.cff`, `llms.txt` and `llms-full.txt` (`npm run llms`), more accurate npm `keywords` and `homepage`, a clearer skill description, and maintainer checklists in `docs/discoverability/`.
 
 ## [0.3.0] - 2026-11-25
 

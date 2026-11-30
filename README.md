@@ -11,9 +11,7 @@
 [![npm downloads total](https://img.shields.io/npm/dt/okproof)](https://npm-stat.com/charts.html?package=okproof)
 [![GitHub release downloads](https://img.shields.io/github/downloads/rudr19/okproof/total)](https://github.com/rudr19/okproof/releases)
 [![GitHub stars](https://img.shields.io/github/stars/rudr19/okproof?style=social)](https://github.com/rudr19/okproof)
-<!-- Uncomment once the project is registered at https://www.bestpractices.dev (replace NNNN with the project id):
-[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/NNNN/badge)](https://www.bestpractices.dev/projects/NNNN)
--->
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17307/badge)](https://www.bestpractices.dev/projects/17307)
 
 ![okproof demo: an agent says done 5/5, okproof reports 3 met, 1 failed, 1 untested](docs/assets/demo.svg)
 
@@ -69,7 +67,7 @@ okproof is an auditor that tries to **disprove** "done", not to confirm it.
 1. **The criterion is the unit, not the test.** Verdicts are per acceptance criterion.
 2. **Silence counts against you.** Untested, flaky, assertion-less or untagged tests are not met.
 3. **The auditor is never the author.** An independent verifier attacks; only model-free replay-confirmed bugs count.
-4. **Graded evidence, not pass/fail.** Planned Evidence Levels: E0 claimed, E1 tagged test passed, E2 real relevant assertion, E3 survived adversarial attack (partly shipped), E4 verified in CI from the base branch (shipped; see Evidence levels). An optional Sigstore attestation of the ledgers is separate: see [Signed ledgers](#signed-ledgers).
+4. **Graded evidence, not pass/fail.** Evidence levels: E0 claimed, E1 tagged test passed, E2 real relevant assertion, E3 survived adversarial attack, E4 verified in CI from the base branch (all shipped; see Evidence levels). An optional Sigstore attestation of the ledgers is separate: see [Signed ledgers](#signed-ledgers).
 5. **Neutral across vendors.** It audits runs from any agent or runner through open JUnit and CTRF formats.
 
 ## Works with
@@ -704,7 +702,7 @@ re-pointed by anyone who can push tags. A full commit SHA cannot. Pin the Action
 the way you pin your other third-party actions:
 
 ```yaml
-      - uses: rudr19/okproof@<full 40-character commit sha> # v0.3.0
+      - uses: rudr19/okproof@<full 40-character commit sha> # v0.4.0
 ```
 
 `okproof init --workflow` does this for you in a published release (the release
@@ -736,7 +734,7 @@ Set `attest: true` and give the job `id-token: write` and `attestations: write`:
       id-token: write
       attestations: write
     steps:
-      - uses: rudr19/okproof@<full commit sha> # v0.3.0
+      - uses: rudr19/okproof@<full commit sha> # v0.4.0
         with:
           results: junit.xml
           attest: true
@@ -994,7 +992,7 @@ Cursor and Codex can check the definition of done before they claim a task is
 finished. For Claude Code, add this to `.mcp.json`:
 
 ```json
-{ "mcpServers": { "okproof": { "command": "npx", "args": ["-y", "okproof@0.3.0", "mcp"] } } }
+{ "mcpServers": { "okproof": { "command": "npx", "args": ["-y", "okproof@0.4.0", "mcp"] } } }
 ```
 
 Tools (all take an optional `dir`, default `.okproof`, which must stay inside the
@@ -1005,6 +1003,8 @@ working directory):
 - `okproof_ingest_junit` builds ledgers from a JUnit XML report.
 - `okproof_lint` finds tagged tests with no assertion or only trivial ones, tests that never mention their criterion ("possibly unrelated"; `okproof_lint` itself only warns, `strictRelevance` makes it fail), dangling tags and untested criteria. `okproof_status` reports criteria whose tests passed without asserting as unproven and names the tests.
 - `okproof_add_criterion` appends a criterion. Through this server agents can add criteria but not remove or edit them; that limit covers the MCP tools only, not direct file edits (see CODEOWNERS below).
+- `okproof_suggest` ranks existing untagged tests for each untested criterion (advisory; a similar name is not proof).
+- `okproof_verify_findings` checks review findings against the code with no model: confirmed, fixed, false-positive-suspect, outside-scope or unverified.
 
 `skills/okproof/SKILL.md` is a Claude Code skill that tells agents to follow this
 loop. `okproof init --agents` copies it to `.claude/skills/okproof/SKILL.md`.
@@ -1021,8 +1021,8 @@ This repo checks work against acceptance criteria in `.okproof/<issue>.md`.
 1. Read `.okproof/<issue>.md` before you start. Each criterion has an id such as `142.1`.
 2. Tag every test that covers a criterion with `[okproof:<id>]` in its title, for example
    `test('member can upgrade [okproof:142.1]', ...)`.
-3. Run the tests, then `npx okproof@0.3.0 ingest <results>` (JUnit XML or CTRF JSON) and
-   `npx okproof@0.3.0 gate` (or call the MCP tool `okproof_status`). Keep working until it says proven.
+3. Run the tests, then `npx okproof@0.4.0 ingest <results>` (JUnit XML or CTRF JSON) and
+   `npx okproof@0.4.0 gate` (or call the MCP tool `okproof_status`). Keep working until it says proven.
 4. Never edit or remove existing criteria without telling the user exactly what you changed and why.
 5. Add a real assertion to every tagged test. Untested, flaky and assertion-less tests never count.
 ```
@@ -1042,7 +1042,7 @@ API.
 **Roadmap.** Ordered by priority; dates are intentions, not promises. Open an
 issue to argue for a change.
 
-- Next: more runner coverage and flaky detection in JUnit.
+- Next: more runner coverage.
 - Later, **not built yet**: "Harden" (commit passing verifier runs as tests
   linked to criteria), a **hosted proof page** with history, and Firefox and
   WebKit in the driver.

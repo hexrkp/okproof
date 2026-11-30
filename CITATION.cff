@@ -19,8 +19,8 @@ repository-code: "https://github.com/rudr19/okproof"
 url: "https://rudr19.github.io/okproof/"
 repository-artifact: "https://www.npmjs.com/package/okproof"
 license: Apache-2.0
-version: 0.3.0
-date-released: 2026-11-25
+version: 0.4.0
+date-released: 2026-11-29
 keywords:
   - acceptance criteria
   - definition of done

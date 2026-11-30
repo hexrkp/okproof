@@ -44,7 +44,7 @@ Concretely:
 
 It works with Playwright Test directly and with any runner that writes JUnit XML or CTRF JSON: Jest, Vitest, pytest, Cypress, Go and others. It has no runtime dependencies.
 
-### What is real today (0.3.0)
+### What is real today (0.4.0)
 
 - Proof files, ledger, merge gate, PR comment, Playwright reporter, JUnit and CTRF ingest.
 - A static lint for weak and unrelated tests (a heuristic: it catches the common empty and trivial assertions, not every trick).
@@ -54,13 +54,13 @@ It works with Playwright Test directly and with any runner that writes JUnit XML
 
 ### Not built yet (roadmap)
 
-Signed ledgers, a hosted proof page, harvesting passing verifier runs into committed tests, Firefox and WebKit in the driver.
+A hosted proof page, harvesting passing verifier runs into committed tests, Firefox and WebKit in the driver.
 
 ### Honest limits
 
 - In the demo both the agent and the verifier are scripted. It shows how okproof treats a claim, not how well any model finds bugs.
 - The verifier's Anthropic adapter is tested against a fake client only, not the live API.
-- okproof does not judge whether a test is a *good* test. Ledgers are not signed. Someone with write access can still edit the criteria; CODEOWNERS and required review are the real control, and `okproof doctor` checks for them.
+- okproof does not judge whether a test is a *good* test. Ledgers are signed only if you turn on the Action's `attest` option. Someone with write access can still edit the criteria; CODEOWNERS and required review are the real control, and `okproof doctor` checks for them.
 
 ### Try it (30 seconds)
 
