@@ -11,6 +11,15 @@ Source file: README.md
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
     <img src="docs/assets/logo-light.svg" alt="okproof" width="300">
   </picture>
+  <br><br>
+  <b>An auditor that tries to disprove "done".</b><br>
+  Every acceptance criterion is proven by a passing test, or reported as unproven.<br><br>
+  <a href="https://okproof.github.io/okproof/">Docs</a> ·
+  <a href="#quick-start-30-seconds">Quick start</a> ·
+  <a href="WHY.md">Why</a> ·
+  <a href="https://github.com/okproof/okproof/discussions">Discussions</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a> ·
+  <a href="SECURITY.md">Security</a>
 </p>
 
 # okproof

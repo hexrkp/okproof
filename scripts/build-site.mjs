@@ -309,7 +309,7 @@ export function withoutHtmlHeader(md) {
     }
   }
   if (start < 0) return md;
-  for (let j = start; j < lines.length && j < start + 12; j++) {
+  for (let j = start; j < lines.length && j < start + 24; j++) {
     if (lines[j].includes('</p>')) return [...lines.slice(0, start), ...lines.slice(j + 1)].join('\n');
   }
   return md;
