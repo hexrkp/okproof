@@ -33,3 +33,16 @@ test('JUnit: a testcase with both <skipped> and <failure> is failed, not skipped
   assert.equal(out.find((o) => o.title.includes('1.1'))!.status, 'failed');
   assert.equal(out.find((o) => o.title.includes('1.2'))!.status, 'skipped');
 });
+
+import { loadResults } from '../src/results-merge.js';
+
+test('results: Playwright-style JUnit gets a warning that retries are invisible; plain JUnit does not', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'okproof-pw-'));
+  await writeFile(join(dir, 'pw.xml'), '<testsuites><testsuite name="a" tests="1"><testcase name="t [okproof:1.1]"><system-out>[[ATTACHMENT|trace.zip]]</system-out></testcase></testsuite></testsuites>');
+  await writeFile(join(dir, 'plain.xml'), '<testsuites><testsuite name="a" tests="1"><testcase name="t [okproof:1.1]"/></testsuite></testsuites>');
+  const pw = await loadResults(['pw.xml'], { cwd: dir });
+  assert.equal(pw.warnings.length, 1);
+  assert.match(pw.warnings[0]!, /Playwright's JUnit output/);
+  assert.match(pw.warnings[0]!, /okproof reporter or CTRF/);
+  assert.deepEqual((await loadResults(['plain.xml'], { cwd: dir })).warnings, []);
+});

@@ -60,6 +60,8 @@ export interface LoadedResults {
   digest: string;
   /** What each file says about itself (build identity, truncation); a file that cannot be inspected is left out. */
   metas: ResultsMeta[];
+  /** Things worth telling the user about the files themselves, one line each. */
+  warnings: string[];
 }
 
 const hasGlob = (s: string): boolean => s.includes('*') || s.includes('?');
@@ -165,6 +167,11 @@ export function mergeOutcomes(parts: TestOutcome[][]): TestOutcome[] {
 }
 
 /** Reads, parses and merges every file the specs name. */
+/** Playwright's JUnit reporter writes [[ATTACHMENT|path]] markers into system-out, which other runners do not. */
+function looksLikePlaywrightJUnit(text: string): boolean {
+  return text.includes('[[ATTACHMENT|') && text.includes('<testsuite');
+}
+
 export async function loadResults(specs: string[], opts: { format?: string; cwd?: string } = {}): Promise<LoadedResults> {
   const cwd = opts.cwd ?? process.cwd();
   const paths = await expandResults(specs, cwd);
@@ -172,9 +179,13 @@ export async function loadResults(specs: string[], opts: { format?: string; cwd?
   const parts: TestOutcome[][] = [];
   const metas: ResultsMeta[] = [];
   const files: ResultsFileRecord[] = [];
+  const warnings: string[] = [];
   let total = 0;
   for (const p of paths) {
     const text = await readResultsFile(p);
+    if (looksLikePlaywrightJUnit(text)) {
+      warnings.push(`okproof: ${slashes(relative(cwd, p))} looks like Playwright's JUnit output, which shows a test that passed on retry as a plain pass, so a flaky test cannot be detected from it. Use the okproof reporter or CTRF for Playwright to get the flaky verdict.`);
+    }
     total += text.length;
     if (total > MAX_TOTAL_RESULT_BYTES) throw new Error(`Test results across all files are larger than ${MAX_TOTAL_RESULT_BYTES / (1024 * 1024)} MB.`);
     parts.push(parseResults(text, p, opts.format));
@@ -187,7 +198,7 @@ export async function loadResults(specs: string[], opts: { format?: string; cwd?
     files.push({ path: rel, sha256: sha256Hex(text) });
   }
   const digest = files.length === 1 ? files[0]!.sha256 : sha256Hex(files.map((f) => `${f.path}:${f.sha256}`).join('\n'));
-  return { outcomes: parts.length === 1 ? parts[0]! : mergeOutcomes(parts), files, digest, metas };
+  return { outcomes: parts.length === 1 ? parts[0]! : mergeOutcomes(parts), files, digest, metas, warnings };
 }
 
 /** Where this run came from. Values are read from the environment as given; they are only ever recorded, never used to build a URL. */

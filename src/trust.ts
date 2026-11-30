@@ -65,6 +65,7 @@ export interface FromResultsOptions {
  */
 export async function ledgersFromResults(dir: string, results: string | string[], opts: FromResultsOptions = {}): Promise<Ledger[]> {
   const loaded = opts.loaded ?? (await loadResults(splitResultsSpec(Array.isArray(results) ? results : [results]), { format: opts.format }));
+  for (const w of loaded.warnings ?? []) opts.report?.(w);
   const prepared = await prepareOutcomes(loaded.outcomes, { dir, tagScope: opts.tagScope, lint: opts.lint, allowQuarantined: opts.allowQuarantined, report: opts.report });
   if (prepared.lint) opts.onLint?.(prepared.lint);
   if (!prepared.lintOk) throw new Error('okproof lint: a tagged test is possibly unrelated to its criterion, or claims too many criteria (--strict-relevance).');
