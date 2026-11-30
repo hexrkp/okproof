@@ -18,7 +18,9 @@ function functionalRequirement(text: string): SpecCriterion | undefined {
   while (i < text.length && i < 40 && ((text[i]! >= '0' && text[i]! <= '9') || (text[i]! >= 'a' && text[i]! <= 'z') || (text[i]! >= 'A' && text[i]! <= 'Z') || text[i] === '-')) i++;
   let id = text.slice(0, i);
   while (id.endsWith('-')) id = id.slice(0, -1);
-  const rest = text.slice(id.length).replace(/^[\s:\-\u2013\u2014]+/, '').trim();
+  let at = id.length;
+  while (at < text.length && ' \t:-–—'.includes(text[at]!)) at++;
+  const rest = text.slice(at).trim();
   const sid = idFrom(id, 'fr');
   return sid === undefined || id.length <= 3 || rest === '' ? undefined : { id: sid, text: `${id}: ${rest}` };
 }

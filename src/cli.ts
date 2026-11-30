@@ -52,7 +52,8 @@ import { startMcpServer } from './mcp/server.js';
 import { runCriteriaDiff } from './criteria-diff-cli.js';
 import { runReviewCommand } from './review-cli.js';
 import { tableCriteriaBody } from './issue-table.js';
-import { SPEC_FORMATS, specCriteriaBody } from './specs/index.js';
+import { SPEC_FORMATS, specCriteria, specCriteriaBody } from './specs/index.js';
+import { norm as specNorm } from './specs/common.js';
 import { lintTests } from './lint.js';
 import { runInit, RUNNERS, type Runner } from './init.js';
 import { runDiffCommand, runRevertCommand } from './techcli.js';
@@ -395,15 +396,38 @@ async function runSync(): Promise<number> {
       return 2;
     }
   }
+  const idNotes: string[] = [];
   if (from !== undefined) {
     try {
+      const list = specCriteria(body, from);
       body = specCriteriaBody(body, from);
+      // sync keeps the id a proof file already has for a criterion with the same text. Say so when the spec now implies another.
+      let have: Map<string, string> | undefined;
+      try {
+        have = new Map(parseProof(await readFile(join(dir, `${issue}.md`), 'utf8')).criteria.flatMap((c) => (c.stableId ? [[specNorm(c.text), c.stableId] as [string, string]] : [])));
+      } catch {
+        /* no proof file yet, or one that will simply be rewritten */
+      }
+      for (const c of list) {
+        const kept = have?.get(c.text);
+        if (kept !== undefined && kept !== c.id) idNotes.push(`warning: the proof file keeps id "${kept}" for "${c.text.slice(0, 60)}", but the spec now implies "${c.id}". Tests keep using "${kept}". To adopt the spec's ids, delete ${join(dir, `${issue}.md`)}, run okproof sync again and re-tag the tests.`);
+      }
     } catch (e) {
       console.error(`--from ${from}: ${(e as Error).message}`);
       return 2;
     }
   }
-  const result = await syncProofFile({ dir, issue, title, body, write: !check, issueUpdatedAt: updatedAt });
+  let result;
+  try {
+    result = await syncProofFile({ dir, issue, title, body, write: !check, issueUpdatedAt: updatedAt });
+  } catch (e) {
+    if (from !== undefined && /duplicate criterion id/.test((e as Error).message)) {
+      console.error(`--from ${from}: ${(e as Error).message} The spec's ids shifted (a criterion was inserted or renumbered) while the proof file keeps the ids it already had. Delete ${join(dir, `${issue}.md`)}, run okproof sync again and re-tag the tests.`);
+      return 2;
+    }
+    throw e;
+  }
+  for (const n of idNotes) console.error(n);
   const { lines, warnings } = describeSync(issue, result, !check);
   for (const l of lines) console.log(l);
   for (const w of warnings) console.error(w);

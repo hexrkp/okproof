@@ -19,7 +19,17 @@ const isSpace = (ch: string | undefined): boolean => ch === ' ' || ch === '\t';
 
 /** Collapses every whitespace run to one space and trims. */
 export function norm(s: string): string {
-  return s.split(/\s+/).filter((t) => t !== '').join(' ');
+  let out = '';
+  let gap = false;
+  for (const ch of s) {
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v' || ch === ' ') gap = out !== '';
+    else {
+      if (gap) out += ' ';
+      gap = false;
+      out += ch;
+    }
+  }
+  return out;
 }
 
 /** Removes the bold markers (`**`), which the spec formats put around keywords and ids. */

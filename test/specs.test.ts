@@ -342,3 +342,25 @@ test('fences close only with the same character and at least as many: a shorter 
 test('CRLF files give the same criteria as LF files', () => {
   for (const c of CASES) assert.deepEqual(c.parse(c.fixture.split('\n').join('\r\n')), c.expected);
 });
+
+test('positional spec ids: an inserted criterion gets a clear error, a deleted first one a warning', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'okproof-from-shift-'));
+  const env = cleanEnv({ OKPROOF_NO_COMMENT: '1' });
+  const run = (file: string, extra: string[] = []) => spawnSync(process.execPath, [cli, 'sync', '--issue', '5', '--from', 'ears', '--title', 'T', '--body-file', file, ...extra], { cwd: dir, encoding: 'utf8', env });
+  const head = '### Requirement 1\n';
+  const one = '1. WHEN a THEN the system SHALL one\n';
+  const two = '2. WHEN b THEN the system SHALL two\n';
+  await writeFile(join(dir, 'a.md'), head + one + two);
+  assert.equal(run('a.md').status, 0);
+  // an inserted criterion shifts the ids of the later ones
+  await writeFile(join(dir, 'b.md'), head + one + '2. WHEN new THEN the system SHALL be inserted\n3. WHEN b THEN the system SHALL two\n');
+  const inserted = run('b.md');
+  assert.equal(inserted.status, 2, inserted.stdout + inserted.stderr);
+  assert.match(inserted.stderr, /--from ears: .*duplicate criterion id "r1-2".*ids shifted.*Delete .*5\.md/);
+  // deleting the first leaves the kept criterion with its old id: sync says so
+  await writeFile(join(dir, 'c.md'), head + '1. WHEN b THEN the system SHALL two\n');
+  const deleted = run('c.md');
+  assert.equal(deleted.status, 0, deleted.stdout + deleted.stderr);
+  assert.match(deleted.stderr, /keeps id "r1-2".*now implies "r1-1"/);
+  assert.match(await readFile(join(dir, '.okproof', '5.md'), 'utf8'), /\{#r1-2\} WHEN b/);
+});
