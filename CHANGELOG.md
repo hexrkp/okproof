@@ -10,6 +10,10 @@ All notable changes are listed here. The format follows
 
 - `okproof matrix --results <file|glob>... [--dir d]... [--json] [--html <file>] [--report-only]`: a repository-wide view of every criterion in every proof folder, unmet ones first. Exits 1 when any criterion is not met.
 
+### Fixed
+
+- The release workflow's MCP registry job waits until npm shows the new version before it publishes. npm takes a few minutes to show an upload, and the registry checks npm, so publishing straight away failed with "version was not found" (it did on 0.4.0).
+
 ## [0.4.0] - 2026-11-29
 
 ### Security
