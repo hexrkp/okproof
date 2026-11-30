@@ -16,7 +16,7 @@ Publish only after `okproof@<version>` is on npm, because every launcher runs th
 each folder to match `package.json`. Each registry needs its own account and token, created by the maintainer; none
 of that is stored in this repository.
 
-- **PyPI:** `cd packaging/pypi && python -m build && twine check dist/* && twine upload dist/*`
+- **PyPI:** `cd packaging/pypi`, delete any old `dist`, `build` and `*.egg-info` folders, copy the repository's `LICENSE` next to `pyproject.toml`, then `python -m build && twine check dist/* && twine upload dist/*`. Uploading from a stale `dist` would publish old files, and a PyPI version can never be re-uploaded.
 - **crates.io:** `cd packaging/crates && cargo build --release && cargo publish`
 - **Docker:** `docker build -t okproof/okproof:<version> --build-arg OKPROOF_VERSION=<version> packaging/docker`,
   then `docker push okproof/okproof:<version>` (or tag it `ghcr.io/okproof/okproof:<version>`).

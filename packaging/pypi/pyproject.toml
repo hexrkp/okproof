@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,12 +7,12 @@ name = "okproof"
 version = "0.4.0"
 description = "Launcher for okproof, which checks a pull request against its issue's acceptance criteria, criterion by criterion. It runs the okproof npm package."
 readme = "README.md"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.8"
 authors = [{ name = "Rudra Kumar Pandey" }]
 keywords = ["testing", "acceptance-criteria", "pull-request", "ci", "playwright", "junit"]
 classifiers = [
-  "License :: OSI Approved :: Apache Software License",
   "Programming Language :: Python :: 3",
   "Topic :: Software Development :: Testing",
   "Environment :: Console",
