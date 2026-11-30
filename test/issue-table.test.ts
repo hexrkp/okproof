@@ -82,3 +82,13 @@ test('okproof sync --table writes a proof file with the case ids, and --check no
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /--table: No heading "Nope"/);
 });
+
+test('okproof sync --table --push is refused before anything is sent to GitHub', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'okproof-table-push-'));
+  const env = cleanEnv({ OKPROOF_NO_COMMENT: '1', GITHUB_REPOSITORY: 'okproof/okproof', GITHUB_TOKEN: 'x', GITHUB_API_URL: 'http://127.0.0.1:1' });
+  const r = spawnSync(process.execPath, [cli, 'sync', '--issue', '9', '--table', 'Test cases', '--push'], { cwd: dir, encoding: 'utf8', env });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /cannot be combined with --push/);
+  // no connection attempt: the unreachable API address would have produced a fetch error instead
+  assert.doesNotMatch(r.stderr, /ECONNREFUSED|fetch failed/i);
+});

@@ -311,6 +311,12 @@ async function runSync(): Promise<number> {
   }
   const issue = Number(raw.replace(/^#/, ''));
   const dir = rest[0] ?? '.okproof';
+  // Checked before anything reaches the network: --push patches the GitHub issue, so a combination that is
+  // going to be refused must be refused first.
+  if (push && (v.has('table') || v.has('id-col') || v.has('text-col'))) {
+    console.error(`--table builds criteria from a table, so it cannot be combined with --push. ${USAGE}`);
+    return 2;
+  }
   if (push && (check || v.has('body-file'))) {
     console.error(`--push writes to the GitHub issue, so it cannot be combined with --check or --body-file. ${USAGE}`);
     return 2;
@@ -368,10 +374,6 @@ async function runSync(): Promise<number> {
   }
   const tableHeading = v.get('table');
   if (tableHeading !== undefined || v.has('id-col') || v.has('text-col')) {
-    if (push) {
-      console.error(`--table builds criteria from a table, so it cannot be combined with --push. ${USAGE}`);
-      return 2;
-    }
     try {
       body = tableCriteriaBody(body, { heading: tableHeading === '' ? undefined : tableHeading, idCol: v.get('id-col') ?? 'ID', textCol: v.get('text-col') ?? 'Expected' });
     } catch (e) {
