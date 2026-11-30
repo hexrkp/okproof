@@ -1,6 +1,8 @@
 # What the gate trusts
 
-**The real control is CODEOWNERS plus required review.** okproof compares
+**The real control is CODEOWNERS plus required review.** (okproof now also compares the proof files with the base branch and fails the gate when
+a pull request weakens a criterion: `okproof gate --base`, on by default in the Action as `criteria-guard`. That catches the edit; it does not
+replace a person reading it.) okproof compares
 evidence with criteria, but it cannot stop someone with write access from
 editing the criteria, the workflow or the okproof settings, and it cannot make
 its own check required. Only repository settings can: a CODEOWNERS entry for

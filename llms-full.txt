@@ -636,6 +636,30 @@ unless `--allow-survivors`. Result: `.okproof/mutate-<issue>.json`. See
 [docs/mutation-and-revert-check.md](docs/mutation-and-revert-check.md), which also
 says how to use Stryker or PIT instead.
 
+## Reviewing a pull request
+
+okproof judges a pull request against the proof files in the pull request, so a change that removes a
+criterion, rewords it to be easier, lowers its evidence level, adds `pre`, drops `{verify}`, or moves a
+positional id would be judged against the weakened file. Three commands close that gap and give a reviewer
+something to read. None of them runs your tests.
+
+- **`okproof criteria-diff --base origin/main`** lists what the pull request did to each criterion and which
+  changes weaken the proof. It exits 1 on a weakening change, `--json` for scripts.
+- **`okproof gate --base origin/main`** adds the same check to the gate. A weakened criterion fails the gate
+  even when every remaining test passes. `--allow-criteria-change` is for a reviewer who has read the change.
+  The comparison is against the merge base (or the base ref itself in a shallow clone).
+- **`okproof review --results <junit.xml|ctrf.json> --base origin/main`** prints one table: each criterion, what
+  changed in it, its result and evidence level, the tests that claim it (file and line, and whether that test
+  file changed in this pull request) and any weak or quarantined tests. `--json` is available.
+
+In the Action this is on by default: `criteria-guard` fails the gate on a weakening change, and a reviewer
+approves one by adding the **`okproof-criteria-change`** label to the pull request; `reviewer-table` writes the table
+to the job summary. Both need the base branch (`base-ref`). More for reviewers: [docs/reviewing-prs.md](docs/reviewing-prs.md).
+
+An issue that keeps its cases in a table (ID, case, expected) works too:
+`okproof sync --issue 142 --table "Test cases" --id-col ID --text-col Expected` makes each row a criterion whose stable
+id is the case id, so a test tagged `[okproof:142.s1]` keeps pointing at case S1 whatever happens to the row order.
+
 ## Keep criteria in sync with the issue
 
 The GitHub issue is the source of truth. Instead of copying its checkboxes by hand:
@@ -1068,8 +1092,6 @@ API.
 issue to argue for a change.
 
 - Next: more runner coverage.
-- Next, **not built yet**: reviewer tools: a criteria-diff check against the base branch, a reviewer table
-  in the PR comment, and case tables as criteria (see [reviewing a pull request](docs/reviewing-prs.md)).
 - Later, **not built yet**: "Harden" (commit passing verifier runs as tests
   linked to criteria), a **hosted proof page** with history, and Firefox and
   WebKit in the driver.
@@ -2253,18 +2275,25 @@ tagged `[okproof:<id>]`. CI runs the tests. You then read, and run nothing:
   `pre`, or deleted it. Today you read the diff of `.okproof/` for this. Put `.okproof/` under CODEOWNERS
   so a change to it needs your approval (see [trust.md](trust.md)).
 
-## Not built yet
+## Criteria changes and the reviewer table
 
-These are roadmap, not features:
+- `npx okproof criteria-diff --base origin/main` lists every change to the criteria since the base and marks the ones that
+  weaken the proof (removed, reworded, level lowered, `pre` added, `{verify}` dropped, id moved).
+- `npx okproof review --results junit.xml --base origin/main` prints one table per pull request: criterion, what changed in it,
+  result and level, the tests that claim it (with file and line, and whether that file changed in this pull request), and flags.
+- In CI the Action runs both: `criteria-guard` fails the gate on a weakening change and `reviewer-table` writes the table to the job
+  summary. A weakening change is approved by adding the `okproof-criteria-change` label.
+- A change to `.okproof/` still deserves a human read. Put it under CODEOWNERS so the approval is recorded.
 
-- A **criteria-diff check** that lists removed, edited and lowered criteria against the base branch.
-- A **reviewer table** in the PR comment: criterion, the test that claims it (file and line), whether that
-  test changed in this pull request, and its result.
-- **Case tables as criteria**: building criteria from an issue's table of cases (ID, case, expected)
-  instead of checkboxes.
+## Criteria from a table of cases
 
-Today there is also no way to use okproof without an `.okproof/` folder in the repository, so a reviewer
-who cannot add files needs the author to add them first.
+If the issue keeps its cases as a table, `okproof sync --issue <n> --table "<heading>" --id-col ID --text-col Expected` turns each row
+into a criterion with the case id as its stable id.
+
+## Limits
+
+okproof still needs an `.okproof/` folder in the repository, so a reviewer who cannot add files needs the author to add them first. The
+guard compares proof files, not the meaning of a reworded criterion: it tells you a criterion changed and shows the old text.
 
 ---
 
@@ -2312,7 +2341,9 @@ Source file: docs/trust.md
 
 # What the gate trusts
 
-**The real control is CODEOWNERS plus required review.** okproof compares
+**The real control is CODEOWNERS plus required review.** (okproof now also compares the proof files with the base branch and fails the gate when
+a pull request weakens a criterion: `okproof gate --base`, on by default in the Action as `criteria-guard`. That catches the edit; it does not
+replace a person reading it.) okproof compares
 evidence with criteria, but it cannot stop someone with write access from
 editing the criteria, the workflow or the okproof settings, and it cannot make
 its own check required. Only repository settings can: a CODEOWNERS entry for

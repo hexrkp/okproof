@@ -628,6 +628,30 @@ unless `--allow-survivors`. Result: `.okproof/mutate-<issue>.json`. See
 [docs/mutation-and-revert-check.md](docs/mutation-and-revert-check.md), which also
 says how to use Stryker or PIT instead.
 
+## Reviewing a pull request
+
+okproof judges a pull request against the proof files in the pull request, so a change that removes a
+criterion, rewords it to be easier, lowers its evidence level, adds `pre`, drops `{verify}`, or moves a
+positional id would be judged against the weakened file. Three commands close that gap and give a reviewer
+something to read. None of them runs your tests.
+
+- **`okproof criteria-diff --base origin/main`** lists what the pull request did to each criterion and which
+  changes weaken the proof. It exits 1 on a weakening change, `--json` for scripts.
+- **`okproof gate --base origin/main`** adds the same check to the gate. A weakened criterion fails the gate
+  even when every remaining test passes. `--allow-criteria-change` is for a reviewer who has read the change.
+  The comparison is against the merge base (or the base ref itself in a shallow clone).
+- **`okproof review --results <junit.xml|ctrf.json> --base origin/main`** prints one table: each criterion, what
+  changed in it, its result and evidence level, the tests that claim it (file and line, and whether that test
+  file changed in this pull request) and any weak or quarantined tests. `--json` is available.
+
+In the Action this is on by default: `criteria-guard` fails the gate on a weakening change, and a reviewer
+approves one by adding the **`okproof-criteria-change`** label to the pull request; `reviewer-table` writes the table
+to the job summary. Both need the base branch (`base-ref`). More for reviewers: [docs/reviewing-prs.md](docs/reviewing-prs.md).
+
+An issue that keeps its cases in a table (ID, case, expected) works too:
+`okproof sync --issue 142 --table "Test cases" --id-col ID --text-col Expected` makes each row a criterion whose stable
+id is the case id, so a test tagged `[okproof:142.s1]` keeps pointing at case S1 whatever happens to the row order.
+
 ## Keep criteria in sync with the issue
 
 The GitHub issue is the source of truth. Instead of copying its checkboxes by hand:
@@ -1060,8 +1084,6 @@ API.
 issue to argue for a change.
 
 - Next: more runner coverage.
-- Next, **not built yet**: reviewer tools: a criteria-diff check against the base branch, a reviewer table
-  in the PR comment, and case tables as criteria (see [reviewing a pull request](docs/reviewing-prs.md)).
 - Later, **not built yet**: "Harden" (commit passing verifier runs as tests
   linked to criteria), a **hosted proof page** with history, and Firefox and
   WebKit in the driver.

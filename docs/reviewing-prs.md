@@ -27,15 +27,22 @@ tagged `[okproof:<id>]`. CI runs the tests. You then read, and run nothing:
   `pre`, or deleted it. Today you read the diff of `.okproof/` for this. Put `.okproof/` under CODEOWNERS
   so a change to it needs your approval (see [trust.md](trust.md)).
 
-## Not built yet
+## Criteria changes and the reviewer table
 
-These are roadmap, not features:
+- `npx okproof criteria-diff --base origin/main` lists every change to the criteria since the base and marks the ones that
+  weaken the proof (removed, reworded, level lowered, `pre` added, `{verify}` dropped, id moved).
+- `npx okproof review --results junit.xml --base origin/main` prints one table per pull request: criterion, what changed in it,
+  result and level, the tests that claim it (with file and line, and whether that file changed in this pull request), and flags.
+- In CI the Action runs both: `criteria-guard` fails the gate on a weakening change and `reviewer-table` writes the table to the job
+  summary. A weakening change is approved by adding the `okproof-criteria-change` label.
+- A change to `.okproof/` still deserves a human read. Put it under CODEOWNERS so the approval is recorded.
 
-- A **criteria-diff check** that lists removed, edited and lowered criteria against the base branch.
-- A **reviewer table** in the PR comment: criterion, the test that claims it (file and line), whether that
-  test changed in this pull request, and its result.
-- **Case tables as criteria**: building criteria from an issue's table of cases (ID, case, expected)
-  instead of checkboxes.
+## Criteria from a table of cases
 
-Today there is also no way to use okproof without an `.okproof/` folder in the repository, so a reviewer
-who cannot add files needs the author to add them first.
+If the issue keeps its cases as a table, `okproof sync --issue <n> --table "<heading>" --id-col ID --text-col Expected` turns each row
+into a criterion with the case id as its stable id.
+
+## Limits
+
+okproof still needs an `.okproof/` folder in the repository, so a reviewer who cannot add files needs the author to add them first. The
+guard compares proof files, not the meaning of a reworded criterion: it tells you a criterion changed and shows the old text.
