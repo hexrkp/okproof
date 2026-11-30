@@ -36,8 +36,76 @@ export interface ProofFile {
   placeholder?: boolean;
 }
 
-const HEADING = /^##\s+#?([\w-]+)\s*(.*)$/;
-const ITEM = /^\s*[-*]\s+\[[ xX]\]\s+(.+?)\s*$/;
+// Heading and checkbox-item detection are plain string scans: the regular expressions they replace
+// (a heading `^##\s+#?([\w-]+)\s*(.*)$` and an item `^\s*[-*]\s+\[[ xX]\]\s+(.+?)\s*$`) backtrack polynomially on
+// long runs of white space. Both functions accept exactly what those expressions accepted (test/proof-scan.test.ts).
+
+/** JavaScript's \s: the characters a regular expression treats as white space. */
+function isSpace(code: number): boolean {
+  return (
+    code === 0x20 || (code >= 0x09 && code <= 0x0d) || code === 0xa0 || code === 0x1680 || (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 || code === 0x2029 || code === 0x202f || code === 0x205f || code === 0x3000 || code === 0xfeff
+  );
+}
+
+/** The characters "." does not match. */
+function isTerminator(code: number): boolean {
+  return code === 0x0a || code === 0x0d || code === 0x2028 || code === 0x2029;
+}
+
+function isIdChar(code: number): boolean {
+  return (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a) || code === 0x5f || code === 0x2d;
+}
+
+function skipSpace(line: string, from: number): number {
+  let i = from;
+  while (i < line.length && isSpace(line.charCodeAt(i))) i++;
+  return i;
+}
+
+/** `## #142 Title` (the `#` is optional): the issue id and the rest of the line, or undefined. */
+export function matchHeading(line: string): { id: string; rest: string } | undefined {
+  if (!line.startsWith('##')) return undefined;
+  let i = skipSpace(line, 2);
+  if (i === 2) return undefined; // at least one white-space character after the hashes
+  if (line.charCodeAt(i) === 0x23) i++;
+  const idStart = i;
+  while (i < line.length && isIdChar(line.charCodeAt(i))) i++;
+  if (i === idStart) return undefined;
+  const id = line.slice(idStart, i);
+  const rest = line.slice(skipSpace(line, i));
+  for (let k = 0; k < rest.length; k++) if (isTerminator(rest.charCodeAt(k))) return undefined;
+  return { id, rest };
+}
+
+/** `- [ ] text`, `- [x] text` or `* [ ] text` with any leading white space: the text, or undefined. */
+export function matchItem(line: string): string | undefined {
+  let i = skipSpace(line, 0);
+  const bullet = line.charCodeAt(i);
+  if (bullet !== 0x2d && bullet !== 0x2a) return undefined;
+  i++;
+  const afterBullet = skipSpace(line, i);
+  if (afterBullet === i) return undefined;
+  i = afterBullet;
+  if (line.charCodeAt(i) !== 0x5b) return undefined;
+  const mark = line.charCodeAt(i + 1);
+  if (mark !== 0x20 && mark !== 0x78 && mark !== 0x58) return undefined;
+  if (line.charCodeAt(i + 2) !== 0x5d) return undefined;
+  i += 3;
+  const runEnd = skipSpace(line, i);
+  if (runEnd === i) return undefined; // at least one white-space character before the text
+  if (runEnd === line.length) {
+    // Only white space follows. The text is at least one character, so it takes the last non-terminator
+    // character of the run and leaves one white-space character as the separator.
+    for (let j = runEnd - 1; j > i; j--) if (!isTerminator(line.charCodeAt(j))) return line[j];
+    return undefined;
+  }
+  let end = line.length;
+  while (isSpace(line.charCodeAt(end - 1))) end--;
+  const text = line.slice(runEnd, end);
+  for (let k = 0; k < text.length; k++) if (isTerminator(text.charCodeAt(k))) return undefined;
+  return text;
+}
 
 const STABLE_ID = /^[a-z0-9-]+$/;
 
@@ -124,17 +192,17 @@ export function parseProof(source: string): ProofFile {
   let placeholder = false;
   const criteria: Criterion[] = [];
   for (const line of source.split(/\r?\n/)) {
-    const heading = HEADING.exec(line);
+    const heading = matchHeading(line);
     if (heading && !issue) {
-      issue = heading[1];
-      ({ title, requireVerify, placeholder } = splitHeadingFlags(heading[2]));
+      issue = heading.id;
+      ({ title, requireVerify, placeholder } = splitHeadingFlags(heading.rest));
       continue;
     }
-    const item = ITEM.exec(line);
-    if (item) {
+    const itemText = matchItem(line);
+    if (itemText !== undefined) {
       if (!issue) throw new Error('Proof file needs a "## #<issue> <title>" heading before its criteria.');
       const index = criteria.length + 1;
-      const { id: stableId, level, pre, text } = splitCriterionFlags(item[1]);
+      const { id: stableId, level, pre, text } = splitCriterionFlags(itemText);
       const id = `${issue}.${stableId ?? index}`;
       if (stableId && criteria.some((c) => c.stableId === stableId)) throw new Error(`Proof file for #${issue} has a duplicate criterion id "${stableId}".`);
       criteria.push({ id, issue, index, text, ...(stableId ? { stableId } : {}), ...(level !== undefined ? { level } : {}), ...(pre ? { pre } : {}) });
@@ -157,8 +225,8 @@ export function claimedCriteria(testTitle: string): string[] {
 export function issueBodyCriteria(body: string): string[] {
   const out: string[] = [];
   for (const line of body.split(/\r?\n/)) {
-    const item = ITEM.exec(line);
-    if (item) out.push(splitStableId(item[1].replace(/\s+/g, ' ')).text);
+    const itemText = matchItem(line);
+    if (itemText !== undefined) out.push(splitStableId(itemText.replace(/\s+/g, ' ')).text);
   }
   return out;
 }
