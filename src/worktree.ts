@@ -328,17 +328,27 @@ export const lastLines = (s: string, n = 8): string => s.trimEnd().split(/\r?\n/
 
 /**
  * The real, long-form path (resolves Windows 8.3 short names like RUNNER~1 and
- * symlinks) so "is this inside the repo?" compares like with like. Falls back to
- * the parent's real path for a path that doesn't exist yet.
+ * symlinks) so "is this inside the repo?" compares like with like. For a path that
+ * doesn't exist yet, the nearest folder that does exist is resolved and the missing
+ * segments are appended, however many levels are missing.
  */
 export function realOrResolved(p: string): string {
   try {
     return realpathSync.native(p);
   } catch {
-    try {
-      return join(realpathSync.native(dirname(p)), basename(p));
-    } catch {
-      return resolve(p);
+    const abs = resolve(p);
+    const missing: string[] = [];
+    let dir = abs;
+    for (;;) {
+      const parent = dirname(dir);
+      missing.unshift(basename(dir));
+      if (parent === dir) return abs; // reached the root without finding anything that exists
+      dir = parent;
+      try {
+        return join(realpathSync.native(dir), ...missing);
+      } catch {
+        /* this level does not exist either: keep walking up */
+      }
     }
   }
 }
