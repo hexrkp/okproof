@@ -31,10 +31,11 @@ export interface CriteriaChange {
 const WEAKENING = new Set<ChangeKind>(['removed', 'edited', 'level-lowered', 'pre-added', 'verify-dropped', 'renumbered', 'file-removed']);
 
 const norm = (s: string): string => s.replace(/\s+/g, ' ').trim();
-const effectiveLevel = (c: Criterion): number => c.level ?? DEFAULT_MIN_LEVEL;
+/** The level a criterion requires: its own `{E3}`, else the floor the gate is run with (`--min-level`, default E2). */
+const levelOf = (c: Criterion, floor: number): number => c.level ?? floor;
 
 /** Compares one issue's proof file at the base with the one at HEAD. `base` undefined means the file is new. */
-export function diffProof(base: ProofFile | undefined, head: ProofFile | undefined, issue: string): CriteriaChange[] {
+export function diffProof(base: ProofFile | undefined, head: ProofFile | undefined, issue: string, minLevel: number = DEFAULT_MIN_LEVEL): CriteriaChange[] {
   const out: CriteriaChange[] = [];
   const push = (c: Omit<CriteriaChange, 'weakens' | 'issue'>): void => void out.push({ ...c, issue, weakens: WEAKENING.has(c.kind) });
   if (!base && !head) return out;
@@ -81,8 +82,10 @@ export function diffProof(base: ProofFile | undefined, head: ProofFile | undefin
 
   for (const [b, h] of pairs) {
     if (norm(b.text) !== norm(h.text)) push({ kind: 'edited', id: h.id, text: h.text, was: b.text });
-    if (effectiveLevel(h) < effectiveLevel(b)) push({ kind: 'level-lowered', id: h.id, text: h.text, detail: `E${effectiveLevel(b)} to E${effectiveLevel(h)}` });
-    else if (effectiveLevel(h) > effectiveLevel(b)) push({ kind: 'level-raised', id: h.id, text: h.text, detail: `E${effectiveLevel(b)} to E${effectiveLevel(h)}` });
+    const was = levelOf(b, minLevel);
+    const now = levelOf(h, minLevel);
+    if (now < was) push({ kind: 'level-lowered', id: h.id, text: h.text, detail: `E${was} to E${now}` });
+    else if (now > was) push({ kind: 'level-raised', id: h.id, text: h.text, detail: `E${was} to E${now}` });
     if (h.pre && !b.pre) push({ kind: 'pre-added', id: h.id, text: h.text, detail: 'a test that already passes on the base now counts' });
     if (!h.pre && b.pre) push({ kind: 'pre-removed', id: h.id, text: h.text });
     if (b.id !== h.id) push({ kind: 'renumbered', id: h.id, fromId: b.id, text: h.text, detail: `tests tagged [okproof:${b.id}] now point at a different line` });
@@ -93,12 +96,12 @@ export function diffProof(base: ProofFile | undefined, head: ProofFile | undefin
 }
 
 /** Compares every proof file under `dirRel` at `baseSha` with the files now. */
-export async function diffCriteria(root: string, dirRel: string, baseSha: string): Promise<CriteriaChange[]> {
+export async function diffCriteria(root: string, dirRel: string, baseSha: string, minLevel: number = DEFAULT_MIN_LEVEL): Promise<CriteriaChange[]> {
   const baseFiles = readBaseProofs(root, dirRel, baseSha);
   const headFiles = await readHeadProofs(resolve(root, dirRel));
   const issues = new Set([...baseFiles.keys(), ...headFiles.keys()]);
   const out: CriteriaChange[] = [];
-  for (const issue of [...issues].sort()) out.push(...diffProof(baseFiles.get(issue), headFiles.get(issue), issue));
+  for (const issue of [...issues].sort()) out.push(...diffProof(baseFiles.get(issue), headFiles.get(issue), issue, minLevel));
   return out;
 }
 

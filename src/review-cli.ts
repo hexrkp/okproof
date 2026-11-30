@@ -2,7 +2,7 @@
 import { proofDirs, takeValues } from './args.js';
 import { buildReview, renderReviewMarkdown } from './review.js';
 
-export async function runReviewCommand(list: string[], format: string | undefined, jsonFlag = false): Promise<number> {
+export async function runReviewCommand(list: string[], format: string | undefined, jsonFlag = false, minLevel?: number): Promise<number> {
   try {
     const r = takeValues(list, 'results');
     const b = takeValues(r.rest, 'base');
@@ -13,7 +13,7 @@ export async function runReviewCommand(list: string[], format: string | undefine
       console.error('okproof review needs --results <junit.xml|ctrf.json|glob>: it reads CI results and runs nothing.');
       return 2;
     }
-    const review = await buildReview({ dirs: proofDirs(d.values, positional), results: r.values, base: b.values[0], format });
+    const review = await buildReview({ dirs: proofDirs(d.values, positional), results: r.values, base: b.values[0], format, minLevel });
     if (json) console.log(JSON.stringify({ command: 'review', ...review }));
     else console.log(renderReviewMarkdown(review));
     return 0;

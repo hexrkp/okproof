@@ -125,3 +125,23 @@ test('okproof gate --base: a weakened criterion fails the gate even when every r
   const unguarded = run(root, ['gate', '--results', 'junit.xml', '--min-level', 'E0']);
   assert.equal(unguarded.status, 0, 'without --base the gate behaves as before');
 });
+
+test('a criterion with no level of its own is judged against the floor the gate runs with (--min-level)', () => {
+  const base = P('- [ ] a\n');
+  const head = P('- [ ] {E3} a\n');
+  // default floor E2: pinning it to E3 is a raise
+  assert.deepEqual(diffProof(base, head, '7').map((c) => c.kind), ['level-raised']);
+  // floor E4: the unmarked criterion already required E4, so {E3} lowers it
+  const lowered = diffProof(base, head, '7', 4);
+  assert.deepEqual(lowered.map((c) => c.kind), ['level-lowered']);
+  assert.match(lowered[0]!.detail ?? '', /E4 to E3/);
+  assert.ok(lowered[0]!.weakens);
+});
+
+test('okproof criteria-diff and gate --base honour --min-level', async () => {
+  const root = await repoWithPr('## #7 Pay\n- [ ] {#card} card payment works\n- [ ] {#refund E3} refund works\n');
+  assert.equal(run(root, ['criteria-diff', '--base', 'main']).status, 0, 'default floor: a pinned E3 is a raise');
+  const strict = run(root, ['criteria-diff', '--base', 'main', '--min-level', 'E4']);
+  assert.equal(strict.status, 1, strict.stdout + strict.stderr);
+  assert.match(strict.stdout, /LOWERED/);
+});

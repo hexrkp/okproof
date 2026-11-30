@@ -166,7 +166,7 @@ export async function evaluateGate(dir: string, options: GateOptions = {}): Prom
   if (options.requireIssues && options.requireIssues.length > 0) extra.push(...(await requiredIssueProblems(dir, options.requireIssues)));
   const notes = [...core.notes];
   if (options.criteria) {
-    const changes = await diffCriteria(options.criteria.root, options.criteria.dirRel, options.criteria.baseSha);
+    const changes = await diffCriteria(options.criteria.root, options.criteria.dirRel, options.criteria.baseSha, options.minLevel ?? DEFAULT_MIN_LEVEL);
     if (options.criteria.allow) {
       const n = weakening(changes).length;
       if (n > 0) notes.push(`${n} criteria change${n === 1 ? '' : 's'} that weaken the proof, allowed by a reviewer.`);

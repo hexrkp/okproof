@@ -52,6 +52,8 @@ export interface ReviewOptions {
   format?: string;
   cwd?: string;
   lint?: LintRequest;
+  /** The floor the gate is run with (`--min-level`), so a level change is judged against it. Default E2. */
+  minLevel?: number;
 }
 
 function changedPaths(root: string, baseSha: string): Set<string> {
@@ -71,7 +73,7 @@ export async function buildReview(opts: ReviewOptions): Promise<Review> {
   for (const dir of opts.dirs) {
     let lint: LintResult | undefined;
     const ledgers: Ledger[] = await ledgersFromResults(dir, opts.results, { format: opts.format, lint: opts.lint ?? {}, onLint: (l) => void (lint = l) });
-    const changes = baseSha ? await diffCriteria(root, proofDirRelative(root, dir), baseSha) : [];
+    const changes = baseSha ? await diffCriteria(root, proofDirRelative(root, dir), baseSha, opts.minLevel) : [];
     const where = new Map<string, { file: string; line: number }[]>();
     for (const f of [...(lint?.weak ?? []), ...(lint?.asserting ?? [])]) {
       for (const id of f.ids) where.set(id, [...(where.get(id) ?? []), { file: norm(f.file), line: f.line }]);

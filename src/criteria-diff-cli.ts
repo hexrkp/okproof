@@ -1,12 +1,13 @@
 // `okproof criteria-diff --base <ref>`: what a pull request did to the acceptance criteria.
 import { proofDirs, takeValues } from './args.js';
 import { CRITERIA_OVERRIDE_LABEL, describeChange, diffCriteria, proofDirRelative, resolveCriteriaBase, weakening, type CriteriaChange } from './criteria-diff.js';
+import { DEFAULT_MIN_LEVEL } from './evidence.js';
 import { repoRoot } from './worktree.js';
 
 export const CRITERIA_DIFF_JSON_VERSION = 1;
 
 /** Exit 0: no weakening (or allowed). 1: a criterion was weakened. 2: bad usage or no git. */
-export async function runCriteriaDiff(list: string[], cwd: string = process.cwd()): Promise<number> {
+export async function runCriteriaDiff(list: string[], minLevel: number = DEFAULT_MIN_LEVEL, cwd: string = process.cwd()): Promise<number> {
   try {
     const b = takeValues(list, 'base');
     const d = takeValues(b.rest, 'dir');
@@ -21,7 +22,7 @@ export async function runCriteriaDiff(list: string[], cwd: string = process.cwd(
     const root = repoRoot(cwd);
     const baseSha = resolveCriteriaBase(root, baseRef);
     const changes: CriteriaChange[] = [];
-    for (const dir of proofDirs(d.values, positional)) changes.push(...(await diffCriteria(root, proofDirRelative(root, dir), baseSha)));
+    for (const dir of proofDirs(d.values, positional)) changes.push(...(await diffCriteria(root, proofDirRelative(root, dir), baseSha, minLevel)));
     const bad = weakening(changes);
     const ok = bad.length === 0 || allow;
     if (json) {

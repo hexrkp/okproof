@@ -560,8 +560,8 @@ async function main(): Promise<number> {
     else for (const line of renderSuggestions(out)) console.log(line);
     return 0;
   }
-  if (cmd === 'criteria-diff') return runCriteriaDiff(args.slice(1));
-  if (cmd === 'review') return runReviewCommand(args.slice(1), format, jsonFlag);
+  if (cmd === 'criteria-diff') return runCriteriaDiff(args.slice(1), minLevel());
+  if (cmd === 'review') return runReviewCommand(args.slice(1), format, jsonFlag, minLevel());
   if (cmd === 'diff') return runDiffCommand(args.slice(1), format);
   if (cmd === 'revert-check') return runRevertCommand(args.slice(1), format);
   if (cmd === 'mcp') {
