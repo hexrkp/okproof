@@ -10,6 +10,10 @@ All notable changes are listed here. The format follows
 
 - `okproof init --hooks` writes Claude Code hooks (a `Stop` hook that blocks finishing while `okproof gate` fails, a `PreToolUse` hook that blocks edits under `.okproof/`) and merges them into `.claude/settings.json` (existing files only with `--yes`); `okproof_explain` MCP tool (read-only). See docs/agent-hooks.md.
 
+### Fixed
+
+- The release workflow's MCP registry job waits until npm shows the new version before it publishes. npm takes a few minutes to show an upload, and the registry checks npm, so publishing straight away failed with "version was not found" (it did on 0.4.0).
+
 ## [0.4.0] - 2026-11-29
 
 ### Security
