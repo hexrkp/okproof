@@ -31,6 +31,9 @@ export function whyVerdict(entry: LedgerEntry | undefined, criterion: Pick<Crite
       return `no test title carries [okproof:${criterion.id}]. Tag a test, or run okproof suggest to find candidates.`;
     case 'insufficient':
       return `the tests would make it met, but the evidence is E${entry.level ?? 0} and the criterion requires E${entry.required ?? 0}. ${entry.gaps?.[0] ?? ''}`.trim();
+    case 'wrong-build':
+    case 'partial':
+      return entry.reason ?? String(entry.verdict);
     default:
       return String(entry.verdict);
   }

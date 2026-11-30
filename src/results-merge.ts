@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseCTRF } from './ctrf.js';
+import { inspectResults, type ResultsMeta } from './results-meta.js';
 import { parseJUnit } from './junit.js';
 import type { TestOutcome } from './ledger.js';
 import { MAX_GLOB_CHARS, globMatch } from './lint.js';
@@ -57,6 +58,8 @@ export interface LoadedResults {
   files: ResultsFileRecord[];
   /** sha256 of the one file's text; for several files, of the sorted "path:sha256" lines. Stands in for results_sha256. */
   digest: string;
+  /** What each file says about itself (build identity, truncation); a file that cannot be inspected is left out. */
+  metas: ResultsMeta[];
 }
 
 const hasGlob = (s: string): boolean => s.includes('*') || s.includes('?');
@@ -167,6 +170,7 @@ export async function loadResults(specs: string[], opts: { format?: string; cwd?
   const paths = await expandResults(specs, cwd);
   if (paths.length === 0) throw new Error('No test results given.');
   const parts: TestOutcome[][] = [];
+  const metas: ResultsMeta[] = [];
   const files: ResultsFileRecord[] = [];
   let total = 0;
   for (const p of paths) {
@@ -174,11 +178,16 @@ export async function loadResults(specs: string[], opts: { format?: string; cwd?
     total += text.length;
     if (total > MAX_TOTAL_RESULT_BYTES) throw new Error(`Test results across all files are larger than ${MAX_TOTAL_RESULT_BYTES / (1024 * 1024)} MB.`);
     parts.push(parseResults(text, p, opts.format));
+    try {
+      metas.push(inspectResults(text, p, opts.format));
+    } catch {
+      /* parseResults already accepted the file; a failed inspection only means no build identity */
+    }
     const rel = slashes(relative(cwd, p));
     files.push({ path: rel, sha256: sha256Hex(text) });
   }
   const digest = files.length === 1 ? files[0]!.sha256 : sha256Hex(files.map((f) => `${f.path}:${f.sha256}`).join('\n'));
-  return { outcomes: parts.length === 1 ? parts[0]! : mergeOutcomes(parts), files, digest };
+  return { outcomes: parts.length === 1 ? parts[0]! : mergeOutcomes(parts), files, digest, metas };
 }
 
 /** Where this run came from. Values are read from the environment as given; they are only ever recorded, never used to build a URL. */

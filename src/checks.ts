@@ -95,6 +95,9 @@ function entryMessage(e: LedgerEntry): string {
       return `${oneLine(e.text)}\nPassed only on a retry: ${bad.join('; ')}. A flaky pass is not proof.`;
     case 'unproven':
       return `${oneLine(e.text)}\nThe tagged tests passed but asserted nothing: ${(e.weak ?? e.tests.map((t) => t.title)).map(oneLine).join('; ')}`;
+    case 'wrong-build':
+    case 'partial':
+      return `${oneLine(e.text)}\n${oneLine(e.reason ?? e.verdict)}`;
     case 'insufficient':
       return `${oneLine(e.text)}\nEvidence E${e.level ?? 0} of the E${e.required ?? 0} the criterion requires. ${e.gaps?.[0] ?? ''}`.trim();
     default:

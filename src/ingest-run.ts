@@ -5,6 +5,7 @@ import { proofDirs } from './args.js';
 import { runUrl, renderReport, type ReportGroup, type RunEnv } from './comment.js';
 import { danglingTags, danglingWarnings, knownCriterionIds } from './dangling.js';
 import type { EvidenceLevel } from './evidence.js';
+import { assessMetas } from './build-identity.js';
 import { finalize } from './finalize.js';
 import { evaluateGate, requiredIssueProblems } from './gate.js';
 import { presentIssues } from './gate-run.js';
@@ -72,6 +73,7 @@ export async function runIngest(list: string[], opts: IngestOptions = {}): Promi
   const env = opts.env ?? process.env;
   const loaded = await loadResults(a.results, { format: opts.format });
   const run = runIdentity(env);
+  const assessed = await assessMetas(loaded.metas);
   const groups: ReportGroup[] = [];
   const gateProblems: string[] = [];
   let gateOk = true;
@@ -88,6 +90,7 @@ export async function runIngest(list: string[], opts: IngestOptions = {}): Promi
       resultsSha256: loaded.digest,
       minLevel: opts.minLevel,
       proofMatchesBase: opts.proofMatchesBase,
+      run: assessed,
       ledgerExtra: { results: loaded.files, run },
     });
     for (const line of lines) console.log(a.dirs.length > 1 ? `[${dir}] ${line}` : line);

@@ -15,7 +15,7 @@ export interface ReportRun {
   ledger: Ledger;
 }
 
-const VERDICTS = ['met', 'failed', 'unproven', 'untested', 'insufficient', 'flaky'] as const;
+const VERDICTS = ['met', 'failed', 'unproven', 'untested', 'insufficient', 'flaky', 'partial', 'wrong-build'] as const;
 
 export function esc(value: unknown): string {
   return String(value ?? '')
@@ -33,7 +33,7 @@ interface Counts {
 }
 
 export function countEntries(entries: LedgerEntry[]): Counts {
-  const verdicts = { met: 0, failed: 0, unproven: 0, untested: 0, insufficient: 0, flaky: 0 };
+  const verdicts = { met: 0, failed: 0, unproven: 0, untested: 0, insufficient: 0, flaky: 0, partial: 0, 'wrong-build': 0 };
   let flaky = 0;
   for (const e of entries) {
     if (e.verdict in verdicts) verdicts[e.verdict] += 1;

@@ -11,6 +11,7 @@ import { sha256Hex } from './trust.js';
 import { runIdentity } from './run-identity.js';
 import { applyVerifyFile, criteriaHash, readVerifyFile } from './verify/ledger.js';
 import { applyTechniques } from './techniques.js';
+import { assessEnvOnly, type RunAssessment } from './build-identity.js';
 import { readAdversarial, type EvidenceLevel } from './evidence.js';
 
 export interface FinalizeOptions {
@@ -35,6 +36,8 @@ export interface FinalizeOptions {
   ledgerExtra?: Pick<Ledger, 'results' | 'run'>;
   /** Issues the pull request links; each needs a proof file or the comment says "not proven" (same verdict as okproof gate). */
   requireIssues?: string[];
+  /** Build identity and completeness of the results (assessRun). Default: environment only. */
+  run?: RunAssessment;
 }
 
 export interface FinalizeResult {
@@ -49,6 +52,7 @@ export async function finalize(outcomes: TestOutcome[], options: FinalizeOptions
     (f) => f.endsWith('.md') && !f.startsWith('ledger-') && (!options.issue || f === `${options.issue}.md`),
   );
   const strict = options.strictAssertions ?? process.env.OKPROOF_STRICT_ASSERTIONS === '1';
+  const run = options.run ?? assessEnvOnly();
   const ledgers: Ledger[] = [];
   const lines: string[] = [];
   for (const f of files) {
@@ -56,7 +60,7 @@ export async function finalize(outcomes: TestOutcome[], options: FinalizeOptions
     const proof = parseProof(proofText);
     const adversarial = await readAdversarial(dir, proof);
     const ci = { resultsBound: options.resultsSha256 !== undefined, proofMatchesBase: options.proofMatchesBase === true };
-    let ledger: Ledger = { ...buildLedger(proof, outcomes, { strictAssertions: strict, minLevel: options.minLevel, adversarial, ci }), ...(options.resultsSha256 ? { results_sha256: options.resultsSha256 } : {}), proof_sha256: sha256Hex(proofText), run: runIdentity(), ...(options.ledgerExtra ?? {}) };
+    let ledger: Ledger = { ...buildLedger(proof, outcomes, { strictAssertions: strict, minLevel: options.minLevel, adversarial, ci, run }), ...(options.resultsSha256 ? { results_sha256: options.resultsSha256 } : {}), proof_sha256: sha256Hex(proofText), run: runIdentity(), ...(options.ledgerExtra ?? {}) };
     // A criterion the verifier refuted (and replay confirmed) fails regardless of tests.
     const verified = await readVerifyFile(dir, ledger.issue);
     if (verified && verified.criteriaHash === criteriaHash(proof)) ledger = applyVerifyFile(ledger, verified);

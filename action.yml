@@ -118,6 +118,22 @@ inputs:
     description: 'Where the okproof build comes from. "published" (default) installs the exact version in the package.json of this action from npm and checks it with npm audit signatures, so what runs is the published, attested package; any failure stops the job. "source" runs npm ci and tsc in the action folder, for a ref that is not a release (the self-test of this repository, a fork).'
     required: false
     default: published
+  expect-commit:
+    description: 'Commit(s) the test results must have been produced from, comma separated. Default: this job''s commit and the pull request head. If the results (JUnit property okproof.commit, CTRF extra.commit) name another commit, every criterion is wrong-build and the gate fails. Results that name no commit are checked against GITHUB_SHA, which only shows where okproof ran. Set to off to disable.'
+    required: false
+    default: ''
+  expect-url:
+    description: 'Origin (https://app.example.com) the tested app must have, when the results record one. Empty skips the check.'
+    required: false
+    default: ''
+  baseline:
+    description: 'Number of testcases a complete run has, or a path to an earlier results file. A smaller run is partial: criteria with no evidence are partial, not untested. Empty skips the comparison (summary-count and truncation checks always run).'
+    required: false
+    default: ''
+  brief:
+    description: 'Path to a product brief or spec (markdown). When set, okproof brief-check compares its must/never/always rules with the proof files and fails on contradictions. Empty skips it.'
+    required: false
+    default: ''
   node-version:
     description: Node.js version used to run okproof.
     required: false
@@ -210,6 +226,14 @@ runs:
         dirargs=(); while IFS= read -r d; do [ -n "$d" ] && dirargs+=(--dir "$d"); done <<< "${PROOF_DIRS:-$DIR}"
         node "$GITHUB_ACTION_PATH/dist/src/cli.js" check "${dirargs[@]}"
 
+    - name: Check proof files against the brief
+      if: inputs.brief != ''
+      shell: bash
+      env:
+        BRIEF: ${{ inputs.brief }}
+        DIR: ${{ inputs.dir }}
+      run: node "$GITHUB_ACTION_PATH/dist/src/cli.js" brief-check "$BRIEF" "$DIR"
+
     - name: Compare proof folder with the base branch
       id: base
       shell: bash
@@ -264,6 +288,9 @@ runs:
         OKPROOF_NO_COMMENT: ${{ inputs.comment == 'true' && '0' || '1' }}
         OKPROOF_ALLOW_QUARANTINED: ${{ inputs.allow-quarantined == 'true' && '1' || '0' }}
         OKPROOF_TAG_SCOPE: ${{ inputs.tag-scope }}
+        OKPROOF_EXPECT_COMMIT: ${{ inputs.expect-commit != '' && inputs.expect-commit || format('{0},{1}', github.sha, github.event.pull_request.head.sha) }}
+        OKPROOF_EXPECT_URL: ${{ inputs.expect-url }}
+        OKPROOF_BASELINE: ${{ inputs.baseline }}
       run: |
         dirargs=(); while IFS= read -r d; do [ -n "$d" ] && dirargs+=(--dir "$d"); done <<< "${PROOF_DIRS:-$DIR}"
         level=(--min-level "${MIN_LEVEL:-E2}")
@@ -308,6 +335,9 @@ runs:
         OKPROOF_ALLOW_QUARANTINED: ${{ inputs.allow-quarantined == 'true' && '1' || '0' }}
         OKPROOF_TAG_SCOPE: ${{ inputs.tag-scope }}
         REPLAYS: ${{ inputs.replays }}
+        OKPROOF_EXPECT_COMMIT: ${{ inputs.expect-commit != '' && inputs.expect-commit || format('{0},{1}', github.sha, github.event.pull_request.head.sha) }}
+        OKPROOF_EXPECT_URL: ${{ inputs.expect-url }}
+        OKPROOF_BASELINE: ${{ inputs.baseline }}
       run: |
         dirargs=(); while IFS= read -r d; do [ -n "$d" ] && dirargs+=(--dir "$d"); done <<< "${PROOF_DIRS:-$DIR}"
         # Gate from the results ingested in THIS job, never from a committed ledger.

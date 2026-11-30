@@ -59,9 +59,12 @@ import { runReportCommand } from './report.js';
 import { runAttestationCommand } from './attestation.js';
 import { pushMissingCriteria } from './sync-push.js';
 import { runTagHash } from './taghash.js';
+import { runVerifyFindingsCli } from './findings-cli.js';
+import { runBriefCheckCli } from './brief-cli.js';
 
-const USAGE = 'Usage: okproof check [dir] [--dir d]... [--json] [--issue-body <file> [--issue N]] | okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--check | --push] [dir] | okproof tag-hash <id> [dir] | okproof ingest <junit.xml|ctrf.json|glob> [dir] | --results <file|glob>... [--dir d]... [--format junit|ctrf] [--lint [path|glob]] [--allow-quarantined] [--tag-scope suite] | okproof gate [dir] [--results <junit.xml|ctrf.json> [--format junit|ctrf]] [--require-issues 142,143] [--allow-empty] [--allow-survivors] [--lint [path|glob]] [--json] [--allow-quarantined] [--checks] | okproof lint [--tests <path|glob>] [--strict-relevance] [--max-claims N] [--json] [dir] | okproof explain <id> [--results <file|glob>...] [--json] | okproof suggest [--results <file|glob>...] [--tests <path>] [--json] | okproof init [--issue N --title T] [--runner playwright|junit|ctrf|vitest|jest|pytest] [--agents] [--workflow] [--yes] | okproof diff --base <ref> --test "<command>" --results <file> [--format junit|ctrf] [--timeout s] [--allow-preexisting] [dir] | okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [--mutate [--max-mutants n] [--allow-survivors]] [dir] | okproof doctor [--repo owner/name] [--dir .okproof] [--check <job name>] [--no-network] | okproof report [--out file.html] <ledger.json|dir>... | okproof attestation verify <ledger.json> --repo owner/name | okproof mcp | okproof verify --url <baseUrl> [--probes-only | --no-probes] [--wait-until load|domcontentloaded|networkidle] [--max-steps n] [--budget-tokens n] [--model id] [--dry-run] [--read-only | --allow-destructive] [--confirm 2of3] [--concurrency n] [--check-links] [--replay-only [--json [file]]] [options]. okproof gate also takes --replays <file> and --require-replays. Any command that builds or checks ledgers also takes --min-level E0..E4 (default E2); ingest and gate --results take --proof-matches-base';
+const USAGE = 'Usage: okproof check [dir] [--dir d]... [--json] [--issue-body <file> [--issue N]] | okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--check | --push] [dir] | okproof tag-hash <id> [dir] | okproof ingest <junit.xml|ctrf.json|glob> [dir] | --results <file|glob>... [--dir d]... [--format junit|ctrf] [--lint [path|glob]] [--allow-quarantined] [--tag-scope suite] | okproof gate [dir] [--results <junit.xml|ctrf.json> [--format junit|ctrf]] [--require-issues 142,143] [--allow-empty] [--allow-survivors] [--lint [path|glob]] [--json] [--allow-quarantined] [--checks] | okproof lint [--tests <path|glob>] [--strict-relevance] [--max-claims N] [--json] [dir] | okproof explain <id> [--results <file|glob>...] [--json] | okproof suggest [--results <file|glob>...] [--tests <path>] [--json] | okproof init [--issue N --title T] [--runner playwright|junit|ctrf|vitest|jest|pytest] [--agents] [--workflow] [--yes] | okproof diff --base <ref> --test "<command>" --results <file> [--format junit|ctrf] [--timeout s] [--allow-preexisting] [dir] | okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [--mutate [--max-mutants n] [--allow-survivors]] [dir] | okproof verify-findings <file> [--base <ref>] [--allow-commands] [--blocking-severity high] | okproof brief-check <brief.md> [dir] [--strict] | okproof doctor [--repo owner/name] [--dir .okproof] [--check <job name>] [--no-network] | okproof report [--out file.html] <ledger.json|dir>... | okproof attestation verify <ledger.json> --repo owner/name | okproof mcp | okproof verify --url <baseUrl> [--probes-only | --no-probes] [--wait-until load|domcontentloaded|networkidle] [--max-steps n] [--budget-tokens n] [--model id] [--dry-run] [--read-only | --allow-destructive] [--confirm 2of3] [--concurrency n] [--check-links] [--replay-only [--json [file]]] [options]. okproof gate also takes --replays <file> and --require-replays. Any command that builds or checks ledgers also takes --min-level E0..E4 (default E2), --expect-commit <sha[,sha]>, --expect-url <origin> and --baseline <n|results file>; ingest and gate --results take --proof-matches-base';
 const argv = process.argv.slice(2);
+const JSON_COMMANDS = new Set(['check', 'gate', 'lint', 'explain', 'suggest']);
 const lintRequest = (): LintRequest | undefined => (lintFlag === undefined ? undefined : { ...(typeof lintFlag === 'string' ? { tests: lintFlag } : tests !== undefined ? { tests } : {}), strictRelevance, ...(maxClaims !== undefined ? { maxClaims } : {}) });
 let format: string | undefined;
 let tests: string | undefined;
@@ -100,11 +103,19 @@ for (let i = 0; i < argv.length; i++) {
   else if (argv[i] === '--min-level') minLevelFlag = argv[++i];
   else if (argv[i].startsWith('--min-level=')) minLevelFlag = argv[i].slice('--min-level='.length);
   else if (argv[i] === '--proof-matches-base') proofMatchesBase = true;
-  else if (argv[i] === '--json') jsonFlag = true;
+  // verify, verify-findings and brief-check parse their own --json.
+  else if (argv[i] === '--json' && JSON_COMMANDS.has(argv[0] ?? 'check')) jsonFlag = true;
   else if (argv[i] === '--allow-quarantined') allowQuarantined = true;
   else if (argv[i] === '--checks') checksFlag = true;
   else if (argv[i] === '--tag-scope') tagScopeFlag = argv[++i];
   else if (argv[i].startsWith('--tag-scope=')) tagScopeFlag = argv[i].slice('--tag-scope='.length);
+  // Build identity and completeness (see build-identity.ts): flags set the env the library reads.
+  else if (argv[i] === '--expect-commit') process.env.OKPROOF_EXPECT_COMMIT = argv[++i] ?? '';
+  else if (argv[i].startsWith('--expect-commit=')) process.env.OKPROOF_EXPECT_COMMIT = argv[i].slice('--expect-commit='.length);
+  else if (argv[i] === '--expect-url') process.env.OKPROOF_EXPECT_URL = argv[++i] ?? '';
+  else if (argv[i].startsWith('--expect-url=')) process.env.OKPROOF_EXPECT_URL = argv[i].slice('--expect-url='.length);
+  else if (argv[i] === '--baseline') process.env.OKPROOF_BASELINE = argv[++i] ?? '';
+  else if (argv[i].startsWith('--baseline=')) process.env.OKPROOF_BASELINE = argv[i].slice('--baseline='.length);
   else if (argv[i] === '--tests') tests = argv[++i];
   else if (argv[i].startsWith('--tests=')) tests = argv[i].slice('--tests='.length);
   else if (argv[i] === '--format') format = argv[++i];
@@ -538,6 +549,8 @@ async function main(): Promise<number> {
     return 0;
   }
   if (cmd === 'verify') return runVerify();
+  if (cmd === 'verify-findings') return runVerifyFindingsCli(args.slice(1));
+  if (cmd === 'brief-check') return runBriefCheckCli(args.slice(1));
   if (cmd === 'init') return runInitCmd();
   if (cmd === 'doctor') return runDoctorCmd();
   if (cmd === 'report') return runReportCommand(args.slice(1));

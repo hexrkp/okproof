@@ -21,6 +21,7 @@ export type Action =
   | { type: 'setViewport'; width: number; height: number }
   | { type: 'reload' }
   | { type: 'back' }
+  | { type: 'forward' }
   | { type: 'offline'; on: boolean }
   | { type: 'assertText'; text: string; present: boolean }
   | { type: 'assertUrl'; includes: string }
@@ -190,6 +191,11 @@ export async function execute(page: Page, action: Action, ctx: ExecContext): Pro
         const moved = await page.back();
         await settle(page);
         return moved ? { ran: true } : { ran: false, error: 'No earlier history entry to go back to' };
+      }
+      case 'forward': {
+        const moved = await page.forward();
+        await settle(page);
+        return moved ? { ran: true } : { ran: false, error: 'No later history entry to go forward to' };
       }
       case 'offline':
         await page.setOffline(action.on);

@@ -1,4 +1,6 @@
 import { claimedCriteria, type ProofFile } from './proof.js';
+import { applyRunAssessment, type BuildCheck, type RunAssessment } from './build-identity.js';
+import { renderDecision } from './decision.js';
 import { DEFAULT_MIN_LEVEL, formatLevel, gradeEvidence, requiredLevel, type Adversarial, type CiContext, type EvidenceLevel } from './evidence.js';
 
 /**
@@ -8,8 +10,10 @@ import { DEFAULT_MIN_LEVEL, formatLevel, gradeEvidence, requiredLevel, type Adve
  * unproven  claiming tests passed, but none of them asserted anything
  * untested  no test claims it
  * insufficient  the tests would make it met, but its evidence level is below the level it requires
+ * partial   no test claims it, in a run that looks incomplete (missing testcases, abort marker, summary mismatch)
+ * wrong-build  the results were recorded against a different build than the one expected (--expect-commit)
  */
-export type Verdict = 'met' | 'failed' | 'unproven' | 'untested' | 'insufficient' | 'flaky';
+export type Verdict = 'met' | 'failed' | 'unproven' | 'untested' | 'insufficient' | 'flaky' | 'partial' | 'wrong-build';
 
 export interface TestOutcome {
   title: string;
@@ -46,6 +50,8 @@ export interface LedgerEntry {
   gaps?: string[];
   /** Flaky tests set aside by the quarantine file (--allow-quarantined). They stay in `tests`, but never count as evidence. */
   quarantined?: { title: string; owner: string; expires: string }[];
+  /** Why the verdict is partial or wrong-build, in plain words. */
+  reason?: string;
 }
 
 export interface Ledger {
@@ -65,6 +71,10 @@ export interface Ledger {
    * `timestamp` carry the same facts under the names the multi-file ingest used. Readers accept either set.
    */
   run?: { commit?: string; run_id?: string; at?: string; id?: string; sha?: string; timestamp?: string };
+  /** Build identity check, present only when an expectation was given. */
+  build?: BuildCheck;
+  /** Why the run looks incomplete, present only when it does. */
+  incomplete?: string[];
 }
 
 export interface LedgerOptions {
@@ -76,6 +86,8 @@ export interface LedgerOptions {
   adversarial?: Map<string, Adversarial>;
   /** Where the results came from; both parts must hold for E4. */
   ci?: CiContext;
+  /** Build identity and completeness of the run (see build-identity.ts). */
+  run?: RunAssessment;
 }
 
 /** A test is weak when it is known to assert nothing (or, in strict mode, when that is not known). */
@@ -94,7 +106,7 @@ export function buildLedger(proof: ProofFile, outcomes: TestOutcome[], options: 
       else byId.set(id, [o]);
     }
   }
-  const entries = proof.criteria.map<LedgerEntry>((c) => {
+  const built = proof.criteria.map<LedgerEntry>((c) => {
     const all = byId.get(c.id) ?? [];
     // A quarantined flaky test is set aside: it never counts as evidence, so it can never be a criterion's only proof.
     const setAside = all.filter((t) => t.status === 'flaky' && t.quarantined !== undefined);
@@ -109,25 +121,33 @@ export function buildLedger(proof: ProofFile, outcomes: TestOutcome[], options: 
       else if (weak.length === tests.length) verdict = 'unproven';
       else verdict = 'met';
     }
+    // A test the report ends inside may have been killed mid-run: its pass is not evidence.
+    const cut = tests.filter((t) => options.run?.partial?.interrupted?.includes(t.title));
     const grade = gradeEvidence({ id: c.id, base: (verdict === 'flaky' ? 'failed' : verdict) as 'met' | 'failed' | 'unproven' | 'untested', tests, weak, adversarial: options.adversarial?.get(c.id), ci: options.ci });
     const required = requiredLevel(c, options.minLevel ?? DEFAULT_MIN_LEVEL);
     // Met needs the evidence the criterion asks for, on top of the test rules.
     if (verdict === 'met' && grade.level < required) verdict = 'insufficient';
+    const interrupted = cut.length > 0 && (verdict === 'met' || verdict === 'insufficient' || verdict === 'unproven');
+    if (interrupted) verdict = 'partial';
     const entry: LedgerEntry = { id: c.id, text: c.text, verdict, tests: all, level: grade.level, required };
     if (setAside.length > 0) entry.quarantined = setAside.map((t) => ({ title: t.title, owner: t.quarantined!.owner, expires: t.quarantined!.expires }));
+    if (interrupted) entry.reason = `the report ends inside the test ${JSON.stringify(cut[0]!.title)}, so its pass cannot be trusted: the run was cut off`;
     if (grade.gaps.length > 0) entry.gaps = grade.gaps;
     if (weak.length > 0) entry.weak = weak;
     return entry;
   });
+  const entries = applyRunAssessment(built, options.run);
   return {
     issue: proof.issue,
     title: proof.title,
     entries,
     proven: entries.every((e) => e.verdict === 'met'),
+    ...(options.run?.build ? { build: options.run.build } : {}),
+    ...(options.run?.partial ? { incomplete: options.run.partial.reasons } : {}),
   };
 }
 
-const MARK: Record<Verdict, string> = { met: 'met', failed: 'FAILED', unproven: 'UNPROVEN (no assertions)', untested: 'untested', insufficient: 'INSUFFICIENT EVIDENCE', flaky: 'FLAKY (passed only on retry)' };
+const MARK: Record<Verdict, string> = { met: 'met', failed: 'FAILED', unproven: 'UNPROVEN (no assertions)', untested: 'untested', insufficient: 'INSUFFICIENT EVIDENCE', flaky: 'FLAKY (passed only on retry)', partial: 'PARTIAL (run looks incomplete)', 'wrong-build': 'WRONG BUILD' };
 
 /** Human label for a verdict, shared by the markdown ledger and other renderers. */
 export function verdictLabel(verdict: Verdict): string {
@@ -151,6 +171,7 @@ export function renderLedgerMarkdown(ledger: Ledger, options: RenderLedgerOption
   const lines = [
     `### okproof · #${ledger.issue} ${ledger.title}`,
     '',
+    ...renderDecision(ledger),
     `${ledger.proven ? 'Proven' : 'Not proven'}: ${met} of ${ledger.entries.length} criteria met.`,
     '',
     '| Criterion | Verdict | Level | Evidence |',
@@ -160,6 +181,7 @@ export function renderLedgerMarkdown(ledger: Ledger, options: RenderLedgerOption
       if (e.verdict === 'unproven') {
         evidence = `weak tests, add a real assertion: ${(e.weak ?? e.tests.map((t) => t.title)).join(', ')}`;
       }
+      if ((e.verdict === 'partial' || e.verdict === 'wrong-build') && e.reason) evidence = e.reason;
       if (e.verdict === 'insufficient' && e.gaps?.[0]) evidence = `needs E${e.required}: ${e.gaps.slice(0, Math.max(1, (e.required ?? 0) - (e.level ?? 0))).join('; then ')}`;
       if (e.verdict === 'flaky') evidence = `passed only on retry: ${e.tests.filter((t) => t.status === 'flaky').map((t) => t.title).join(', ')}`;
       if (options.evidenceUrl && evidence !== '—') evidence = `[${linkText(evidence)}](${options.evidenceUrl})`;

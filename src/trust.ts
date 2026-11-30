@@ -16,6 +16,7 @@ import { prepareOutcomes } from './prepare.js';
 import type { TagScope } from './tag-scope.js';
 import { parseProof } from './proof.js';
 import { applyVerifyFile, readVerifyFile } from './verify/ledger.js';
+import { assessMetas } from './build-identity.js';
 import { readAdversarial, type EvidenceLevel } from './evidence.js';
 
 export type ResultsFormat = 'junit' | 'ctrf';
@@ -71,6 +72,7 @@ export async function ledgersFromResults(dir: string, results: string | string[]
   opts.onOutcomes?.(outcomes);
   const results_sha256 = loaded.digest;
   const run = opts.run ?? runIdentity();
+  const assessed = await assessMetas(loaded.metas);
   const ledgers: Ledger[] = [];
   for (const name of await proofNames(dir)) {
     const source = await readFile(join(dir, name), 'utf8');
@@ -86,6 +88,7 @@ export async function ledgersFromResults(dir: string, results: string | string[]
       minLevel: opts.minLevel,
       adversarial: await readAdversarial(dir, proof),
       ci: { resultsBound: true, proofMatchesBase: opts.proofMatchesBase === true },
+      run: assessed,
     });
     let ledger: Ledger = { ...built, results_sha256, proof_sha256: sha256Hex(source), results: loaded.files, run };
     // A confirmed verifier refutation can only make a criterion fail, never pass.

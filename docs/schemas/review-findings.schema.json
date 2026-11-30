@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/rudr19/okproof/docs/schemas/review-findings.schema.json",
+  "title": "okproof review findings",
+  "description": "Input of `okproof verify-findings`: a list of findings, or an object with a `findings` list.",
+  "oneOf": [
+    { "type": "array", "items": { "$ref": "#/$defs/finding" }, "maxItems": 500 },
+    {
+      "type": "object",
+      "required": ["findings"],
+      "properties": { "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" }, "maxItems": 500 } }
+    }
+  ],
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "required": ["id", "title", "claim"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "description": "Unique within the file." },
+        "title": { "type": "string", "minLength": 1 },
+        "claim": { "type": "string", "minLength": 1 },
+        "file": { "type": "string", "description": "Path inside the repository." },
+        "line": { "type": "integer", "minimum": 1 },
+        "quote": { "type": "string", "maxLength": 4000 },
+        "severity": { "enum": ["low", "medium", "high", "critical"] },
+        "rev": { "type": "string", "description": "Commit the review was written against." },
+        "repro": {
+          "oneOf": [
+            { "type": "string", "description": "Shorthand for {command}." },
+            { "type": "object", "required": ["command"], "properties": { "command": { "type": "string" } } },
+            {
+              "type": "object",
+              "required": ["actions"],
+              "properties": { "actions": { "type": "array", "items": { "type": "object" } }, "baseUrl": { "type": "string" } }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

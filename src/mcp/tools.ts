@@ -13,6 +13,7 @@ import { renderSuggestions, suggestTests } from '../suggest.js';
 import type { Ledger, LedgerEntry, Verdict } from '../ledger.js';
 import { evaluateGate, parseIssueList, staleness } from '../gate.js';
 import { ledgersFromResults } from '../trust.js';
+import { FINDINGS_SCHEMA, runFindingsTool } from './findings-tool.js';
 import { DEFAULT_MIN_LEVEL, asLevel, formatLevel, requiredLevel, shortfall } from '../evidence.js';
 
 export interface ToolContext {
@@ -211,7 +212,7 @@ function mergeLedger(proof: ProofFile, ledger: Ledger | undefined): Row[] {
   return proof.criteria.map((c) => {
     const found = ledger?.entries?.find((e) => e.id === c.id);
     const verdict: Verdict =
-      found && (found.verdict === 'met' || found.verdict === 'failed' || found.verdict === 'unproven' || found.verdict === 'insufficient') ? found.verdict : 'untested';
+      found && (found.verdict === 'met' || found.verdict === 'failed' || found.verdict === 'unproven' || found.verdict === 'insufficient' || found.verdict === 'flaky' || found.verdict === 'partial' || found.verdict === 'wrong-build') ? found.verdict : 'untested';
     // The proof line sets the requirement; a ledger's own "required" is only what it was built with.
     const required = requiredLevel(c, asLevel(found?.required) ?? DEFAULT_MIN_LEVEL);
     return { entry: { id: c.id, text: c.text, verdict, tests: found?.tests ?? [], weak: found?.weak, level: asLevel(found?.level) ?? (found ? undefined : 0), required, gaps: Array.isArray(found?.gaps) ? found.gaps : undefined } };
@@ -340,6 +341,12 @@ const okproof_status: ToolDefinition = {
           const why =
             e.verdict === 'failed'
               ? 'a tagged test failed; fix the code (not the criterion) and re-run'
+              : e.verdict === 'flaky'
+                ? 'its tests passed only on a retry; fix the flaky test (or quarantine it with an owner and expiry)'
+                : e.verdict === 'wrong-build'
+                ? 'the results were recorded against a different build than the one expected; re-run the tests on the build under review'
+                : e.verdict === 'partial'
+                  ? 'the test run looks incomplete (missing testcases or an abort marker); re-run the whole suite'
               : e.verdict === 'unproven'
                 ? `add a real assertion to ${weakNames}: it passed but asserted nothing, and silence is not proof`
                 : 'no passing test claims it; write one and tag its title';
@@ -535,7 +542,22 @@ const okproof_suggest: ToolDefinition = {
   },
 };
 
-export const tools: ToolDefinition[] = [okproof_criteria, okproof_status, okproof_ingest_junit, okproof_add_criterion, okproof_lint, okproof_suggest];
+const okproof_verify_findings: ToolDefinition = {
+  name: 'okproof_verify_findings',
+  description:
+    'Check review findings (machine or human) against the code with no model: confirmed (the quoted code is still there and the repro still fails), fixed, false-positive-suspect (the quoted code never existed), outside-scope (not in the PR diff) or unverified. ' +
+    'Call it on a review before acting on the review, to separate real findings from invented ones.',
+  inputSchema: FINDINGS_SCHEMA,
+  async handler(args, ctx) {
+    try {
+      return await runFindingsTool(args, ctx.cwd, (p) => resolveInside(ctx.cwd, p, 'findings'));
+    } catch (e) {
+      throw e instanceof ToolFailure ? e : new ToolFailure((e as Error).message);
+    }
+  },
+};
+
+export const tools: ToolDefinition[] = [okproof_criteria, okproof_status, okproof_ingest_junit, okproof_add_criterion, okproof_lint, okproof_suggest, okproof_verify_findings];
 
 /** Run a tool; handler failures become isError results, never throw. */
 export async function runTool(tool: ToolDefinition, args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
