@@ -8,7 +8,6 @@
 
   The ruleset it applies:
     - block deletion and force pushes (non_fast_forward)
-    - require signed commits on main (required_signatures; GitHub signs squash merges made in the web UI)
     - require linear history
     - require a pull request: stale approvals dismissed on push, review conversations resolved,
       the approving review count and code-owner review set by parameters
@@ -93,7 +92,6 @@ $json = @"
     { "type": "deletion" },
     { "type": "non_fast_forward" },
     { "type": "required_linear_history" },
-    { "type": "required_signatures" },
     {
       "type": "pull_request",
       "parameters": {
