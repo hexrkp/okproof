@@ -188,6 +188,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write # lets okproof post and update its one PR comment
+      checks: write # lets okproof publish its check run
     steps:
       - uses: ${CHECKOUT}
         with:

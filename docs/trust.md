@@ -103,9 +103,9 @@ okproof verify --url http://localhost:3000 \
   `{ cookies: [{ name, value, domain, path, expires, httpOnly, secure, sameSite }], origins: [{ origin, localStorage: [{ name, value }] }] }`.
   Cookies are set with `Network.setCookies`. localStorage entries are written
   for each origin before the page's own scripts run.
-- `--header 'Name: value'` (repeatable): extra HTTP headers, set with
-  `Network.setExtraHTTPHeaders`. Chrome sends them on every request the page
-  makes, including to third-party origins, so use test credentials only.
+- `--header 'Name: value'` (repeatable): extra HTTP headers, added only to
+  requests for the app's own origin (never to third-party origins). Use test
+  credentials anyway.
 - `--login <script.mjs>`: a module whose default export is
   `async (page) => void`, run before each criterion (and before each replay),
   where `page` is okproof's driver `Page` (`goto`, `click(ref)`, `type(ref, text)`,

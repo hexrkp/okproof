@@ -48,7 +48,14 @@ export interface FinalizeResult {
 
 export async function finalize(outcomes: TestOutcome[], options: FinalizeOptions = {}): Promise<FinalizeResult> {
   const dir = options.dir ?? '.okproof';
-  const files = (await readdir(dir)).filter(
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    return { ledgers: [], lines: [`okproof: no proof folder at ${dir}, nothing to do`] };
+  }
+  const files = names.filter(
     (f) => f.endsWith('.md') && !f.startsWith('ledger-') && (!options.issue || f === `${options.issue}.md`),
   );
   const strict = options.strictAssertions ?? process.env.OKPROOF_STRICT_ASSERTIONS === '1';
@@ -57,7 +64,14 @@ export async function finalize(outcomes: TestOutcome[], options: FinalizeOptions
   const lines: string[] = [];
   for (const f of files) {
     const proofText = await readFile(join(dir, f), 'utf8');
-    const proof = parseProof(proofText);
+    let proof;
+    try {
+      proof = parseProof(proofText);
+    } catch (e) {
+      // One malformed proof file must not stop the ledgers for the others; the gate reports it by file.
+      lines.push(`okproof: ${f} skipped: ${(e as Error).message}`);
+      continue;
+    }
     const adversarial = await readAdversarial(dir, proof);
     const ci = { resultsBound: options.resultsSha256 !== undefined, proofMatchesBase: options.proofMatchesBase === true };
     let ledger: Ledger = { ...buildLedger(proof, outcomes, { strictAssertions: strict, minLevel: options.minLevel, adversarial, ci, run }), ...(options.resultsSha256 ? { results_sha256: options.resultsSha256 } : {}), proof_sha256: sha256Hex(proofText), run: runIdentity(), ...(options.ledgerExtra ?? {}) };

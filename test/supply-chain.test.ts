@@ -204,3 +204,8 @@ test('action.yml: the E4 base comparison covers every proof folder, not only dir
   assert.match(step, /\$\{PROOF_DIRS:-\$DIR\}/, 'it must iterate proof-dirs, falling back to dir');
   assert.match(step, /git diff --quiet FETCH_HEAD HEAD -- "\$d"/, 'it must diff each folder');
 });
+
+test('init workflow can publish the check run (checks: write)', () => {
+  const yml = workflowFor('playwright', okproofActionRef({ commit: SHA, version: '0.4.0' }));
+  assert.match(yml, /checks: write/);
+});
