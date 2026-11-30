@@ -25,6 +25,7 @@ wanted: see [reviewers-wanted.md](reviewers-wanted.md).
 | Review conversations must be resolved | Yes |
 | Force push and branch deletion | Blocked |
 | Linear history | Required |
+| Signed commits on `main` | Required. GitHub signs squash merges made through the pull request page, so no one needs a local signing key to merge. |
 | `.okproof/`, `.github/`, `action.yml` owned in CODEOWNERS | Yes, by `@okproof` and `@hexrkp` ([CODEOWNERS](../.github/CODEOWNERS)) |
 
 So every change needs passing checks and an approval before it merges. Both
