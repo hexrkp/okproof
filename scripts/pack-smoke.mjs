@@ -85,9 +85,14 @@ try {
     join(project, '.okproof', '1.md'),
     '## #1 Smoke test\n- [ ] A visitor can sign in\n- [ ] A visitor can sign out\n',
   );
-  const env = { ...process.env, OKPROOF_NO_COMMENT: '1' };
-  delete env.GITHUB_ACTIONS;
-  delete env.GITHUB_STEP_SUMMARY;
+  // Start from a clean environment. Real CI runners set many GITHUB_* variables
+  // (GITHUB_OUTPUT makes the Action scripts write to a file, not stdout, and
+  // GITHUB_ACTIONS turns on comment publishing), which must not leak into the smoke checks.
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('GITHUB_') || key.startsWith('OKPROOF_') || key === 'GH_TOKEN' || key === 'CI' || key === 'RUNNER_TEMP') delete env[key];
+  }
+  env.OKPROOF_NO_COMMENT = '1';
   const cliRun = (...args) => run(process.execPath, [cli, ...args], { cwd: project, env });
   const expect = (label, r, code, mustInclude) => {
     if (r.status !== code) fail(`${label}: exit ${r.status}, wanted ${code}\n${r.stdout}${r.stderr}`);
