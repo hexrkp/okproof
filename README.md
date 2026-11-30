@@ -1060,6 +1060,8 @@ API.
 issue to argue for a change.
 
 - Next: more runner coverage.
+- Next, **not built yet**: reviewer tools: a criteria-diff check against the base branch, a reviewer table
+  in the PR comment, and case tables as criteria (see [reviewing a pull request](docs/reviewing-prs.md)).
 - Later, **not built yet**: "Harden" (commit passing verifier runs as tests
   linked to criteria), a **hosted proof page** with history, and Firefox and
   WebKit in the driver.

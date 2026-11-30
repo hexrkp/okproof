@@ -17,6 +17,12 @@ is not finished until okproof says so.
    work through its "Next steps". Do not report completion while any criterion is
    failed or untested.
 
+If the okproof tools (`okproof_criteria`, `okproof_status`, ...) are not available in this session, the
+MCP server is not connected. Do not skip the check: use the CLI from the repo root instead.
+`npx okproof check` lists the criteria, and `npx okproof gate --results <junit.xml|ctrf.json>` gives the
+same verdict as `okproof_status`. To connect the server, run `npx okproof init --agents` or add
+`npx okproof mcp` to the agent's MCP settings (see the README, "Use with coding agents").
+
 Rules:
 
 - Use `okproof_add_criterion` to record a new requirement you discover. There is no
