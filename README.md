@@ -93,7 +93,7 @@ Write JUnit XML (or CTRF JSON), then `npx okproof ingest <file>`.
 
 | Runner | Reporter flag | Then |
 | --- | --- | --- |
-| Playwright | `npx playwright test --reporter=junit` (set `PLAYWRIGHT_JUNIT_OUTPUT_NAME=junit.xml`) | `npx okproof ingest junit.xml` |
+| Playwright | `npx playwright test --reporter=junit` (set `PLAYWRIGHT_JUNIT_OUTPUT_NAME=junit.xml`). Playwright's JUnit file shows a test that passed on retry as a plain pass, so use the okproof reporter or CTRF if you need **flaky** to be detected. | `npx okproof ingest junit.xml` |
 | Vitest | `npx vitest run --reporter=junit --outputFile=junit.xml` | `npx okproof ingest junit.xml` |
 | Jest | `npx jest --reporters=default --reporters=jest-junit` (needs `jest-junit`) | `npx okproof ingest junit.xml` |
 | pytest | `python -m pytest --junitxml=junit.xml` | `npx okproof ingest junit.xml` |
@@ -149,7 +149,7 @@ A test claims a criterion by carrying `[okproof:<id>]` in the title the runner r
 | Cypress | `--reporter junit --reporter-options mochaFile=results/junit-[hash].xml`, then `--results 'results/*.xml'`. A single `mochaFile=junit.xml` is overwritten by each spec. |
 | Playwright | Shards write one file each; ingest them with a glob. The okproof reporter counts `expect` steps. |
 
-`okproof lint` scans JavaScript, TypeScript, Python, Go, Java, Kotlin and C# test files. For Java, Kotlin and C# the tag normally sits in an annotation or attribute; lint judges the next method body. A method with no block body (an abstract method, a Kotlin or C# expression body) is not judged. Assertion words it recognises: `assertEquals`, `assertThat`, `Assert.`, `Assertions.`, `.Should()` and the other assertion words listed above.
+`okproof lint` scans JavaScript, TypeScript, Python, Go, Java, Kotlin and C# test files (`*.test.*`, `*.spec.*`, `*.e2e.*`, Cypress `*.cy.*`, files under `__tests__/`, and the Python, Go, Java, Kotlin and C# conventions). It does not read Ruby, PHP or Rust tests: their criteria are judged on the runner's results alone. For Java, Kotlin and C# the tag normally sits in an annotation or attribute; lint judges the next method body. A method with no block body (an abstract method, a Kotlin or C# expression body) is not judged. Assertion words it recognises: `assertEquals`, `assertThat`, `Assert.`, `Assertions.`, `.Should()` and the other assertion words listed above.
 
 ### Limits worth knowing
 

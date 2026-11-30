@@ -101,7 +101,7 @@ Write JUnit XML (or CTRF JSON), then `npx okproof ingest <file>`.
 
 | Runner | Reporter flag | Then |
 | --- | --- | --- |
-| Playwright | `npx playwright test --reporter=junit` (set `PLAYWRIGHT_JUNIT_OUTPUT_NAME=junit.xml`) | `npx okproof ingest junit.xml` |
+| Playwright | `npx playwright test --reporter=junit` (set `PLAYWRIGHT_JUNIT_OUTPUT_NAME=junit.xml`). Playwright's JUnit file shows a test that passed on retry as a plain pass, so use the okproof reporter or CTRF if you need **flaky** to be detected. | `npx okproof ingest junit.xml` |
 | Vitest | `npx vitest run --reporter=junit --outputFile=junit.xml` | `npx okproof ingest junit.xml` |
 | Jest | `npx jest --reporters=default --reporters=jest-junit` (needs `jest-junit`) | `npx okproof ingest junit.xml` |
 | pytest | `python -m pytest --junitxml=junit.xml` | `npx okproof ingest junit.xml` |
@@ -157,7 +157,7 @@ A test claims a criterion by carrying `[okproof:<id>]` in the title the runner r
 | Cypress | `--reporter junit --reporter-options mochaFile=results/junit-[hash].xml`, then `--results 'results/*.xml'`. A single `mochaFile=junit.xml` is overwritten by each spec. |
 | Playwright | Shards write one file each; ingest them with a glob. The okproof reporter counts `expect` steps. |
 
-`okproof lint` scans JavaScript, TypeScript, Python, Go, Java, Kotlin and C# test files. For Java, Kotlin and C# the tag normally sits in an annotation or attribute; lint judges the next method body. A method with no block body (an abstract method, a Kotlin or C# expression body) is not judged. Assertion words it recognises: `assertEquals`, `assertThat`, `Assert.`, `Assertions.`, `.Should()` and the other assertion words listed above.
+`okproof lint` scans JavaScript, TypeScript, Python, Go, Java, Kotlin and C# test files (`*.test.*`, `*.spec.*`, `*.e2e.*`, Cypress `*.cy.*`, files under `__tests__/`, and the Python, Go, Java, Kotlin and C# conventions). It does not read Ruby, PHP or Rust tests: their criteria are judged on the runner's results alone. For Java, Kotlin and C# the tag normally sits in an annotation or attribute; lint judges the next method body. A method with no block body (an abstract method, a Kotlin or C# expression body) is not judged. Assertion words it recognises: `assertEquals`, `assertThat`, `Assert.`, `Assertions.`, `.Should()` and the other assertion words listed above.
 
 ### Limits worth knowing
 
@@ -1068,6 +1068,8 @@ API.
 issue to argue for a change.
 
 - Next: more runner coverage.
+- Next, **not built yet**: reviewer tools: a criteria-diff check against the base branch, a reviewer table
+  in the PR comment, and case tables as criteria (see [reviewing a pull request](docs/reviewing-prs.md)).
 - Later, **not built yet**: "Harden" (commit passing verifier runs as tests
   linked to criteria), a **hosted proof page** with history, and Firefox and
   WebKit in the driver.
@@ -2143,7 +2145,7 @@ One `## id: title` section per finding, then `- key: value` lines. A quote may b
 
 ## Repro commands are off by default
 
-A findings file is untrusted input, and a `command` in it would run on your machine. Commands run only with `--allow-commands` (MCP: `allow_commands: true`). Without it a finding with a command repro is `unverified` and the reason says why. A command that exits non-zero counts as "still fails", so it is `confirmed`; exit 0 is `fixed`. Commands run through the shell in `--cwd` (default: the working directory) with a 5 minute limit.
+A findings file is untrusted input, and a `command` in it would run on your machine. Commands run only with `--allow-commands`. Over MCP both sides must agree: the person who starts the server passes `okproof mcp --allow-commands` (or sets `OKPROOF_MCP_ALLOW_COMMANDS=1`), and the agent passes `allow_commands: true`. An agent cannot switch commands on by itself. Without it a finding with a command repro is `unverified` and the reason says why. A command that exits non-zero counts as "still fails", so it is `confirmed`; exit 0 is `fixed`. Commands run through the shell in `--cwd` (default: the working directory) with a 5 minute limit.
 
 Action-list repros are replayed in a fresh Chrome by the same engine as `okproof verify --replay-only`. They need `--url` (or `repro.baseUrl`), and must contain at least one assertion: a replay with no assertion proves nothing.
 
@@ -2217,6 +2219,52 @@ will switch on required approvals once you are there (see "What changes when a s
 
 Contributions follow [CONTRIBUTING.md](../CONTRIBUTING.md) and the [Code of Conduct](../CODE_OF_CONDUCT.md). Reviewing
 does not require signing the CLA; contributing code does.
+
+---
+
+Source file: docs/reviewing-prs.md
+
+# Reviewing a pull request with okproof
+
+For a reviewer or tester who does not run builds or tests and does not edit the repository. okproof can
+help on the review side, but only with what it already does. This page says what that is and what is not
+built yet.
+
+## What works today, read-only
+
+The author (or the author's coding agent) keeps the criteria in `.okproof/<issue>.md` and the tests
+tagged `[okproof:<id>]`. CI runs the tests. You then read, and run nothing:
+
+1. **The check run and PR comment** from the okproof Action show each criterion as met, failed,
+   unproven, untested, insufficient, flaky, partial or wrong-build, with the evidence level.
+2. **Download the CI results** (the JUnit or CTRF artifact) and run
+   `npx okproof explain <id> --results <file>` for one criterion, or
+   `npx okproof gate --results <file>` for the whole verdict. These read files; they do not run tests.
+3. **`npx okproof lint`** reads the test source and flags weak or unrelated assertions. It does not
+   execute anything.
+4. **`npx okproof check --issue-body <file> --issue <n>`** compares the proof file with the issue text and
+   shows criteria that were added, removed or reworded after the issue was written.
+
+## What to check as a reviewer
+
+- Every criterion in the issue has a criterion in the proof file, with the same meaning.
+- Every criterion has a test that really asserts it (not an empty or trivial one).
+- The pull request did not weaken a criterion: reworded it to be easier, lowered its evidence level, added
+  `pre`, or deleted it. Today you read the diff of `.okproof/` for this. Put `.okproof/` under CODEOWNERS
+  so a change to it needs your approval (see [trust.md](trust.md)).
+
+## Not built yet
+
+These are roadmap, not features:
+
+- A **criteria-diff check** that lists removed, edited and lowered criteria against the base branch.
+- A **reviewer table** in the PR comment: criterion, the test that claims it (file and line), whether that
+  test changed in this pull request, and its result.
+- **Case tables as criteria**: building criteria from an issue's table of cases (ID, case, expected)
+  instead of checkboxes.
+
+Today there is also no way to use okproof without an `.okproof/` folder in the repository, so a reviewer
+who cannot add files needs the author to add them first.
 
 ---
 
@@ -2367,9 +2415,9 @@ okproof verify --url http://localhost:3000 \
   `{ cookies: [{ name, value, domain, path, expires, httpOnly, secure, sameSite }], origins: [{ origin, localStorage: [{ name, value }] }] }`.
   Cookies are set with `Network.setCookies`. localStorage entries are written
   for each origin before the page's own scripts run.
-- `--header 'Name: value'` (repeatable): extra HTTP headers, set with
-  `Network.setExtraHTTPHeaders`. Chrome sends them on every request the page
-  makes, including to third-party origins, so use test credentials only.
+- `--header 'Name: value'` (repeatable): extra HTTP headers, added only to
+  requests for the app's own origin (never to third-party origins). Use test
+  credentials anyway.
 - `--login <script.mjs>`: a module whose default export is
   `async (page) => void`, run before each criterion (and before each replay),
   where `page` is okproof's driver `Page` (`goto`, `click(ref)`, `type(ref, text)`,
