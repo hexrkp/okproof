@@ -205,6 +205,19 @@ export class Page {
     return true;
   }
 
+  /** Goes forward one history entry. Returns false when there is nothing to go forward to. */
+  async forward(): Promise<boolean> {
+    const h = await this.send<{ currentIndex: number; entries: { id: number }[] }>('Page.getNavigationHistory');
+    const next = h.entries[h.currentIndex + 1];
+    if (!next) return false;
+    const loaded = this.cdp.waitFor('Page.loadEventFired', this.sessionId, 3000);
+    loaded.catch(() => { /* bfcache restore */ });
+    await this.send('Page.navigateToHistoryEntry', { entryId: next.id });
+    await loaded.catch(() => undefined);
+    this.refs = new Map();
+    return true;
+  }
+
   async setViewport(width: number, height: number): Promise<void> {
     await this.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   }
