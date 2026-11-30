@@ -20,6 +20,8 @@ export interface ToolContext {
   cwd: string;
   /** Per-server-session state (the protocol creates one). Without it no session limits apply. */
   state?: { adds: number };
+  /** Set only by the server operator (`okproof mcp --allow-commands`); an agent's own request never sets it. */
+  allowCommands?: boolean;
 }
 
 /** Most criteria one MCP server session may add, so a looping agent cannot flood a proof file. */
@@ -550,7 +552,7 @@ const okproof_verify_findings: ToolDefinition = {
   inputSchema: FINDINGS_SCHEMA,
   async handler(args, ctx) {
     try {
-      return await runFindingsTool(args, ctx.cwd, (p) => resolveInside(ctx.cwd, p, 'findings'));
+      return await runFindingsTool(args, ctx.cwd, (p) => resolveInside(ctx.cwd, p, 'findings'), ctx.allowCommands === true);
     } catch (e) {
       throw e instanceof ToolFailure ? e : new ToolFailure((e as Error).message);
     }
