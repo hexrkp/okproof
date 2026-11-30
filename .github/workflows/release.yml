@@ -127,3 +127,46 @@ jobs:
         run: |
           git tag -f v0 "$GITHUB_SHA"
           git push -f origin refs/tags/v0
+
+  # Optional: lists the released version in the official MCP Registry. Off by
+  # default; set the repository variable MCP_REGISTRY to "true" to enable it.
+  # Runs only after a successful npm publish (the registry checks that the npm
+  # package exists and carries the matching mcpName). See docs/mcp-registry.md.
+  mcp-registry:
+    needs: publish
+    if: ${{ vars.MCP_REGISTRY == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # GitHub OIDC login to the registry
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.21
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: server.json matches this release
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          [ "$tag" = "$(node -p "require('./server.json').version")" ] || { echo "::error::server.json version does not match tag v$tag"; exit 1; }
+          node scripts/check-server-json.mjs
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish

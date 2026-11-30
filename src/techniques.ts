@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import type { Ledger } from './ledger.js';
 import type { ProofFile } from './proof.js';
 import { criteriaHash } from './verify/ledger.js';
+import { mutateFindings } from './mutate-findings.js';
 
 export type SideState = 'pass' | 'fail' | 'missing';
 
@@ -96,6 +97,7 @@ export const isPre = (c: { pre?: boolean; text: string }): boolean => c.pre === 
 export interface Allow {
   allowPreexisting?: boolean;
   allowUncovered?: boolean;
+  allowSurvivors?: boolean;
 }
 
 export interface Finding {
@@ -166,6 +168,7 @@ export async function techniqueFindings(dir: string, proof: ProofFile, allow: Al
       }
     }
   }
+  out.push(...(await mutateFindings(dir, proof, allow.allowSurvivors === true)));
   return out;
 }
 

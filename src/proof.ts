@@ -145,7 +145,8 @@ export function parseProof(source: string): ProofFile {
   return { issue, title, criteria, ...(requireVerify ? { requireVerify } : {}), ...(placeholder ? { placeholder } : {}) };
 }
 
-const TAG = /\[okproof:([\w-]+\.[a-z0-9-]+)\]/g;
+// A tag may carry a 4-hex text hash, [okproof:142.3#a1b2] (see taghash.ts); both forms claim the criterion.
+const TAG = /\[okproof:([\w-]+\.[a-z0-9-]+)(?:#[0-9a-f]{4})?\]/g;
 
 /** Criterion ids a test title claims, e.g. "upgrade works [okproof:142.1]". */
 export function claimedCriteria(testTitle: string): string[] {

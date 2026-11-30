@@ -8,6 +8,7 @@ import { parseProof, type ProofFile } from './proof.js';
 import type { Ledger } from './ledger.js';
 import { criteriaHash, readVerifyFile } from './verify/ledger.js';
 import { techniqueFindings } from './techniques.js';
+import { staleTagProblems } from './taghash.js';
 import { DEFAULT_MIN_LEVEL, effectiveLevel, requiredLevel, shortfall, type EvidenceLevel } from './evidence.js';
 
 export interface GateOptions {
@@ -23,6 +24,8 @@ export interface GateOptions {
   allowPreexisting?: boolean;
   /** Accept criteria whose tests stay green when the change is reverted (okproof revert-check). */
   allowUncovered?: boolean;
+  /** Accept criteria with surviving mutants (okproof revert-check --mutate). */
+  allowSurvivors?: boolean;
   /** Evidence level required of a criterion whose proof line names none. Default E2. */
   minLevel?: EvidenceLevel;
   /** Issues the pull request links: each needs its own proof file, or the gate fails. */
@@ -300,6 +303,7 @@ async function evaluateGateCore(dir: string, options: GateOptions = {}): Promise
     }
     // Differential and revert-check results, when present, can fail a criterion the tests call met.
     for (const f of await techniqueFindings(dir, proof, options)) problems.push(f.message);
+    problems.push(...staleTagProblems(proof, ledger));
   }
 
   // A ledger with no proof file means a proof file was deleted.

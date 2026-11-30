@@ -157,7 +157,7 @@ export async function runGate(list: string[], opts: RunGateOptions): Promise<num
         return 2;
       }
     }
-    const result = await evaluateGate(dir, { allowEmpty: a.allowEmpty, requireVerify: a.requireVerify, ledgers, allowPreexisting: a.allowPreexisting, allowUncovered: a.allowUncovered, minLevel: opts.minLevel, replays, requireReplays: a.requireReplays });
+    const result = await evaluateGate(dir, { allowEmpty: a.allowEmpty, requireVerify: a.requireVerify, ledgers, allowPreexisting: a.allowPreexisting, allowUncovered: a.allowUncovered, allowSurvivors: a.allowSurvivors, minLevel: opts.minLevel, replays, requireReplays: a.requireReplays });
     const names = await proofNameProblems(dir);
     results.push({ dir, ok: result.ok && names.length === 0, problems: [...result.problems, ...names], notes: result.notes, ...(ledgers ? { ledgers } : {}) });
     group.ledgers = ledgers ?? (await committedLedgers(dir));

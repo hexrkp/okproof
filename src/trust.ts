@@ -129,6 +129,7 @@ export interface GateArgs {
   allowEmpty: boolean;
   allowPreexisting: boolean;
   allowUncovered: boolean;
+  allowSurvivors: boolean;
   requireVerify: boolean;
   allowQuarantined: boolean;
   json: boolean;
@@ -139,7 +140,7 @@ export interface GateArgs {
 
 /** Parses the arguments after `okproof gate`. `--format` and `--lint` are handled by the caller. */
 export function parseGateArgs(list: string[]): GateArgs {
-  const out: GateArgs = { dirs: [], results: [], requireIssues: [], allowEmpty: false, allowPreexisting: false, allowUncovered: false, requireVerify: false, allowQuarantined: false, json: false, requireReplays: false };
+  const out: GateArgs = { dirs: [], results: [], requireIssues: [], allowEmpty: false, allowPreexisting: false, allowUncovered: false, allowSurvivors: false, requireVerify: false, allowQuarantined: false, json: false, requireReplays: false };
   const dirFlags: string[] = [];
   let positional: string | undefined;
   const need = (flag: string, v: string | undefined): string => {
@@ -151,6 +152,7 @@ export function parseGateArgs(list: string[]): GateArgs {
     if (a === '--allow-empty') out.allowEmpty = true;
     else if (a === '--allow-preexisting') out.allowPreexisting = true;
     else if (a === '--allow-uncovered') out.allowUncovered = true;
+    else if (a === '--allow-survivors') out.allowSurvivors = true;
     else if (a === '--require-verify') out.requireVerify = true;
     else if (a === '--allow-quarantined') out.allowQuarantined = true;
     else if (a === '--json') out.json = true;

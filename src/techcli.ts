@@ -1,6 +1,7 @@
 // Command-line handlers for `okproof diff` and `okproof revert-check`.
 import { runDifferential } from './differential.js';
 import { runRevertCheck } from './revert.js';
+import { runMutate } from './mutate-run.js';
 
 interface Parsed {
   values: Map<string, string>;
@@ -60,7 +61,12 @@ export async function runDiffCommand(list: string[], format: string | undefined)
 /** okproof revert-check: returns the exit code (0 covered, 1 uncovered, 2 could not run). */
 export async function runRevertCommand(list: string[], format: string | undefined): Promise<number> {
   try {
-    const p = parse(list, ['base', 'test', 'results', 'format', 'issue', 'timeout', 'max-runs'], ['allow-uncovered'], 'revert-check');
+    const p = parse(list, ['base', 'test', 'results', 'format', 'issue', 'timeout', 'max-runs', 'max-mutants'], ['allow-uncovered', 'mutate', 'allow-survivors'], 'revert-check');
+    if (p.switches.has('mutate')) {
+      const m = await runMutate({ ...common(p, 'revert-check --mutate', format), allowSurvivors: p.switches.has('allow-survivors'), maxMutants: positiveInt(p, 'max-mutants', 20, 1000), log: (l) => console.log(l) });
+      if (!m.ok) console.error('okproof revert-check --mutate: some criteria are weakly covered: mutants of their code survived.');
+      return m.ok ? 0 : 1;
+    }
     const r = await runRevertCheck({
       ...common(p, 'revert-check', format),
       allowUncovered: p.switches.has('allow-uncovered'),
