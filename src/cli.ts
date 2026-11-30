@@ -47,7 +47,7 @@ import { assessRun } from './build-identity.js';
 import { runVerifyFindingsCli } from './findings-cli.js';
 import { runBriefCheckCli } from './brief-cli.js';
 
-const USAGE = 'Usage: okproof check [dir] [--issue-body <file> [--issue N]] | okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--check] [dir] | okproof ingest <junit.xml|ctrf.json> [dir] [--format junit|ctrf] [--lint [path|glob]] | okproof gate [dir] [--results <junit.xml|ctrf.json> [--format junit|ctrf]] [--require-issues 142,143] [--allow-empty] [--lint [path|glob]] | okproof lint [--tests <path|glob>] [--strict-relevance] [--max-claims N] [dir] | okproof init [--issue N --title T] [--runner playwright|junit|ctrf|vitest|jest|pytest] [--agents] [--workflow] [--yes] | okproof diff --base <ref> --test "<command>" --results <file> [--format junit|ctrf] [--timeout s] [--allow-preexisting] [dir] | okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [dir] | okproof doctor [--repo owner/name] [--dir .okproof] [--check <job name>] [--no-network] | okproof verify-findings <file> [--base <ref>] [--allow-commands] [--blocking-severity high] | okproof brief-check <brief.md> [dir] [--strict] | okproof mcp | okproof verify --url <baseUrl> [--probes-only | --no-probes] [--wait-until load|domcontentloaded|networkidle] [--max-steps n] [--budget-tokens n] [--model id] [options]. Any command that builds or checks ledgers also takes --min-level E0..E4 (default E2), --expect-commit <sha[,sha]>, --expect-url <origin> and --baseline <n|results file>; ingest and gate --results take --proof-matches-base';
+const USAGE = 'Usage: okproof check [dir] [--issue-body <file> [--issue N]] | okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--check] [dir] | okproof ingest <junit.xml|ctrf.json> [dir] [--format junit|ctrf] [--lint [path|glob]] | okproof gate [dir] [--results <junit.xml|ctrf.json> [--format junit|ctrf]] [--require-issues 142,143] [--allow-empty] [--lint [path|glob]] | okproof lint [--tests <path|glob>] [--strict-relevance] [--max-claims N] [dir] | okproof init [--issue N --title T] [--runner playwright|junit|ctrf|vitest|jest|pytest] [--agents] [--workflow] [--yes] | okproof diff --base <ref> --test "<command>" --results <file> [--format junit|ctrf] [--timeout s] [--allow-preexisting] [dir] | okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [dir] | okproof doctor [--repo owner/name] [--dir .okproof] [--check <job name>] [--no-network] | okproof verify-findings <file> [--base <ref>] [--allow-commands] [--blocking-severity high] | okproof brief-check <brief.md> [dir] [--strict] | okproof mcp | okproof verify --url <baseUrl> [--probes-only | --no-probes] [--no-variants] [--no-sequences] [--replay-only [--variants]] [--wait-until load|domcontentloaded|networkidle] [--max-steps n] [--budget-tokens n] [--model id] [options]. Any command that builds or checks ledgers also takes --min-level E0..E4 (default E2), --expect-commit <sha[,sha]>, --expect-url <origin> and --baseline <n|results file>; ingest and gate --results take --proof-matches-base';
 const argv = process.argv.slice(2);
 const lintRequest = (): LintRequest | undefined => (lintFlag === undefined ? undefined : { ...(typeof lintFlag === 'string' ? { tests: lintFlag } : tests !== undefined ? { tests } : {}), strictRelevance, ...(maxClaims !== undefined ? { maxClaims } : {}) });
 let format: string | undefined;
@@ -150,7 +150,7 @@ async function runVerify(): Promise<number> {
     waitUntil = w as WaitUntil;
   }
   if (f.get('replay-only') === true) {
-    const results = await replayOnly({ dir, issue, baseUrl: url, chrome: process.env.OKPROOF_CHROME, waitUntil, ...auth });
+    const results = await replayOnly({ dir, issue, baseUrl: url, chrome: process.env.OKPROOF_CHROME, waitUntil, variants: f.get('variants') === true, ...auth });
     if (results.length === 0) {
       console.error(`No repro files in ${dir}/repro. Run okproof verify first.`);
       return 2;
@@ -175,7 +175,7 @@ async function runVerify(): Promise<number> {
   }
   const probesOnly = f.get('probes-only') === true;
   if (probesOnly || f.get('no-probes') !== true) {
-    return runProbesCli({ dir, issue, url, auth, waitUntil, mode: probesOnly ? 'only' : 'first', model: str('model'), effort: str('effort') as Effort | undefined, maxSteps: Number(str('max-steps') ?? 15), strictDetectors: f.has('strict-detectors'), budgetTokens });
+    return runProbesCli({ dir, issue, url, auth, waitUntil, mode: probesOnly ? 'only' : 'first', model: str('model'), effort: str('effort') as Effort | undefined, maxSteps: Number(str('max-steps') ?? 15), strictDetectors: f.has('strict-detectors'), budgetTokens, variants: f.get('no-variants') !== true, sequences: f.get('no-sequences') !== true });
   }
   let model: AnthropicModel;
   try {
@@ -185,7 +185,7 @@ async function runVerify(): Promise<number> {
     console.error(message === MISSING_KEY_MESSAGE ? `${message}\nTo re-run saved repro scripts without a model, add --replay-only.` : message);
     return 2;
   }
-  const runs = await verify({ dir, issue, baseUrl: url, model, maxSteps: Number(str('max-steps') ?? 15), budgetTokens, strictDetectors: f.has('strict-detectors'), waitUntil, ...auth, log: (l) => console.log(l) });
+  const runs = await verify({ dir, issue, baseUrl: url, model, maxSteps: Number(str('max-steps') ?? 15), budgetTokens, strictDetectors: f.has('strict-detectors'), waitUntil, variants: f.get('no-variants') !== true, ...auth, log: (l) => console.log(l) });
   let refuted = false;
   for (const run of runs) {
     for (const r of run.results) {

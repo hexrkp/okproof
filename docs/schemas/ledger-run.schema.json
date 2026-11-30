@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/rudr19/okproof/docs/schemas/ledger-run.schema.json",
+  "title": "okproof ledger: run assessment fields",
+  "description": "Fields okproof 0.4 adds to ledger-<issue>.json. Entries may have verdict partial or wrong-build, with a plain-language reason.",
+  "type": "object",
+  "properties": {
+    "build": {
+      "type": "object",
+      "required": ["ok", "recorded", "expected"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "reason": { "type": "string" },
+        "recorded": {
+          "type": "object",
+          "required": ["source"],
+          "properties": { "commit": { "type": "string" }, "url": { "type": "string" }, "source": { "enum": ["results", "env", "none"] } }
+        },
+        "expected": {
+          "type": "object",
+          "required": ["commits"],
+          "properties": { "commits": { "type": "array", "items": { "type": "string" } }, "url": { "type": "string" } }
+        }
+      }
+    },
+    "incomplete": { "type": "array", "items": { "type": "string" }, "description": "Why the run looks incomplete." },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "verdict": { "enum": ["met", "failed", "unproven", "untested", "insufficient", "partial", "wrong-build"] },
+          "reason": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -2,6 +2,8 @@
 import type { WaitUntil } from '../driver/index.js';
 import type { AuthOptions } from './auth.js';
 import { AnthropicModel, MISSING_KEY_MESSAGE, type Effort, type ModelClient } from './model.js';
+import { readFile } from 'node:fs/promises';
+import { variantSummary, type VariantRecord } from './variants.js';
 import { savingsLine, verifyWithProbes } from './probe-run.js';
 
 export interface ProbesCliOptions {
@@ -16,11 +18,23 @@ export interface ProbesCliOptions {
   effort?: Effort;
   maxSteps: number;
   strictDetectors: boolean;
+  /** Root-cause variants of confirmed findings (CLI default on). */
+  variants?: boolean;
+  /** Sequence checks for criteria whose words match (CLI default on). */
+  sequences?: boolean;
   /** Per-criterion token budget for the model part (0: none). */
   budgetTokens?: number;
   /** Test hook: stands in for the Anthropic adapter. */
   makeModel?: () => ModelClient;
   log?: (line: string) => void;
+}
+
+async function readVariants(path: string): Promise<VariantRecord[] | undefined> {
+  try {
+    return (JSON.parse(await readFile(path, 'utf8')) as { variants?: VariantRecord[] }).variants;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Exit codes: 1 a criterion was refuted, 2 a criterion needed a model and none was available, else 0. */
@@ -36,6 +50,8 @@ export async function runProbesCli(o: ProbesCliOptions): Promise<number> {
     waitUntil: o.waitUntil,
     maxSteps: o.maxSteps,
     strictDetectors: o.strictDetectors,
+    variants: o.variants,
+    sequences: o.sequences,
     budgetTokens: o.budgetTokens,
     ...o.auth,
     ...(o.mode === 'first' ? { model: makeModel } : {}),
@@ -46,6 +62,10 @@ export async function runProbesCli(o: ProbesCliOptions): Promise<number> {
     for (const r of run.results) {
       out(`${r.criterionId}: ${r.verdict}${r.repro ? ` (repro: ${r.repro})` : ''}${r.outcome === 'probes' ? ' [probes, 0 tokens]' : ''}`);
       for (const x of r.findings) out(`  ${x.confirmed ? 'confirmed' : 'unconfirmed'} [${x.severity}] ${x.title}`);
+      if (r.repro && o.variants) {
+        const saved = await readVariants(r.repro);
+        if (saved) out(`  ${variantSummary(saved)}`);
+      }
       if (r.verdict === 'inconclusive' && r.summary) out(`  ${r.summary}`);
       refuted ||= r.verdict === 'refuted';
     }

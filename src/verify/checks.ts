@@ -14,7 +14,8 @@ export type CheckSpec =
   | { kind: 'escaped' }
   | { kind: 'notBlank' }
   | { kind: 'backRestored'; path: string; heading?: string }
-  | { kind: 'singleSubmit'; marker: string };
+  | { kind: 'singleSubmit'; marker: string }
+  | { kind: 'noFieldValue'; text: string };
 
 export interface CheckResult {
   passed: boolean;
@@ -41,6 +42,7 @@ export async function runCheck(page: Page, c: CheckSpec): Promise<CheckResult> {
     case 'notBlank': return notBlank(page);
     case 'backRestored': return backRestored(page, c.path, c.heading);
     case 'singleSubmit': return singleSubmit(page, c.marker);
+    case 'noFieldValue': return noFieldValue(page, c.text);
   }
 }
 
@@ -176,4 +178,12 @@ async function keyboard(page: Page, mode: 'reach' | 'focus'): Promise<CheckResul
     return missed.length === 0 ? ok : fail(`${missed.length} control${missed.length > 1 ? 's' : ''} cannot be reached with the Tab key: ${clip(missed.slice(0, 5).join(', '))}`);
   }
   return invisible.length === 0 ? ok : fail(`${invisible.length} focused control${invisible.length > 1 ? 's' : ''} show no visible focus indicator: ${clip(invisible.slice(0, 5).join(', '))}`);
+}
+
+/** FAILS when a form field on the page already holds `text`: a value typed in another session has come back into this visitor's form. */
+async function noFieldValue(page: Page, text: string): Promise<CheckResult> {
+  const where = await page.evaluate<string>(
+    `(function(t){var f=Array.prototype.filter.call(document.querySelectorAll('input,textarea,select'),function(e){return e.type!=='hidden'&&(e.value||'').indexOf(t)>=0})[0];return f?(f.name||f.id||f.tagName.toLowerCase()):''})(${jsLiteral(text)})`,
+  );
+  return where === '' ? ok : fail(`the form field ${JSON.stringify(where)} already holds ${JSON.stringify(clip(text, 60))}, a value entered in another session`);
 }

@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- New verdicts `partial` and `wrong-build`. A results file that looks incomplete (fewer testcases than `--baseline`, an abort or truncation marker, a summary count that disagrees with its testcases, XML that ends inside a suite) makes criteria with no evidence `partial`, and a testcase cut off at the end of the file is no longer trusted as a pass. With `--expect-commit <sha>` / `OKPROOF_EXPECT_COMMIT` (and optionally `--expect-url`), results that name another commit, or none, make every criterion `wrong-build`. The Action sets the commit by default (inputs `expect-commit`, `expect-url`, `baseline`). See `docs/proof-first.md`.
+- A "Decision" header on the ledger and PR comment: counts, the single blocking reason, and the criteria that still need a live check after deploy.
+- Root-cause variants: confirmed failures are re-run with varied input, repetition, reload, back and forward, 375px width and offline-then-online, and the result is saved in the repro file as `variants`. `verify --no-variants` turns it off; `verify --replay-only --variants` re-runs them and reports a narrow fix.
+- Sequence checks `n-records`, `two-actors` (two independent browser contexts) and `in-app-navigation`, run when a criterion's words match. `verify --no-sequences` turns them off. Driver: `src/driver/contexts.ts`, a `forward` action, and the `noFieldValue` check.
+- `okproof verify-findings <file>` and the MCP tool `okproof_verify_findings`: check review findings against the code (confirmed, fixed, false-positive-suspect, outside-scope, unverified) with no model. See `docs/review-findings.md`.
+- `okproof brief-check <brief.md> [dir]` and the Action input `brief`: compare a product brief's must/never/always/shall rules with the proof files.
+- JSON schemas under `docs/schemas/`.
+
 ## [0.3.0] - 2026-11-25
 
 ### Added

@@ -11,6 +11,8 @@ import { criteriaHash } from './ledger.js';
 import type { ModelClient } from './model.js';
 import { matchProbes, probeById, runProbe, type ProbeId, type ProbeResult } from './probes.js';
 import { verifyOne, type VerifyOptions, type VerifyRun } from './run.js';
+import { hasActors, matchSequences, runTwoActors, sequenceById, wantsIsolation } from './sequences.js';
+import { attachVariants } from './variants.js';
 import type { ReproFile, ResultFinding, VerifyFile, VerifyResult } from './types.js';
 
 export interface ProbeVerifyOptions extends Omit<VerifyOptions, 'model'> {
@@ -57,7 +59,7 @@ async function proofFiles(dir: string, issue?: string): Promise<string[]> {
 export async function verifyWithProbes(o: ProbeVerifyOptions): Promise<ProbeVerifyOutcome> {
   const dir = o.dir ?? '.okproof';
   const prepared = await prepareAuth(o);
-  const cache = new Map<ProbeId, ProbeResult>();
+  const cache = new Map<string, ProbeResult>();
   const stats: ProbeStats = { criteria: 0, refutedByProbes: 0, noMatchingProbe: 0, survivedProbes: 0, modelUsed: 0 };
   const runs: VerifyRun[] = [];
   let model: ModelClient | undefined;
@@ -74,12 +76,13 @@ export async function verifyWithProbes(o: ProbeVerifyOptions): Promise<ProbeVeri
     return model;
   };
 
-  const probeResult = async (id: ProbeId): Promise<ProbeResult> => {
-    const hit = cache.get(id);
+  const probeResult = async (id: ProbeId, isolated = false): Promise<ProbeResult> => {
+    const key = `${id}${isolated ? ':isolated' : ''}`;
+    const hit = cache.get(key);
     if (hit) return hit;
-    const probe = probeById(id)!;
     o.log?.(`probe ${id}`);
-    const r = await runProbe(probe, {
+    const run = id === 'two-actors' ? (opts: Parameters<typeof runProbe>[1]) => runTwoActors({ ...opts, isolated }) : (opts: Parameters<typeof runProbe>[1]) => runProbe((probeById(id) ?? sequenceById(id))!, opts);
+    const r = await run({
       baseUrl: o.baseUrl,
       chrome: o.chrome,
       auth: prepared,
@@ -89,7 +92,7 @@ export async function verifyWithProbes(o: ProbeVerifyOptions): Promise<ProbeVeri
     });
     const confirmed = r.findings.filter(counts).length;
     o.log?.(`  ${r.error ? `error: ${r.error}` : !r.applicable ? `not applicable${r.note ? ` (${r.note})` : ''}` : confirmed > 0 ? `${confirmed} confirmed finding${confirmed > 1 ? 's' : ''}` : r.findings.length > 0 ? 'unconfirmed or minor findings only' : 'clean'}`);
-    cache.set(id, r);
+    cache.set(key, r);
     return r;
   };
 
@@ -99,13 +102,13 @@ export async function verifyWithProbes(o: ProbeVerifyOptions): Promise<ProbeVeri
     for (const c of proof.criteria) {
       stats.criteria++;
       o.log?.(`criterion ${c.id} ${c.text}`);
-      const matched = matchProbes(c.text);
+      const matched: { id: ProbeId }[] = [...matchProbes(c.text), ...(o.sequences ? matchSequences(c.text).map((id) => ({ id })) : [])];
       const probeResults: ProbeResult[] = [];
-      for (const p of matched) probeResults.push(await probeResult(p.id));
+      for (const p of matched) probeResults.push(await probeResult(p.id, wantsIsolation(c.text)));
       const refuting = probeResults.filter((r) => r.refuted);
       if (refuting.length > 0) {
         stats.refutedByProbes++;
-        const r = await refutedResult(c, refuting, dir, o.baseUrl);
+        const r = await refutedResult(c, refuting, dir, o.baseUrl, o.variants ? { chrome: o.chrome, waitUntil: o.waitUntil, auth: prepared } : undefined);
         o.log?.(`  refuted by probes (0 tokens)`);
         results.push(r);
         continue;
@@ -156,7 +159,7 @@ function unrefutedResult(c: Criterion, probes: ProbeResult[], outcome: 'no-probe
   };
 }
 
-async function refutedResult(c: Criterion, refuting: ProbeResult[], dir: string, baseUrl: string): Promise<VerifyResult> {
+async function refutedResult(c: Criterion, refuting: ProbeResult[], dir: string, baseUrl: string, variants?: { chrome?: string; waitUntil?: VerifyOptions['waitUntil']; auth?: Awaited<ReturnType<typeof prepareAuth>> }): Promise<VerifyResult> {
   const all: ResultFinding[] = refuting.flatMap((p) => p.findings);
   const ordered = [...refuting].sort((a, b) => Math.max(...b.findings.filter(counts).map((f) => f.severity)) - Math.max(...a.findings.filter(counts).map((f) => f.severity)));
   let repro: string | undefined;
@@ -175,6 +178,7 @@ async function refutedResult(c: Criterion, refuting: ProbeResult[], dir: string,
     };
     const path = join(dir, 'repro', i === 0 ? `${c.id}.json` : `${c.id}~${p.id}.json`);
     await writeFile(path, JSON.stringify(file, null, 2));
+    if (variants && !hasActors(file.actions)) await attachVariants(path, file, { baseUrl, ...variants });
     if (i === 0) repro = slash(path);
   }
   const top = ordered[0]!;

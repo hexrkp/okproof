@@ -15,7 +15,7 @@ import { INSPECT_SCRIPT, type InspectResult } from './probe-dom.js';
 import { freshReplay } from './run.js';
 import type { ResultFinding } from './types.js';
 
-export type ProbeId = 'persistence' | 'back-forward' | 'double-submit' | 'narrow-viewport' | 'keyboard' | 'offline' | 'hostile-input';
+export type ProbeId = 'persistence' | 'back-forward' | 'double-submit' | 'narrow-viewport' | 'keyboard' | 'offline' | 'hostile-input' | 'n-records' | 'two-actors' | 'in-app-navigation';
 
 export interface Probe {
   id: ProbeId;
@@ -32,7 +32,7 @@ export interface Probe {
 }
 
 const MARKER_PREFIX = 'okproof';
-const SUCCESS_WORDS = ['saved', 'success', 'added', 'created', 'updated', 'submitted', 'stored', 'thank you', 'thanks'];
+export const SUCCESS_WORDS = ['saved', 'success', 'added', 'created', 'updated', 'submitted', 'stored', 'thank you', 'thanks'];
 const VIEWPORT = { width: 375, height: 812 };
 
 /** A recording session over one live page. */
@@ -114,11 +114,11 @@ export class ProbeSession {
   }
 }
 
-const target = (e: RefEntry): { role: string; name: string; nth: number } => ({ role: e.role, name: e.name, nth: e.nth });
-const isTextbox = (e: RefEntry): boolean => e.role === 'textbox' || e.role === 'searchbox';
+export const target = (e: RefEntry): { role: string; name: string; nth: number } => ({ role: e.role, name: e.name, nth: e.nth });
+export const isTextbox = (e: RefEntry): boolean => e.role === 'textbox' || e.role === 'searchbox';
 
 /** The first button the page's own markup says submits something, as a snapshot target. */
-function submitTarget(entries: RefEntry[], info: InspectResult): RefEntry | undefined {
+export function submitTarget(entries: RefEntry[], info: InspectResult): RefEntry | undefined {
   for (const name of info.submits) {
     const hit = entries.find((e) => e.role === 'button' && e.name === name);
     if (hit) return hit;
@@ -126,7 +126,7 @@ function submitTarget(entries: RefEntry[], info: InspectResult): RefEntry | unde
   return undefined;
 }
 
-async function fillForm(s: ProbeSession, boxes: RefEntry[], text: string): Promise<boolean> {
+export async function fillForm(s: ProbeSession, boxes: RefEntry[], text: string): Promise<boolean> {
   for (const b of boxes.slice(0, 3)) if (!(await s.step({ type: 'type', text, ...target(b) }))) return false;
   return true;
 }
