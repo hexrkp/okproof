@@ -11,6 +11,8 @@ import { criteriaHash } from './ledger.js';
 import type { ModelClient } from './model.js';
 import { matchProbes, probeById, runProbe, type ProbeId, type ProbeResult } from './probes.js';
 import { verifyOne, type VerifyOptions, type VerifyRun } from './run.js';
+import { hasActors, matchSequences, runTwoActors, sequenceById, wantsIsolation } from './sequences.js';
+import { attachVariants } from './variants.js';
 import type { ReproFile, ResultFinding, VerifyFile, VerifyResult } from './types.js';
 
 export interface ProbeVerifyOptions extends Omit<VerifyOptions, 'model'> {
@@ -97,7 +99,7 @@ export async function verifyWithProbes(o: ProbeVerifyOptions): Promise<ProbeVeri
   const doVerifyOne = o.deps?.verifyOne ?? verifyOne;
   const limit = clampConcurrency(o.concurrency);
   // One promise per probe: criteria that need the same probe wait for the one run instead of repeating it.
-  const cache = new Map<ProbeId, Promise<ProbeResult>>();
+  const cache = new Map<string, Promise<ProbeResult>>();
   // Plain counters. Each is bumped synchronously (no await between read and write), so parallel criteria cannot lose an update.
   const stats: ProbeStats = { criteria: 0, refutedByProbes: 0, noMatchingProbe: 0, survivedProbes: 0, modelUsed: 0 };
   const runs: VerifyRun[] = [];
@@ -136,33 +138,38 @@ export async function verifyWithProbes(o: ProbeVerifyOptions): Promise<ProbeVeri
       else buffers[i]!.push(line);
     };
     // The first criterion (in order) that needs a probe nobody has run owns its log lines.
-    const owner = new Map<ProbeId, number>();
+    const keyOf = (id: ProbeId, isolated: boolean): string => `${id}${isolated ? ':isolated' : ''}`;
+    const owner = new Map<string, number>();
     const matches = proof.criteria.map((c, i) => {
-      const m = matchProbes(c.text);
-      for (const p of m) if (!cache.has(p.id) && !owner.has(p.id)) owner.set(p.id, i);
+      const m: { id: ProbeId }[] = [...matchProbes(c.text), ...(o.sequences ? matchSequences(c.text).map((id) => ({ id })) : [])];
+      for (const p of m) {
+        const k = keyOf(p.id, wantsIsolation(c.text));
+        if (!cache.has(k) && !owner.has(k)) owner.set(k, i);
+      }
       return m;
     });
 
-    const probeResult = (id: ProbeId, fallbackLog: (l: string) => void): Promise<ProbeResult> => {
-      let hit = cache.get(id);
+    const probeResult = (id: ProbeId, isolated: boolean, fallbackLog: (l: string) => void): Promise<ProbeResult> => {
+      const key = keyOf(id, isolated);
+      let hit = cache.get(key);
       if (!hit) {
-        const log = owner.has(id) ? logFor(owner.get(id)!) : fallbackLog;
+        const log = owner.has(key) ? logFor(owner.get(key)!) : fallbackLog;
         hit = (async () => {
-          const probe = probeById(id)!;
           log(`probe ${id}`);
-          const r = await doRunProbe(probe, {
+          const probeOpts = {
             baseUrl: o.baseUrl,
             chrome: o.chrome,
             auth: prepared,
             waitUntil: o.waitUntil,
             screenshotDir: join(dir, 'screenshots'),
             strictDetectors: o.strictDetectors,
-          });
+          };
+          const r = id === 'two-actors' ? await runTwoActors({ ...probeOpts, isolated }) : await doRunProbe((probeById(id) ?? sequenceById(id))!, probeOpts);
           const confirmed = r.findings.filter(counts).length;
           log(`  ${r.error ? `error: ${r.error}` : !r.applicable ? `not applicable${r.note ? ` (${r.note})` : ''}` : confirmed > 0 ? `${confirmed} confirmed finding${confirmed > 1 ? 's' : ''}` : r.findings.length > 0 ? 'unconfirmed or minor findings only' : 'clean'}`);
           return r;
         })();
-        cache.set(id, hit);
+        cache.set(key, hit);
       }
       return hit;
     };
@@ -174,11 +181,11 @@ export async function verifyWithProbes(o: ProbeVerifyOptions): Promise<ProbeVeri
         log(`criterion ${c.id} ${c.text}`);
         const matched = matches[i]!;
         const probeResults: ProbeResult[] = [];
-        for (const p of matched) probeResults.push(await probeResult(p.id, log));
+        for (const p of matched) probeResults.push(await probeResult(p.id, wantsIsolation(c.text), log));
         const refuting = probeResults.filter((r) => r.refuted);
         if (refuting.length > 0) {
           stats.refutedByProbes++;
-          const r = await refutedResult(c, refuting, dir, o.baseUrl);
+          const r = await refutedResult(c, refuting, dir, o.baseUrl, o.variants ? { chrome: o.chrome, waitUntil: o.waitUntil, auth: prepared } : undefined);
           log(`  refuted by probes (0 tokens)`);
           return r;
         }
@@ -226,7 +233,7 @@ function unrefutedResult(c: Criterion, probes: ProbeResult[], outcome: 'no-probe
   };
 }
 
-async function refutedResult(c: Criterion, refuting: ProbeResult[], dir: string, baseUrl: string): Promise<VerifyResult> {
+async function refutedResult(c: Criterion, refuting: ProbeResult[], dir: string, baseUrl: string, variants?: { chrome?: string; waitUntil?: VerifyOptions['waitUntil']; auth?: Awaited<ReturnType<typeof prepareAuth>> }): Promise<VerifyResult> {
   const all: ResultFinding[] = refuting.flatMap((p) => p.findings);
   const ordered = [...refuting].sort((a, b) => Math.max(...b.findings.filter(counts).map((f) => f.severity)) - Math.max(...a.findings.filter(counts).map((f) => f.severity)));
   let repro: string | undefined;
@@ -245,6 +252,7 @@ async function refutedResult(c: Criterion, refuting: ProbeResult[], dir: string,
     };
     const path = join(dir, 'repro', i === 0 ? `${c.id}.json` : `${c.id}~${p.id}.json`);
     await writeFile(path, JSON.stringify(file, null, 2));
+    if (variants && !hasActors(file.actions)) await attachVariants(path, file, { baseUrl, ...variants });
     if (i === 0) repro = slash(path);
   }
   const top = ordered[0]!;

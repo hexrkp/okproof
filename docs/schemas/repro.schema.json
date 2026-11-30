@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/rudr19/okproof/docs/schemas/repro.schema.json",
+  "title": "okproof repro file (.okproof/repro/<criterion>.json)",
+  "type": "object",
+  "required": ["version", "criterionId", "baseUrl", "actions", "violations", "detectors"],
+  "properties": {
+    "version": { "const": 1 },
+    "criterionId": { "type": "string" },
+    "baseUrl": { "type": "string" },
+    "checkLinks": { "type": "boolean" },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": { "enum": ["goto", "click", "type", "dblclick", "press", "setViewport", "reload", "back", "forward", "offline", "assertText", "assertUrl", "assertNoProblems", "assertCheck"] },
+          "actor": { "type": "string", "description": "Set by the two-actors sequence check: which browser context runs the action (A or B)." }
+        }
+      }
+    },
+    "violations": {
+      "type": "array",
+      "items": { "type": "object", "required": ["title", "expected", "actual", "assertIndex"], "properties": { "title": { "type": "string" }, "expected": { "type": "string" }, "actual": { "type": "string" }, "assertIndex": { "type": "integer" } } }
+    },
+    "detectors": { "type": "array", "items": { "type": "object", "required": ["kind", "title"], "properties": { "kind": { "type": "string" }, "title": { "type": "string" } } } },
+    "variants": {
+      "type": "array",
+      "description": "Root-cause variants of the failing actions.",
+      "items": {
+        "type": "object",
+        "required": ["name", "result"],
+        "properties": {
+          "name": { "type": "string" },
+          "result": { "enum": ["fails", "passes", "not-comparable", "error"] },
+          "note": { "type": "string" }
+        }
+      }
+    }
+  }
+}

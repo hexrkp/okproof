@@ -52,4 +52,6 @@ export interface ReproFile {
   violations: { title: string; expected: string; actual: string; assertIndex: number }[];
   /** Detector findings that reappear when the bug is present. */
   detectors: { kind: string; title: string }[];
+  /** Variants of the failing actions (see variants.ts): which also fail, which pass. */
+  variants?: { name: string; result: 'fails' | 'passes' | 'not-comparable' | 'error'; note?: string }[];
 }

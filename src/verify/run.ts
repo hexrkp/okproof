@@ -14,6 +14,8 @@ import { criteriaHash } from './ledger.js';
 import type { ModelClient } from './model.js';
 import { replay, type ReplayResult } from './replay.js';
 import { matchProbes } from './probes.js';
+import { attachVariants, narrowFix, runVariants, variantSummary } from './variants.js';
+import { replayWithActors, hasActors } from './sequences.js';
 import type { ReproFile, ResultFinding, VerifyFile, VerifyResult } from './types.js';
 
 export interface VerifyOptions extends AuthOptions {
@@ -36,6 +38,10 @@ export interface VerifyOptions extends AuthOptions {
   confirm?: Confirm;
   /** Criteria tried at once by verify() (the model-only path). Default 1. */
   concurrency?: number;
+  /** Run the root-cause variants of every confirmed repro (library default off; the CLI turns it on). */
+  variants?: boolean;
+  /** Run the sequence checks (n-records, two-actors, in-app-navigation) for criteria whose words match (library default off; the CLI turns it on). */
+  sequences?: boolean;
   /** Set by verify() so every criterion shares one validated auth setup. */
   prepared?: PreparedAuth;
   /** Progress lines. */
@@ -183,6 +189,7 @@ export async function verifyOne(criterion: Criterion, o: VerifyOptions & { dir: 
       await mkdir(join(o.dir, 'repro'), { recursive: true });
       await writeFile(path, JSON.stringify(file, null, 2));
       repro = slash(path);
+      if (o.variants) await attachVariants(path, file, { baseUrl: o.baseUrl, chrome: o.chrome, waitUntil: o.waitUntil, auth });
     }
   }
 
@@ -242,7 +249,7 @@ export interface ReplayOnlyResult {
 }
 
 /** Re-runs saved repro scripts with no model. Free, so it is safe in CI. */
-export async function replayOnly(o: { dir?: string; issue?: string; baseUrl?: string; chrome?: string; waitUntil?: WaitUntil; confirm?: Confirm } & AuthOptions): Promise<ReplayOnlyResult[]> {
+export async function replayOnly(o: { dir?: string; issue?: string; baseUrl?: string; chrome?: string; waitUntil?: WaitUntil; confirm?: Confirm; variants?: boolean } & AuthOptions): Promise<ReplayOnlyResult[]> {
   const dir = o.dir ?? '.okproof';
   const auth = await prepareAuth(o);
   let names: string[];
@@ -280,12 +287,17 @@ export async function replayOnly(o: { dir?: string; issue?: string; baseUrl?: st
   for (const name of names) {
     const repro = repros.get(name)!;
     const confirm = o.confirm ?? DEFAULT_CONFIRM;
+    const baseUrl = o.baseUrl ?? repro.baseUrl;
+    const actors = hasActors(repro.actions);
     const lines: string[] = [];
     let hits = 0;
     let result!: ReplayResult;
     let refusedAny = false;
     for (let round = 0; round < confirm.of; round++) {
-      result = (await freshReplay(repro.actions, { baseUrl: o.baseUrl ?? repro.baseUrl, chrome: o.chrome, waitUntil: o.waitUntil, checkLinks: repro.checkLinks, auth })).result;
+      // A repro with actor tags (two-actors) needs one browser context per actor.
+      result = actors
+        ? await replayWithActors(repro.actions, { baseUrl, chrome: o.chrome, waitUntil: o.waitUntil, auth })
+        : (await freshReplay(repro.actions, { baseUrl, chrome: o.chrome, waitUntil: o.waitUntil, checkLinks: repro.checkLinks, auth })).result;
       refusedAny ||= result.refusedOrigin === true;
       const replayed = new Set(result.findings.map(findingKey));
       const again = repro.violations.some((v) => result.assertionFailed.get(v.assertIndex) === true) || repro.detectors.some((d) => replayed.has(findingKey(d)));
@@ -295,9 +307,22 @@ export async function replayOnly(o: { dir?: string; issue?: string; baseUrl?: st
         for (const d of repro.detectors) lines.push(replayed.has(findingKey(d)) ? `still detected: ${d.title}` : `no longer detected: ${d.title}`);
       }
     }
-    const reproduced = hits >= confirm.need;
+    let reproduced = hits >= confirm.need;
     if (confirm.of > 1) lines.push(`reproduced in ${hits} of ${confirm.of} replays (needs ${confirm.need})`);
     if (result.abortedAt !== undefined) lines.push(`replay stopped at step ${result.abortedAt + 1}: ${result.abortReason}`);
+    if (o.variants && !actors) {
+      const variants = await runVariants(repro, { baseUrl, chrome: o.chrome, waitUntil: o.waitUntil, auth });
+      for (const v of variants) lines.push(`variant ${v.name}: ${v.result}${v.note ? ` (${v.note})` : ''}`);
+      lines.push(variantSummary(variants));
+      const narrow = narrowFix(reproduced, variants);
+      if (narrow) lines.push(narrow);
+      const rewritten = JSON.stringify({ ...repro, variants }, null, 2);
+      await writeFile(join(dir, 'repro', name), rewritten);
+      // The replay result names the file as it is now, so the gate's hash check still matches.
+      hashes.set(name, createHash('sha256').update(rewritten).digest('hex'));
+      // A narrow fix is still a failure of the class: report it as reproduced.
+      if (narrow) reproduced = true;
+    }
     out.push({ file: name, sha256: hashes.get(name), criterionId: repro.criterionId, reproduced, lines, ...(result.abortedAt !== undefined ? { aborted: true } : {}), ...(refusedAny ? { refused: true } : {}) });
   }
   return out;

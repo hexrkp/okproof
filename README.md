@@ -975,6 +975,18 @@ four things about it:
   default is `claude-opus-5-5`. A smaller model makes cheaper runs, with fewer
   and shallower attacks. Lower `--effort` and `--max-steps` also cut cost.
 
+## Proof-first checks
+
+An auditor should try to disprove "done", and silence is not proof. These checks, all deterministic and model-free, cover the ways a green run can still be wrong. Details, limits and schemas: [docs/proof-first.md](docs/proof-first.md).
+
+- **Partial runs.** A results file with fewer testcases than `--baseline`, an abort marker, a summary that disagrees with its testcases, or a truncated end makes uncovered criteria `partial` (never a pass), and a test cut off at the end of the file is not trusted.
+- **Wrong build.** `--expect-commit <sha>` (the Action sets it by default; `--expect-url` optional): results recorded against another commit, or none, make every criterion `wrong-build`. Have your test run write `okproof.commit` into its report (JUnit property, or CTRF `extra.commit`); the `GITHUB_SHA` fallback only shows where okproof ran.
+- **Decision header.** The ledger and PR comment open with counts, the one blocking reason, and the criteria that still need a live check after deploy (met at E1/E2 only).
+- **Root-cause variants.** A confirmed failure is re-run with varied input, repeats, reload, back and forward, 375px and offline-then-online. The repro file records `variants`; `verify --replay-only --variants` calls a fix **narrow** if the exact example passes but variants still fail. `--no-variants` skips it.
+- **Sequence checks.** `n-records` (the second record must not overwrite the first), `two-actors` (two independent browser contexts: no lost data, no leaked values) and `in-app-navigation`, run when a criterion's words match. `--no-sequences` skips them.
+- **`okproof verify-findings <file>`** checks review findings against the code: confirmed, fixed, false-positive-suspect, outside-scope or unverified. Exit 1 on a confirmed blocking finding. [docs/review-findings.md](docs/review-findings.md)
+- **`okproof brief-check <brief.md>`** compares a brief's must/never/always/shall rules with the criteria: uncovered rules (warnings, errors with `--strict`) and contradictions (exit 1). Keyword-based and English-only.
+
 ## Use with coding agents
 
 `okproof mcp` runs an MCP server over stdio (no dependencies) so Claude Code,
