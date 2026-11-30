@@ -54,3 +54,17 @@ test('lint discovery: __tests__ files are found at any depth', async () => {
   const found = (await discoverTestFiles(root)).files.map((f) => f.replace(/\\/g, '/'));
   assert.ok(found.some((f) => f.endsWith('src/__tests__/deep/er/x.ts')), found.join(', '));
 });
+
+import { inDunderTests } from '../src/lint.js';
+
+test('__tests__ detection is plain string code: right answers, and fast on a hostile path', () => {
+  assert.equal(inDunderTests('__tests__/a.ts'), true);
+  assert.equal(inDunderTests('src/__tests__/deep/er/x.tsx'), true);
+  assert.equal(inDunderTests('src/__tests__/readme.md'), false);
+  assert.equal(inDunderTests('src/my__tests__/x.ts'), false);
+  assert.equal(inDunderTests('src/__tests__'), false);
+  const hostile = '__tests__/'.repeat(60000) + 'x';
+  const t = Date.now();
+  assert.equal(inDunderTests(hostile), false);
+  assert.ok(Date.now() - t < 200, `took ${Date.now() - t} ms`);
+});

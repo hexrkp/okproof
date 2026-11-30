@@ -1,0 +1,16 @@
+[package]
+name = "okproof"
+version = "0.4.0"
+edition = "2021"
+description = "Launcher for okproof, which checks a pull request against its issue's acceptance criteria, criterion by criterion. It runs the okproof npm package."
+license = "Apache-2.0"
+repository = "https://github.com/okproof/okproof"
+homepage = "https://okproof.github.io/okproof/"
+readme = "README.md"
+keywords = ["testing", "acceptance-criteria", "ci", "pull-request"]
+categories = ["command-line-utilities", "development-tools::testing"]
+authors = ["Rudra Kumar Pandey"]
+
+[[bin]]
+name = "okproof"
+path = "src/main.rs"
