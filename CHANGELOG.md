@@ -10,6 +10,10 @@ All notable changes are listed here. The format follows
 
 - `okproof tamper-check --base <ref>`, and `okproof gate --base` runs it too: fails on a test deleted, `.skip`/`.only` (and `xit`, `fit`, `@Disabled`, `@pytest.mark.skip` and similar) added, a snapshot file rewritten, or a `process.exit(0)`/`sys.exit(0)` added; warns on fewer assertions. A moved or renamed test is not reported. The Action's `tamper-guard` input (on by default) and the `okproof-test-change` label as a reviewer's override; `--allow-test-change`, `--skip-tamper-check` and `--skip-criteria-check` on `gate`.
 
+### Fixed
+
+- The release workflow's MCP registry job waits until npm shows the new version before it publishes. npm takes a few minutes to show an upload, and the registry checks npm, so publishing straight away failed with "version was not found" (it did on 0.4.0).
+
 ## [0.4.0] - 2026-11-29
 
 ### Security
