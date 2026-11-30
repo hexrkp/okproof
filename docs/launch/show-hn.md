@@ -8,7 +8,7 @@
 
 ## URL
 
-https://github.com/rudr19/okproof
+https://github.com/okproof/okproof
 
 ## First comment (post it right after submitting)
 

@@ -16,10 +16,10 @@ okproof puts the criteria in a file in the repo, lets tests claim them by tag (`
 
 The demo (`npm run demo`, Node 22 + Chrome, no API key): an agent says "Done (5/5)"; okproof says 3 met, 1 failed (notes vanish after reload, confirmed by a model-free replay in a fresh browser), 1 untested.
 
-Honest limits: in the demo the agent and verifier are scripted; the weak-test lint is a heuristic; ledgers are not signed yet. Repo: https://github.com/rudr19/okproof
+Honest limits: in the demo the agent and verifier are scripted; the weak-test lint is a heuristic; ledgers are not signed yet. Repo: https://github.com/okproof/okproof
 
 I would like feedback on false negatives (cases where it says met and should not) and on setup friction with your runner.
 
 ## Shorter body (r/node, r/typescript, r/QualityAssurance and similar)
 
-Small open source tool (Apache-2.0, no runtime deps) that audits "done" on PRs against the acceptance criteria in the issue. `npx okproof init` sets up proof files, a workflow and agent instructions. Runs with Playwright, Jest, Vitest, pytest, Cypress or anything that writes JUnit XML. Looking for a few pilot repos and critical reviewers: https://github.com/rudr19/okproof
+Small open source tool (Apache-2.0, no runtime deps) that audits "done" on PRs against the acceptance criteria in the issue. `npx okproof init` sets up proof files, a workflow and agent instructions. Runs with Playwright, Jest, Vitest, pytest, Cypress or anything that writes JUnit XML. Looking for a few pilot repos and critical reviewers: https://github.com/okproof/okproof

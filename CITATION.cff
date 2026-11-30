@@ -14,9 +14,10 @@ abstract: >-
 authors:
   - family-names: Pandey
     given-names: Rudra Kumar
-    alias: rudr19
-repository-code: "https://github.com/rudr19/okproof"
-url: "https://rudr19.github.io/okproof/"
+    alias: hexrkp
+    orcid: "https://orcid.org/0009-0003-4956-9353"
+repository-code: "https://github.com/okproof/okproof"
+url: "https://okproof.github.io/okproof/"
 repository-artifact: "https://www.npmjs.com/package/okproof"
 license: Apache-2.0
 version: 0.4.0

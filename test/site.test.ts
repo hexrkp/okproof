@@ -29,14 +29,14 @@ test('site: real docs build, and every page has title, description and canonical
     const t = read(out, p);
     assert.match(t, /<title>[^<]{5,}<\/title>/, `${p} title`);
     assert.match(t, /<meta name="description" content="[^"]{20,}"/, `${p} description`);
-    assert.match(t, /<link rel="canonical" href="https:\/\/rudr19\.github\.io\/okproof\/[^"]*">/, `${p} canonical`);
+    assert.match(t, /<link rel="canonical" href="https:\/\/okproof\.github\.io\/okproof\/[^"]*">/, `${p} canonical`);
   }
   assert.match(read(out, 'index.html'), /"@type": "SoftwareApplication"/);
   const canonical = /<link rel="canonical" href="([^"]*)">/.exec(read(out, 'index.html'));
   assert.ok(canonical, 'index.html has a canonical link');
   const canonicalUrl = new URL(canonical[1]!);
   assert.equal(canonicalUrl.protocol, 'https:');
-  assert.equal(canonicalUrl.host, 'rudr19.github.io');
+  assert.equal(canonicalUrl.host, 'okproof.github.io');
   assert.equal(canonicalUrl.pathname, '/okproof/');
   assert.doesNotMatch(read(out, 'index.html'), /\{\{version\}\}/);
 });
@@ -48,7 +48,7 @@ test('site: sitemap lists every indexable page, robots.txt points to it', () => 
   const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]!));
   for (const u of locs) {
     assert.equal(u.protocol, 'https:');
-    assert.equal(u.host, 'rudr19.github.io');
+    assert.equal(u.host, 'okproof.github.io');
   }
   const paths = new Set(locs.map((u) => u.pathname));
   for (const p of html(out).filter((f) => f !== '404.html')) {
@@ -56,7 +56,7 @@ test('site: sitemap lists every indexable page, robots.txt points to it', () => 
     assert.ok(paths.has(expected), `sitemap lacks ${expected}`);
   }
   assert.ok(![...paths].some((p) => p.split('/').pop() === '404.html'));
-  assert.match(read(out, 'robots.txt'), /Sitemap: https:\/\/rudr19\.github\.io\/okproof\/sitemap\.xml/);
+  assert.match(read(out, 'robots.txt'), /Sitemap: https:\/\/okproof\.github\.io\/okproof\/sitemap\.xml/);
 });
 
 test('site: internal links and anchors resolve', () => {

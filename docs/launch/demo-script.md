@@ -8,7 +8,7 @@ Goal: show one claim ("Done 5/5") meeting the criteria, with the failing and the
 - A clean clone, dependencies installed, and a terminal at about 100 columns with a large font:
 
 ```bash
-git clone https://github.com/rudr19/okproof
+git clone https://github.com/okproof/okproof
 cd okproof
 npm install
 ```

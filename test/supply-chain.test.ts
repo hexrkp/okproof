@@ -28,11 +28,11 @@ test('release-info: a placeholder or malformed commit is "unknown"; a 40-hex sha
 
 test('okproofActionRef: SHA pin with a version comment, or v0 with a pin-me comment', () => {
   const pinned = okproofActionRef({ commit: SHA, version: '0.3.0' });
-  assert.equal(pinned.uses, `rudr19/okproof@${SHA} # v0.3.0`);
+  assert.equal(pinned.uses, `okproof/okproof@${SHA} # v0.3.0`);
   assert.deepEqual(pinned.comments, []);
   assert.equal(pinned.pinned, true);
   const unknown = okproofActionRef({ commit: 'nope', version: '0.3.0' });
-  assert.equal(unknown.uses, 'rudr19/okproof@v0');
+  assert.equal(unknown.uses, 'okproof/okproof@v0');
   assert.equal(unknown.pinned, false);
   assert.ok(unknown.comments.every((c) => c.startsWith('#')));
   assert.match(unknown.comments.join('\n'), /Pin this to a full commit SHA/);
@@ -40,11 +40,11 @@ test('okproofActionRef: SHA pin with a version comment, or v0 with a pin-me comm
 
 test('workflowFor writes the SHA pin when the commit is known, and valid-looking YAML lines', () => {
   const yml = workflowFor('vitest', okproofActionRef({ commit: SHA, version: '0.3.0' }));
-  assert.match(yml, new RegExp(`uses: rudr19/okproof@${SHA} # v0\\.3\\.0\\n`));
+  assert.match(yml, new RegExp(`uses: okproof/okproof@${SHA} # v0\\.3\\.0\\n`));
   assert.doesNotMatch(yml, /okproof@v0/);
   const fallback = workflowFor('vitest', okproofActionRef({ commit: undefined, version: '0.3.0' }));
   const lines = fallback.split('\n');
-  const at = lines.findIndex((l) => l.includes('uses: rudr19/okproof@v0'));
+  const at = lines.findIndex((l) => l.includes('uses: okproof/okproof@v0'));
   assert.ok(at > 0);
   assert.match(lines[at - 5]!, /^ {6}# Tags can be moved/); // comments sit above the step, indented with it
   assert.equal(lines[at - 3]!.trim(), '# (the release page and the tag list show each release commit).');

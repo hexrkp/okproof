@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://rudr19.github.io/okproof/sitemap.xml
+Sitemap: https://okproof.github.io/okproof/sitemap.xml

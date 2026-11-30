@@ -37,12 +37,12 @@ export interface ActionRef {
 export function okproofActionRef(opts: { commit?: string; version?: string } = {}): ActionRef {
   const commit = opts.commit !== undefined ? releaseCommit(opts.commit) : releaseCommit();
   const version = opts.version ?? packageVersion();
-  if (commit !== undefined) return { uses: `rudr19/okproof@${commit} # v${version}`, comments: [], pinned: true };
+  if (commit !== undefined) return { uses: `okproof/okproof@${commit} # v${version}`, comments: [], pinned: true };
   return {
-    uses: 'rudr19/okproof@v0',
+    uses: 'okproof/okproof@v0',
     comments: [
       '# Tags can be moved. Pin this to a full commit SHA, for example:',
-      `#   uses: rudr19/okproof@<full commit sha of the release> # v${version}`,
+      `#   uses: okproof/okproof@<full commit sha of the release> # v${version}`,
       '# (the release page and the tag list show each release commit).',
     ],
     pinned: false,

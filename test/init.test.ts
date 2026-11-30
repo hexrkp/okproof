@@ -52,7 +52,7 @@ test('--workflow writes pinned, least-privilege YAML for every runner', async ()
     const cwd = await tmp();
     await runInit({ cwd, workflow: true, runner });
     const yml = await read(cwd, '.github/workflows/okproof.yml');
-    assert.match(yml, /uses: rudr19\/okproof@v0/);
+    assert.match(yml, /uses: okproof\/okproof@v0/);
     assert.match(yml, /contents: read/);
     assert.match(yml, /pull-requests: write/);
     assert.match(yml, /actions\/checkout@[0-9a-f]{40}/);

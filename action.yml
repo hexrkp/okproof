@@ -1,6 +1,6 @@
 name: okproof
 description: Prove a pull request meets its acceptance criteria, criterion by criterion.
-author: rudr19
+author: okproof
 branding:
   icon: check-circle
   color: green

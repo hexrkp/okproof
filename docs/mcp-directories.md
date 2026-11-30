@@ -26,7 +26,7 @@ Client configuration:
 
 **Links:**
 - npm: https://www.npmjs.com/package/okproof
-- Source: https://github.com/rudr19/okproof
+- Source: https://github.com/okproof/okproof
 - Licence: Apache-2.0
 
 **Categories / tags:** testing, quality assurance, pull requests, acceptance criteria, developer tools, code review

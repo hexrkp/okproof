@@ -37,7 +37,7 @@ jobs:
             exit 1
           fi
       # Writes this commit into src/release-info.ts (before the build), so the published
-      # package can print `uses: rudr19/okproof@<this sha> # vX.Y.Z` from `okproof init --workflow`.
+      # package can print `uses: okproof/okproof@<this sha> # vX.Y.Z` from `okproof init --workflow`.
       - name: Stamp the release commit into the build
         env:
           RELEASE_SHA: ${{ github.sha }}
@@ -95,7 +95,7 @@ jobs:
           fi
           gh release upload "$TAG" "${files[@]}" --repo "$REPO" --clobber
 
-  # Moves the major tag (v0) to the released commit so `uses: rudr19/okproof@v0`
+  # Moves the major tag (v0) to the released commit so `uses: okproof/okproof@v0`
   # follows the latest release. Runs only after a successful publish, and holds
   # contents: write, as does release-assets (each job scopes its own).
   move-major-tag:

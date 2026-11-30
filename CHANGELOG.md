@@ -161,7 +161,7 @@ untested.
   definition of done before claiming a task is finished. Agents can add
   criteria but not remove or edit them. Ships `skills/okproof/SKILL.md`, a Claude
   Code skill for that loop.
-- Composite GitHub Action (`rudr19/okproof`) with `results`, `dir`, `gate`,
+- Composite GitHub Action (`okproof/okproof`) with `results`, `dir`, `gate`,
   `comment`, `node-version` and `github-token` inputs, and `proven` and
   `summary` outputs.
 - Verifier (`okproof verify --url <app>`, `okproof/verify`): an adversarial agent

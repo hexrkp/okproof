@@ -19,7 +19,7 @@ Traffic needs push access and keeps only the last 14 days, so record it weekly.
 | Stars (repo header) and Stargazers page | New stars over time | A weak, slow signal. Do not chase it; the star count is not a measure of quality or use. |
 | Issues and Discussions | Questions from strangers | A stranger's question or bug report is worth more than a hundred views. |
 
-Also search GitHub code for `rudr19/okproof@v0` (and `okproof` in `package.json`)
+Also search GitHub code for `okproof/okproof@v0` (and `okproof` in `package.json`)
 now and then to see public workflows that use the Action. It is read-only and
 tells you who actually adopted it.
 
@@ -38,7 +38,7 @@ and whether downloads track the Dependents count.
 ## Search (after the site is live)
 
 - Google Search Console and Bing Webmaster Tools, Performance: impressions, clicks and the queries that triggered them. Impressions without clicks mean the title and description need rewriting; queries you did not expect show what people think the tool is for. Feed these back into `search-keywords.md`.
-- Check that `site:rudr19.github.io/okproof` shows the pages and that the sitemap was read without errors.
+- Check that `site:okproof.github.io/okproof` shows the pages and that the sitemap was read without errors.
 
 ## What counts as a good week
 

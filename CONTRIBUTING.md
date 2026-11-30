@@ -16,7 +16,7 @@ feature. This page is everything you need, from first fork to merged PR.
 - For anything bigger than a typo, open an issue first. Larger changes (new
   commands, file formats, anything touching the principles in [WHY.md](WHY.md))
   need a short written proposal, open for at least 5 days. The maintainer
-  ([@rudr19](https://github.com/rudr19)) decides when there is no agreement and
+  ([@hexrkp](https://github.com/hexrkp)) decides when there is no agreement and
   writes down why. The [Project section of the README](README.md#project) covers
   roles, compatibility and releases.
 - Good first contributions: a tagging recipe for a runner you use, a real-world
@@ -152,8 +152,8 @@ something related to the criterion.
 ## Maintainers
 
 okproof is maintained by Rudra Kumar Pandey, who uses two GitHub accounts:
-[@rudr19](https://github.com/rudr19) (primary) and
-[@userdevrudra](https://github.com/userdevrudra). Both are the same person, so a
+[@hexrkp](https://github.com/hexrkp) (primary) and
+[@okproof](https://github.com/okproof) (owns the repository). Both are the same person, so a
 review from one account is not an independent second review. Independent reviews
 from other people are welcome and are what the project is looking for.
 

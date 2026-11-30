@@ -7,7 +7,7 @@ authority, so match by the question text if an identifier differs.
 
 Legend: **Met** (the repository shows it), **N/A** (explain), **Maintainer** (needs a decision, a setting or
 a fact only the maintainer knows). Where the questionnaire asks for a justification URL, the paths below
-are relative to <https://github.com/rudr19/okproof/blob/main/>.
+are relative to <https://github.com/okproof/okproof/blob/main/>.
 
 Honesty note: the project has one maintainer (see [maintainers.md](maintainers.md)). Where a criterion is
 about review or multiple people, the answer says so rather than claiming more.
@@ -34,7 +34,7 @@ about review or multiple people, the answer says so rather than claiming more.
 
 | Criterion | Answer | Evidence |
 | --- | --- | --- |
-| repo_public | Met | <https://github.com/rudr19/okproof>. |
+| repo_public | Met | <https://github.com/okproof/okproof>. |
 | repo_track | Met | git history with authors and dates. |
 | repo_interim | Met | Work happens on branches and pull requests, visible before release. |
 | repo_distributed | Met | git. |

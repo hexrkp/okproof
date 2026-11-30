@@ -5,8 +5,8 @@
 okproof is maintained by one person, Rudra Kumar Pandey, who uses two GitHub
 accounts:
 
-- [@rudr19](https://github.com/rudr19): primary account, repository owner.
-- [@userdevrudra](https://github.com/userdevrudra): his own second account.
+- [@hexrkp](https://github.com/hexrkp): primary account, formerly `rudr19`.
+- [@okproof](https://github.com/okproof): his own second account, and the owner of the repository.
 
 **Both accounts are the same person.** A review, approval or merge from one of
 them is not an independent second review, and nothing here should be read as
@@ -25,7 +25,7 @@ wanted: see [reviewers-wanted.md](reviewers-wanted.md).
 | Review conversations must be resolved | Yes |
 | Force push and branch deletion | Blocked |
 | Linear history | Required |
-| `.okproof/`, `.github/`, `action.yml` owned in CODEOWNERS | Yes, by `@rudr19` ([CODEOWNERS](../.github/CODEOWNERS)) |
+| `.okproof/`, `.github/`, `action.yml` owned in CODEOWNERS | Yes, by `@okproof` and `@hexrkp` ([CODEOWNERS](../.github/CODEOWNERS)) |
 
 So changes are gated by automated checks, and the maintainer reads every change,
 but a change by the maintainer is reviewed by the maintainer. Outside

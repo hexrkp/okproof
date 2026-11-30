@@ -55,7 +55,7 @@ Ready to paste:
   { "mcpServers": { "okproof": { "command": "npx", "args": ["okproof", "mcp"] } } }
   ```
 
-- **Repository:** https://github.com/rudr19/okproof
+- **Repository:** https://github.com/okproof/okproof
 - **License:** Apache-2.0
 - **Tags:** mcp, model-context-protocol, coding-agents, testing, acceptance-criteria
 
@@ -74,7 +74,7 @@ Ready to paste:
 - **Skill name:** okproof
 - **Description:** Use before telling the user a coding task is done, whenever the repo has an .okproof/ folder of proof files. Checks that each acceptance criterion is backed by a passing tagged test and lists what is still unproven.
 - **Install:** `npx okproof init --agents` (copies the skill, adds an `AGENTS.md`/`CLAUDE.md` section and the MCP entry)
-- **Source path:** `skills/okproof/SKILL.md` in https://github.com/rudr19/okproof
+- **Source path:** `skills/okproof/SKILL.md` in https://github.com/okproof/okproof
 - **Tags:** agent-skills, claude-code, coding-agents, definition-of-done
 
 Maintainer steps: for each skills or plugin directory you find, read its submission rules (some index any public repo that has a `SKILL.md`, which needs no action beyond the topics in `github-settings.md`; others take a pull request or a form). Submit the skill path, not just the repo. Frontmatter is valid: `name` and `description` only.
@@ -103,6 +103,6 @@ Pull request title: `Add okproof`. Body: one line what it is, the repo link, tha
 
 ## 6. Search engines and AI search
 
-- Submit `https://rudr19.github.io/okproof/sitemap.xml` in Google Search Console and Bing Webmaster Tools after the Pages site is live. Verification by DNS or an HTML file is a manual step; GitHub Pages cannot do server-side meta tags, so use the HTML-file method and add the file to `site/`.
+- Submit `https://okproof.github.io/okproof/sitemap.xml` in Google Search Console and Bing Webmaster Tools after the Pages site is live. Verification by DNS or an HTML file is a manual step; GitHub Pages cannot do server-side meta tags, so use the HTML-file method and add the file to `site/`.
 - `llms.txt` and `llms-full.txt` are in the repo root and linked from the site home page. No registration exists for them; AI tools that read them fetch them directly.
 - Write for people first: the pages should answer a question someone actually has (see `search-keywords.md`).

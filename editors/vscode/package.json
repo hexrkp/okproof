@@ -16,7 +16,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/rudr19/okproof.git",
+    "url": "git+https://github.com/okproof/okproof.git",
     "directory": "editors/vscode"
   },
   "main": "./out/extension.js",

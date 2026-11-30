@@ -3,7 +3,7 @@
   MAINTAINER SCRIPT. Creates the starter issues from docs/good-first-issues.md on GitHub.
 
 .DESCRIPTION
-  Run this yourself as rudr19 after `gh auth login`. It is NOT run by CI. It writes to GitHub
+  Run this yourself as a repository admin after `gh auth login`. It is NOT run by CI. It writes to GitHub
   (labels and issues), so run it once with -DryRun first.
 
   Every "## N. Title" section in docs/good-first-issues.md becomes one issue (the section text,
@@ -12,7 +12,7 @@
   so running the script twice does not create duplicates.
 
 .PARAMETER Repo
-  owner/name. Default rudr19/okproof.
+  owner/name. Default okproof/okproof.
 
 .PARAMETER File
   Markdown source. Default docs/good-first-issues.md in this repository.
@@ -26,7 +26,7 @@
 #>
 [CmdletBinding()]
 param(
-  [string]$Repo = 'rudr19/okproof',
+  [string]$Repo = 'okproof/okproof',
   [string]$File,
   [switch]$DryRun
 )

@@ -8,21 +8,21 @@ game ranking.
 | Phrase | Intent | Target | Where it is answered |
 | --- | --- | --- | --- |
 | acceptance criteria per pull request | check a PR against its issue | Home, README intro | "okproof checks a pull request against the acceptance criteria in its issue" |
-| definition of done CI gate | enforce done in CI | Home, [Reference: GitHub Action](https://rudr19.github.io/okproof/reference.html#github-action) | merge gate that fails until every criterion is met |
-| verify AI agent pull requests | trust agent-written code | Home, [Why](https://rudr19.github.io/okproof/why.html) | "an auditor that tries to disprove done" |
-| coding agent says it's done but tests missing | catch false completion | [Why](https://rudr19.github.io/okproof/why.html), README "See it in action" | the 5/5 versus 3 met example |
-| trace acceptance criteria to tests | traceability | [Reference: write a proof file](https://rudr19.github.io/okproof/reference.html#1-write-a-proof-file) | `[okproof:<id>]` tags in test titles |
+| definition of done CI gate | enforce done in CI | Home, [Reference: GitHub Action](https://okproof.github.io/okproof/reference.html#github-action) | merge gate that fails until every criterion is met |
+| verify AI agent pull requests | trust agent-written code | Home, [Why](https://okproof.github.io/okproof/why.html) | "an auditor that tries to disprove done" |
+| coding agent says it's done but tests missing | catch false completion | [Why](https://okproof.github.io/okproof/why.html), README "See it in action" | the 5/5 versus 3 met example |
+| trace acceptance criteria to tests | traceability | [Reference: write a proof file](https://okproof.github.io/okproof/reference.html#1-write-a-proof-file) | `[okproof:<id>]` tags in test titles |
 | requirements traceability matrix from CI | traceability report | Reference: build the ledger | the ledger table and JSON |
 | fail CI if acceptance criteria not tested | gate | Reference: GitHub Action | `gate` input, check fails |
 | junit xml acceptance criteria | runner-agnostic | Reference: Works with | table of runners and reporter flags |
 | playwright acceptance criteria report | Playwright users | Reference: Works with, Playwright reporter | reporter setup |
-| MCP server definition of done | agent tooling | [Reference: Use with coding agents](https://rudr19.github.io/okproof/reference.html#use-with-coding-agents) | tools list and `.mcp.json` snippet |
+| MCP server definition of done | agent tooling | [Reference: Use with coding agents](https://okproof.github.io/okproof/reference.html#use-with-coding-agents) | tools list and `.mcp.json` snippet |
 | claude code skill check tests before done | agent tooling | same, plus `skills/okproof/SKILL.md` | the skill loop |
 | agent wrote tests that assert nothing | weak-test detection | Reference: Weak and unrelated tests | `okproof lint` |
 | does the PR's change make the test pass | differential testing | Reference: Differential proof | `okproof diff` |
 | are my tests covering the code change | coverage by change | Reference: Revert check | `okproof revert-check` |
-| stable ids acceptance criteria tests | maintenance | [Stable ids](https://rudr19.github.io/okproof/stable-ids.html) | `{#id}` prefixes |
-| can I trust CI ledger / who can forge it | security review | [Trust model](https://rudr19.github.io/okproof/trust.html) | CODEOWNERS and required review |
+| stable ids acceptance criteria tests | maintenance | [Stable ids](https://okproof.github.io/okproof/stable-ids.html) | `{#id}` prefixes |
+| can I trust CI ledger / who can forge it | security review | [Trust model](https://okproof.github.io/okproof/trust.html) | CODEOWNERS and required review |
 | cite okproof | academic and write-ups | CITATION.cff, README "Cite" | GitHub "Cite this repository" |
 
 ## Gaps worth writing (only if you have something true to say)

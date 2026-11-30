@@ -6,7 +6,7 @@ it by reading `server.json` at the repository root and checking that the npm pac
 
 ## What is in the repository
 
-- `package.json` has `"mcpName": "io.github.rudr19/okproof"`. This ships inside the npm
+- `package.json` has `"mcpName": "io.github.okproof/okproof"`. This ships inside the npm
   tarball and is how the registry proves you own the npm package.
 - `server.json` is the registry manifest. It is **not** shipped in the npm tarball (the
   registry reads it from the repo, not from npm), and `npm run smoke` checks that it is
@@ -32,12 +32,12 @@ examples; update it if the registry publishes a newer one.
 
 ```
 # install mcp-publisher from https://github.com/modelcontextprotocol/registry/releases
-mcp-publisher login github      # device flow; sign in as the rudr19 account
+mcp-publisher login github      # device flow; sign in as the okproof account
 mcp-publisher publish           # run in the repository root
 ```
 
-The `io.github.rudr19/*` namespace is only available to the `rudr19` GitHub account, so
-login as that account.
+The `io.github.okproof/*` namespace is only available to the `okproof` GitHub account, which owns the
+repository, so login as that account.
 
 ## Automatic publish (off by default)
 
@@ -47,6 +47,6 @@ with GitHub OIDC (`mcp-publisher login github-oidc`) and publishes `server.json`
 
 To turn it on, the maintainer sets the repository variable `MCP_REGISTRY` to `true`
 (Settings, Secrets and variables, Actions, Variables). Nothing else is needed: it uses no
-secret. If OIDC login is refused for the `io.github.rudr19` namespace, leave the variable
+secret. If OIDC login is refused for the `io.github.okproof` namespace, leave the variable
 unset and use the manual steps above. To upgrade the publisher, change `MCP_PUBLISHER_VERSION`
 in `release.yml` deliberately; do not point it at a moving URL.

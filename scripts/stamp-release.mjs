@@ -1,6 +1,6 @@
 // Release workflow step: writes the commit being released into src/release-info.ts, before
 // `npm test` builds and `npm pack` packs, so the published package can print
-// `uses: rudr19/okproof@<full sha> # vX.Y.Z` from `okproof init --workflow`.
+// `uses: okproof/okproof@<full sha> # vX.Y.Z` from `okproof init --workflow`.
 // Usage: RELEASE_SHA=<40 hex> node scripts/stamp-release.mjs
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';

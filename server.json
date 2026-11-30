@@ -1,10 +1,10 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.rudr19/okproof",
+  "name": "io.github.okproof/okproof",
   "title": "okproof",
   "description": "Proves agent-written pull requests against their acceptance criteria with passing tests.",
   "repository": {
-    "url": "https://github.com/rudr19/okproof",
+    "url": "https://github.com/okproof/okproof",
     "source": "github"
   },
   "version": "0.4.0",
