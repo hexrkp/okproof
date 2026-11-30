@@ -174,5 +174,22 @@ jobs:
             "$archive"
           tar xzf "$archive" mcp-publisher
           rm -f "$archive" "$archive.sigstore.json"
+      # npm accepts an upload and then takes a few minutes to show it ("may take a few minutes to become
+      # available"). The registry checks npm when it publishes, so publishing straight away fails with
+      # "version was not found". Wait until npm shows this exact version.
+      - name: Wait until npm shows this version
+        timeout-minutes: 15 # a hard cap, even if a request stalls
+        run: |
+          set -uo pipefail
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          for i in $(seq 1 40); do
+            found="$(curl --silent --location --connect-timeout 10 --max-time 20 "https://registry.npmjs.org/$name/$version" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s).version)}catch{}})")"
+            if [ "$found" = "$version" ]; then echo "npm shows $name@$version"; exit 0; fi
+            echo "npm does not show $name@$version yet ($i/40), waiting 15 seconds"
+            sleep 15
+          done
+          echo "::error::$name@$version is not visible on npm after 10 minutes"
+          exit 1
       - run: ./mcp-publisher login github-oidc
       - run: ./mcp-publisher publish

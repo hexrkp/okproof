@@ -10,6 +10,10 @@ All notable changes are listed here. The format follows
 
 - `okproof sync --from ears|openspec|speckit|spec`: criteria with stable ids from a requirements or spec file (EARS acceptance criteria, OpenSpec scenarios, Spec Kit requirements and acceptance scenarios, or a plain MUST/SHALL list), with `--check` drift detection. See docs/spec-adapters.md.
 
+### Fixed
+
+- The release workflow's MCP registry job waits until npm shows the new version before it publishes. npm takes a few minutes to show an upload, and the registry checks npm, so publishing straight away failed with "version was not found" (it did on 0.4.0).
+
 ## [0.4.0] - 2026-11-29
 
 ### Security
