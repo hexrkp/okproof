@@ -86,6 +86,7 @@ That one command, in your repo:
 - creates `.okproof/` with an example proof file (use `--issue 142 --title "Pro upgrade"` for a real one);
 - writes `.github/workflows/okproof.yml`: it runs your tests with a JUnit reporter, then `okproof/okproof` ingests the results and gates the merge (`--runner` is one of `playwright`, `junit`, `ctrf`, `vitest`, `jest`, `pytest`). In a published release the Action is pinned to the release's full commit SHA with the version in a comment; a build that does not know its commit writes `@v0` plus a comment telling you to pin (see [Pin the Action by commit SHA](#pin-the-action-by-commit-sha));
 - teaches coding agents the loop: it adds an okproof section to `AGENTS.md` and `CLAUDE.md`, copies the skill to `.claude/skills/okproof/SKILL.md`, and adds the okproof server to `.mcp.json` without touching your other servers. Everything `init` writes that runs okproof names the exact version (`npx -y okproof@<version> mcp`, `npx okproof@<version> gate`), so an agent session never runs whatever the registry serves that day.
+- with `--hooks` (not part of the one command above) it also writes Claude Code hooks that block an agent from finishing while the gate fails and from editing `.okproof/` ([docs/agent-hooks.md](docs/agent-hooks.md)).
 
 Then edit the proof file, tag your tests with `[okproof:<id>]`, and push. The
 pull request gets one okproof comment, and the check fails until every criterion
@@ -178,7 +179,7 @@ A test claims a criterion by carrying `[okproof:<id>]` in the title the runner r
 
 `okproof check`, `gate`, `lint`, `explain` and `suggest` accept `--json`: stdout is exactly one JSON document and everything else goes to stderr. Every document has `schemaVersion` (currently `1`) and `command`. Fields are documented in [docs/json-output.md](docs/json-output.md); new fields may be added, existing ones keep their meaning within a schema version.
 
-`okproof explain 142.3 [--results 'results/*.xml']` shows the tests that claim a criterion, what each one did and why the criterion is in its state. `okproof suggest` ranks existing untagged tests for each untested criterion (also the `okproof_suggest` MCP tool).
+`okproof explain 142.3 [--results 'results/*.xml']` shows the tests that claim a criterion, what each one did and why the criterion is in its state (also the read-only `okproof_explain` MCP tool). `okproof suggest` ranks existing untagged tests for each untested criterion (also the `okproof_suggest` MCP tool).
 
 ## Check run
 
@@ -1064,10 +1065,18 @@ working directory):
 - `okproof_lint` finds tagged tests with no assertion or only trivial ones, tests that never mention their criterion ("possibly unrelated"; `okproof_lint` itself only warns, `strictRelevance` makes it fail), dangling tags and untested criteria. `okproof_status` reports criteria whose tests passed without asserting as unproven and names the tests.
 - `okproof_add_criterion` appends a criterion. Through this server agents can add criteria but not remove or edit them; that limit covers the MCP tools only, not direct file edits (see CODEOWNERS below).
 - `okproof_suggest` ranks existing untagged tests for each untested criterion (advisory; a similar name is not proof).
+- `okproof_explain` (read-only) takes a criterion id such as `142.3` and optional `results` file(s), and returns what `okproof explain` prints: which tests claim it, what each did and why it is in its state.
 - `okproof_verify_findings` checks review findings against the code with no model: confirmed, fixed, false-positive-suspect, outside-scope or unverified.
 
 `skills/okproof/SKILL.md` is a Claude Code skill that tells agents to follow this
 loop. `okproof init --agents` copies it to `.claude/skills/okproof/SKILL.md`.
+
+A skill is a request, not a rule. To enforce the loop in Claude Code, run `okproof init --hooks`: it writes a
+`Stop` hook that blocks the agent from finishing while `okproof gate` fails (it never blocks twice in a row) and a
+`PreToolUse` hook that blocks `Edit`, `Write` and `MultiEdit` on files under `.okproof/` (set
+`OKPROOF_ALLOW_PROOF_EDIT=1` to allow it). It merges into an existing `.claude/settings.json` only with `--yes`,
+keeps your own hooks, and does nothing on a second run. The hooks do not cover shell commands that edit files, so
+they are not a security boundary; [docs/agent-hooks.md](docs/agent-hooks.md) has the limits and how to remove them.
 
 `okproof init --agents` also appends this section (marked `<!-- okproof -->` so
 it is added once) to `AGENTS.md` and `CLAUDE.md`. You can paste it by hand:

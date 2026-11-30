@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `okproof init --hooks` writes Claude Code hooks (a `Stop` hook that blocks finishing while `okproof gate` fails, a `PreToolUse` hook that blocks edits under `.okproof/`) and merges them into `.claude/settings.json` (existing files only with `--yes`); `okproof_explain` MCP tool (read-only). See docs/agent-hooks.md.
+
 ## [0.4.0] - 2026-11-29
 
 ### Security
