@@ -2,35 +2,153 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/rudr19/okproof/docs/schemas/ledger-run.schema.json",
   "title": "okproof ledger: run assessment fields",
-  "description": "Fields okproof 0.4 adds to ledger-<issue>.json. Entries may have verdict partial or wrong-build, with a plain-language reason.",
+  "description": "Fields okproof 0.4 adds to ledger-<issue>.json: run identity, results files, the build check and completeness. Entries may have verdict flaky, partial or wrong-build, with a plain-language reason.",
   "type": "object",
   "properties": {
     "build": {
       "type": "object",
-      "required": ["ok", "recorded", "expected"],
+      "required": [
+        "ok",
+        "recorded",
+        "expected"
+      ],
       "properties": {
-        "ok": { "type": "boolean" },
-        "reason": { "type": "string" },
+        "ok": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
         "recorded": {
           "type": "object",
-          "required": ["source"],
-          "properties": { "commit": { "type": "string" }, "url": { "type": "string" }, "source": { "enum": ["results", "env", "none"] } }
+          "required": [
+            "source"
+          ],
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "source": {
+              "enum": [
+                "results",
+                "env",
+                "none"
+              ]
+            }
+          }
         },
         "expected": {
           "type": "object",
-          "required": ["commits"],
-          "properties": { "commits": { "type": "array", "items": { "type": "string" } }, "url": { "type": "string" } }
+          "required": [
+            "commits"
+          ],
+          "properties": {
+            "commits": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "url": {
+              "type": "string"
+            }
+          }
         }
       }
     },
-    "incomplete": { "type": "array", "items": { "type": "string" }, "description": "Why the run looks incomplete." },
+    "incomplete": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Why the run looks incomplete."
+    },
     "entries": {
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
-          "verdict": { "enum": ["met", "failed", "unproven", "untested", "insufficient", "partial", "wrong-build"] },
-          "reason": { "type": "string" }
+          "verdict": {
+            "enum": [
+              "met",
+              "failed",
+              "unproven",
+              "untested",
+              "insufficient",
+              "flaky",
+              "partial",
+              "wrong-build"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "quarantined": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "owner": {
+                  "type": "string"
+                },
+                "expires": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "description": "Which run wrote the ledger. Both name sets are written and either is accepted when reading: commit/run_id/at and sha/id/timestamp carry the same facts.",
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "sha": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string",
+          "description": "Run id, with the attempt (123.2) when known."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "results": {
+      "type": "array",
+      "description": "Every results file read, with its sha256.",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
         }
       }
     }

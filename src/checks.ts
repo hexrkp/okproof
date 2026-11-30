@@ -15,6 +15,8 @@ import { verdictLabel, type Ledger, type LedgerEntry } from './ledger.js';
 export const CHECK_NAME = 'okproof';
 /** GitHub accepts at most 50 annotations per request. */
 export const ANNOTATIONS_PER_REQUEST = 50;
+/** Pages of existing annotations read when a re-run updates its check run (500 annotations). */
+const MAX_ANNOTATION_PAGES = 10;
 /** More annotations than this are summarised, not sent. */
 export const MAX_ANNOTATIONS = 200;
 const MAX_SUMMARY_CHARS = 60_000;
@@ -201,17 +203,30 @@ export async function publishCheck(
     'x-github-api-version': '2022-11-28',
   };
   const denied = (status: number): CheckResult => skipped(NO_ACCESS.has(status) ? `the token cannot write checks (${status}); add "checks: write" to the job permissions` : `the Checks API answered ${status}`);
-  const first = output.annotations.slice(0, ANNOTATIONS_PER_REQUEST);
-  const rest = output.annotations.slice(ANNOTATIONS_PER_REQUEST);
   const out = (annotations: Annotation[]) => ({ title: output.title, summary: output.summary, annotations });
   try {
-    // Reuse this app's earlier check run only when updating it cannot duplicate annotations.
+    // A re-run on the same commit updates this app's earlier check run instead of adding a second one.
     let reuse: number | undefined;
     const list = await fetchImpl(`${api}/repos/${repo}/commits/${sha}/check-runs?check_name=${CHECK_NAME}&per_page=100`, { headers });
     if (!list.ok) return denied(list.status);
     const listed = ((await list.json()) as { check_runs?: Array<{ id?: unknown; name?: unknown; app?: { slug?: unknown }; output?: { annotations_count?: unknown } }> }).check_runs ?? [];
-    const mine = listed.find((c) => c.name === CHECK_NAME && c.app?.slug === 'github-actions' && Number.isSafeInteger(c.id) && (c.id as number) > 0 && c.output?.annotations_count === 0);
+    const mine = listed.find((c) => c.name === CHECK_NAME && c.app?.slug === 'github-actions' && Number.isSafeInteger(c.id) && (c.id as number) > 0);
     if (mine) reuse = mine.id as number;
+    // Annotations can only be appended, so send the ones the run does not already show.
+    let fresh = output.annotations;
+    if (reuse !== undefined && typeof mine?.output?.annotations_count === 'number' && mine.output.annotations_count > 0) {
+      const seen = new Set<string>();
+      for (let page = 1; page <= MAX_ANNOTATION_PAGES; page++) {
+        const got = await fetchImpl(`${api}/repos/${repo}/check-runs/${reuse}/annotations?per_page=50&page=${page}`, { headers });
+        if (!got.ok) return denied(got.status);
+        const items = (await got.json()) as Array<{ path?: unknown; start_line?: unknown; end_line?: unknown; message?: unknown }>;
+        for (const a of Array.isArray(items) ? items : []) seen.add(`${String(a.path)}:${String(a.start_line)}:${String(a.end_line)}:${String(a.message)}`);
+        if (!Array.isArray(items) || items.length < 50) break;
+      }
+      fresh = output.annotations.filter((a) => !seen.has(`${a.path}:${a.start_line}:${a.end_line}:${a.message}`));
+    }
+    const first = fresh.slice(0, ANNOTATIONS_PER_REQUEST);
+    const rest = fresh.slice(ANNOTATIONS_PER_REQUEST);
 
     const base = { name: CHECK_NAME, status: 'completed', conclusion: output.conclusion, completed_at: new Date().toISOString(), ...(detailsUrl ? { details_url: detailsUrl } : {}), output: out(first) };
     const res =
@@ -226,7 +241,7 @@ export async function publishCheck(
         if (!more.ok) return { status: reuse !== undefined ? 'updated' : 'created', reason: `only the first ${ANNOTATIONS_PER_REQUEST + i} annotations were sent (${more.status})`, annotations: ANNOTATIONS_PER_REQUEST + i };
       }
     }
-    return { status: reuse !== undefined ? 'updated' : 'created', annotations: output.annotations.length };
+    return { status: reuse !== undefined ? 'updated' : 'created', annotations: fresh.length };
   } catch (e) {
     return skipped(`GitHub request failed (${(e as Error).message})`);
   }
