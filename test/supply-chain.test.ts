@@ -194,3 +194,13 @@ test('release workflow: tests run before the commit is stamped, and publish does
   assert.ok(packAt > stampAt, 'the package must be packed after it is stamped and rebuilt');
   assert.match(yml, /npm publish [^\n]*--ignore-scripts/, 'publish must not run prepublishOnly on the stamped tree');
 });
+
+test('action.yml: the E4 base comparison covers every proof folder, not only dir', async () => {
+  const yml = await readFile(join(root, 'action.yml'), 'utf8');
+  const start = yml.indexOf('name: Compare proof folder with the base branch');
+  assert.ok(start > 0);
+  const step = yml.slice(start, yml.indexOf('- name:', start + 10));
+  assert.match(step, /PROOF_DIRS: \$\{\{ inputs\.proof-dirs \}\}/, 'the step must receive proof-dirs');
+  assert.match(step, /\$\{PROOF_DIRS:-\$DIR\}/, 'it must iterate proof-dirs, falling back to dir');
+  assert.match(step, /git diff --quiet FETCH_HEAD HEAD -- "\$d"/, 'it must diff each folder');
+});

@@ -240,11 +240,17 @@ runs:
       env:
         BASE_REF: ${{ inputs.base-ref }}
         DIR: ${{ inputs.dir }}
+        PROOF_DIRS: ${{ inputs.proof-dirs }}
       run: |
-        # E4 needs .okproof/ identical to the base branch, so a pull request cannot change what it is judged against.
+        # E4 needs every proof folder identical to the base branch, so a pull request cannot change what it
+        # is judged against. All folders the run uses are compared (proof-dirs replaces dir, as everywhere else).
         match=false
         if [ -n "$BASE_REF" ] && git fetch --no-tags --depth=1 origin "refs/heads/$BASE_REF" >/dev/null 2>&1; then
-          if git diff --quiet FETCH_HEAD HEAD -- "$DIR" 2>/dev/null; then match=true; fi
+          match=true
+          while IFS= read -r d; do
+            [ -n "$d" ] || continue
+            if ! git diff --quiet FETCH_HEAD HEAD -- "$d" 2>/dev/null; then match=false; break; fi
+          done <<< "${PROOF_DIRS:-$DIR}"
         fi
         echo "matches=$match" >> "$GITHUB_OUTPUT"
 
