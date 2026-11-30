@@ -1,0 +1,20 @@
+# https://editorconfig.org: so a pull request from any editor matches the code style.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.md]
+# trailing double spaces can be a deliberate line break
+trim_trailing_whitespace = false
+
+[*.{ps1,cmd,bat}]
+end_of_line = crlf
+
+[Makefile]
+indent_style = tab

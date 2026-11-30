@@ -3,7 +3,7 @@
 # Files that decide what "proven" means. The default owner above already covers
 # them; the explicit entries make that visible, keep `okproof doctor` happy, and
 # are the lines to give a second owner once there is one (see docs/maintainers.md).
-# Today every line names the same person, so this is not an independent review.
+# Today every line names the project's own maintainers, so this is a review by a maintainer, not an independent review.
 
 # Acceptance criteria and verifier results: criteria must not be weakened without review.
 /.okproof/ @okproof @hexrkp

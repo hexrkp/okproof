@@ -3,3 +3,8 @@ dist
 .okproof/ledger-*
 _site
 editors/vscode/out
+packaging/pypi/LICENSE
+*.egg-info
+__pycache__
+packaging/pypi/build
+packaging/crates/target

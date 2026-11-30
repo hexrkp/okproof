@@ -101,7 +101,17 @@ const SKIP_DIRS = new Set(['node_modules', 'dist', '.git']);
 const SOURCE_EXT = new Set(['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts', 'py', 'go', 'java', 'kt', 'cs']);
 /** Languages whose tests are methods in classes, with braces for bodies. */
 const CLIKE_EXT = new Set(['java', 'kt', 'cs']);
-const TEST_NAME = /(?:\.(?:test|spec|e2e)\.[a-z]{2,3}|(?:^|\/)test_[^/]*\.py|_test\.(?:py|go)|(?:Tests?|Spec|IT)\.(?:java|kt|cs)|(?:^|\/)Test[^/]*\.(?:java|kt|cs))$/;
+/** JavaScript and TypeScript extensions of a file under a `__tests__` folder (Jest treats every file there as a test). */
+const DUNDER_TESTS_EXT = new Set(['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts']);
+
+/** True for a script file anywhere under a `__tests__/` folder. Plain string checks: a pattern with an open-ended run before the extension backtracks on a crafted path. */
+export function inDunderTests(rel: string): boolean {
+  if (!(rel.startsWith('__tests__/') || rel.includes('/__tests__/'))) return false;
+  const dot = rel.lastIndexOf('.');
+  return dot > rel.lastIndexOf('/') && DUNDER_TESTS_EXT.has(rel.slice(dot + 1));
+}
+
+const TEST_NAME = /(?:\.(?:test|spec|e2e|cy)\.[a-z]{2,3}|(?:^|\/)test_[^/]*\.py|_test\.(?:py|go)|(?:Tests?|Spec|IT)\.(?:java|kt|cs)|(?:^|\/)Test[^/]*\.(?:java|kt|cs))$/;
 
 // ---------------------------------------------------------------------------
 // Scanners
@@ -698,7 +708,7 @@ async function walk(base: string, root: string, filter: ((rel: string) => boolea
       } else if (e.isFile()) {
         const rel = relative(root, full).split(sep).join('/');
         const ext = e.name.slice(e.name.lastIndexOf('.') + 1);
-        if (!SOURCE_EXT.has(ext) || !TEST_NAME.test(rel)) continue;
+        if (!SOURCE_EXT.has(ext) || !(TEST_NAME.test(rel) || inDunderTests(rel))) continue;
         if (filter && !filter(rel)) continue;
         if (files.length >= MAX_FILES) {
           truncated = true;

@@ -8,8 +8,35 @@ All notable changes are listed here. The format follows
 
 ## [0.4.0] - 2026-11-29
 
+### Security
+
+- `okproof_verify_findings` (MCP): repro commands in a findings file now run only when the person who starts the server passes `okproof mcp --allow-commands` (or sets `OKPROOF_MCP_ALLOW_COMMANDS=1`) and the agent asks for them. Before, the agent's own `allow_commands: true` was enough to run shell commands from an untrusted file.
+- `okproof verify-findings --base` and the MCP tool refuse a base ref that starts with `-`; before, `--output=<file>` reached `git diff` as an option and wrote a file.
+- Action: the E4 base comparison now covers every folder in `proof-dirs`. In a monorepo that used only `packages/*/.okproof` it compared a folder that did not exist and granted E4 even when a package's proof files changed.
+
+### Fixed
+
+- `parseProof` skips fenced code blocks and rejects a second `## #<id>` issue heading; before, an example checkbox in a fence became a criterion and a second heading was silently merged into the first issue.
+- `okproof check --issue-body` reads the issue with the scanner `okproof sync` uses (code fences skipped, an "Acceptance criteria" section honoured), so the two commands agree.
+- `finalize` (and so the Playwright reporter) treats a missing proof folder as nothing to do and skips one malformed proof file instead of failing every ledger.
+- JUnit: a testcase with both `<skipped>` and `<failure>` is `failed`, not `skipped`.
+- `okproof lint` finds Cypress `*.cy.*` files and files under `__tests__/`.
+- The `init` workflow grants `checks: write`, so a fresh install gets the check run.
+- The Playwright reporter reads tags on enclosing `describe` titles, reports evidence paths relative to the working directory, and writes no PR comment from a `--shard` run.
+- The release workflow runs the tests before it stamps the release commit, so the stamped build is not run against tests that expect the placeholder.
+- Docs: `docs/trust.md` on `--header` now matches the code (the app's own origin only); the MCP tool no longer claims a proof can never be weakened (the tools cannot, a direct edit can: use CODEOWNERS).
+
 ### Added
 
+- Criteria-diff guard: `okproof criteria-diff --base <ref>`, `okproof gate --base <ref> [--allow-criteria-change]`, and the Action inputs `criteria-guard` (default on) with the `okproof-criteria-change` label as the reviewer's override. It fails on a removed or reworded criterion, a lowered evidence level, `pre` added, `{verify}` dropped, or a positional id that moved.
+- `okproof review --results <file|glob> [--base <ref>] [--json]` and the Action input `reviewer-table`: one table of criterion, change, result, level, claiming tests (file, line, changed in this pull request) and flags. Reads files only.
+- `okproof sync --table <heading> [--id-col ID] [--text-col Expected]`: criteria from a table of cases, with the case id as the stable id.
+- A warning when a results file looks like Playwright's JUnit output, where a retried test is a plain pass.
+- `packaging/`: thin launchers that run the npm package of the same version, so the `okproof` command is available from pip (`pypi/`), cargo (`crates/`) and a container image (`docker/`), and the name is not left free for someone else. The Python launcher is built, checked with twine and unit-tested; the Rust and Docker ones are not built in CI. Publishing is maintainer-run, after the npm release.
+- `scripts/timestamp-release.ps1`: a maintainer-run script that checks a release tarball's attestation, anchors its hash with OpenTimestamps and attaches the proof to the release.
+- docs/provenance.md: who made okproof and how to prove it (registry and release records), how to verify an official release (`npm audit signatures`, `gh attestation verify`), the name and logo policy, and what to do about a copy or a false ownership claim.
+- `.editorconfig`, a maintenance and support policy in the README, a pre-1.0 status badge, and a weekly workflow (`stale.yml`, issues labelled `needs-info` only) that closes issues waiting on the reporter.
+- docs/reviewing-prs.md (a read-only guide for reviewers), and the skill says what to do when the MCP tools are not connected.
 - Several results files: `--results` takes repeated values and globs for `ingest` and `gate`; outcomes merge (file, classname, suite, name), the worst status and lowest assertion count win across files; ledgers record `results: [{path, sha256}]` and `run: {id, sha, timestamp}`.
 - Monorepos: repeatable `--dir` and the Action's `proof-dirs` input; each folder is gated on its own ledgers, one comment section per folder.
 - Check run: `okproof gate --checks` and the Action's `checks` input publish one `okproof` check run with annotations; a token that cannot write checks falls back to the job summary.

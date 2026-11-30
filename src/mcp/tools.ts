@@ -20,6 +20,8 @@ export interface ToolContext {
   cwd: string;
   /** Per-server-session state (the protocol creates one). Without it no session limits apply. */
   state?: { adds: number };
+  /** Set only by the server operator (`okproof mcp --allow-commands`); an agent's own request never sets it. */
+  allowCommands?: boolean;
 }
 
 /** Most criteria one MCP server session may add, so a looping agent cannot flood a proof file. */
@@ -414,7 +416,7 @@ const okproof_add_criterion: ToolDefinition = {
   description:
     'Append one acceptance criterion ("- [ ] text") to .okproof/<issue>.md, creating the file if needed (then "title" is required). ' +
     'Returns the new criterion id and the tag to put in test titles. Agents may only ADD criteria: there is deliberately no tool to ' +
-    'remove or edit them, so a proof can never be weakened to make a task look done. If a criterion is wrong, tell the user.',
+    'remove or edit them, so these tools cannot weaken a proof. (An agent that can edit files could still change .okproof/ by hand; keep it under CODEOWNERS.) If a criterion is wrong, tell the user.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -550,7 +552,7 @@ const okproof_verify_findings: ToolDefinition = {
   inputSchema: FINDINGS_SCHEMA,
   async handler(args, ctx) {
     try {
-      return await runFindingsTool(args, ctx.cwd, (p) => resolveInside(ctx.cwd, p, 'findings'));
+      return await runFindingsTool(args, ctx.cwd, (p) => resolveInside(ctx.cwd, p, 'findings'), ctx.allowCommands === true);
     } catch (e) {
       throw e instanceof ToolFailure ? e : new ToolFailure((e as Error).message);
     }

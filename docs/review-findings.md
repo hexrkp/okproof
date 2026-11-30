@@ -67,7 +67,7 @@ One `## id: title` section per finding, then `- key: value` lines. A quote may b
 
 ## Repro commands are off by default
 
-A findings file is untrusted input, and a `command` in it would run on your machine. Commands run only with `--allow-commands` (MCP: `allow_commands: true`). Without it a finding with a command repro is `unverified` and the reason says why. A command that exits non-zero counts as "still fails", so it is `confirmed`; exit 0 is `fixed`. Commands run through the shell in `--cwd` (default: the working directory) with a 5 minute limit.
+A findings file is untrusted input, and a `command` in it would run on your machine. Commands run only with `--allow-commands`. Over MCP both sides must agree: the person who starts the server passes `okproof mcp --allow-commands` (or sets `OKPROOF_MCP_ALLOW_COMMANDS=1`), and the agent passes `allow_commands: true`. An agent cannot switch commands on by itself. Without it a finding with a command repro is `unverified` and the reason says why. A command that exits non-zero counts as "still fails", so it is `confirmed`; exit 0 is `fixed`. Commands run through the shell in `--cwd` (default: the working directory) with a 5 minute limit.
 
 Action-list repros are replayed in a fresh Chrome by the same engine as `okproof verify --replay-only`. They need `--url` (or `repro.baseUrl`), and must contain at least one assertion: a replay with no assertion proves nothing.
 

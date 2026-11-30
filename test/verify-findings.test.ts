@@ -191,3 +191,30 @@ test('MCP tool okproof_verify_findings: inline findings, path escape refused, bl
   const none = await runTool(tool, { findings: [f({ id: 'x' })] }, { cwd: root });
   assert.match(none.content[0]!.text, /^No confirmed finding/);
 });
+
+test('MCP okproof_verify_findings: an agent cannot turn command execution on by itself', async () => {
+  const root = await repo();
+  const tool = tools.find((t) => t.name === 'okproof_verify_findings')!;
+  const findings = [f({ id: 'cmd', file: 'src/b.ts', quote: 'export const b = 2;', repro: { command: 'exit 1' } })];
+  const refused = await runTool(tool, { findings, allow_commands: true }, { cwd: root });
+  assert.match(refused.content[0]!.text, /allow_commands was ignored/);
+  assert.match(refused.content[0]!.text, /unverified|not run/i);
+  assert.doesNotMatch(refused.content[0]!.text, /still fails \(exit/);
+  const allowed = await runTool(tool, { findings, allow_commands: true }, { cwd: root, allowCommands: true });
+  assert.doesNotMatch(allowed.content[0]!.text, /allow_commands was ignored/);
+  assert.match(allowed.content[0]!.text, /still fails \(exit 1\)/);
+  const notAsked = await runTool(tool, { findings }, { cwd: root, allowCommands: true });
+  assert.doesNotMatch(notAsked.content[0]!.text, /still fails \(exit/);
+});
+
+test('a base ref that git would read as an option is refused, and nothing is written', async () => {
+  const root = await repo();
+  const target = join(root, 'pwned');
+  await assert.rejects(verifyFindings([f({ id: 'x', file: 'src/b.ts', quote: 'export const b = 2;' })], { cwd: root, base: `--output=${target}` }), /Invalid base ref/);
+  assert.equal((await readFile(target, 'utf8').catch(() => 'absent')), 'absent');
+  const tool = tools.find((t) => t.name === 'okproof_verify_findings')!;
+  const r = await runTool(tool, { findings: [f({ id: 'x' })], base: `--output=${target}` }, { cwd: root });
+  assert.equal(r.isError, true);
+  assert.match(r.content[0]!.text, /Invalid base ref/);
+  assert.equal((await readFile(target, 'utf8').catch(() => 'absent')), 'absent');
+});

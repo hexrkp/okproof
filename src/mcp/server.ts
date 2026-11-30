@@ -19,6 +19,8 @@ export const MAX_LINE_CHARS = 1024 * 1024;
 export interface McpServerOptions {
   cwd?: string;
   log?: (message: string) => void;
+  /** Operator opt-in for repro commands in okproof_verify_findings (CLI: `okproof mcp --allow-commands`). */
+  allowCommands?: boolean;
 }
 
 /** Serve MCP until `input` ends. Resolves after every reply is flushed. */
@@ -26,6 +28,7 @@ export function startMcpServer(input: Readable, output: Writable, options: McpSe
   const log = options.log ?? ((m: string) => process.stderr.write(`okproof mcp: ${m}\n`));
   const protocol = createProtocol({
     cwd: options.cwd,
+    allowCommands: options.allowCommands,
     version: packageVersion(),
     log,
     write: (line) => new Promise<void>((resolve) => output.write(line + '\n', () => resolve())),

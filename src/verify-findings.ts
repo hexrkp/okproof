@@ -268,7 +268,15 @@ function diffFiles(cwd: string, base: string): Set<string> | undefined {
   return files;
 }
 
+/** A base ref goes into `git diff <base>...HEAD`: refuse anything git could read as an option (for example --output=<file>). */
+export function assertSafeBase(base: string): void {
+  if (base === '' || base.startsWith('-') || base.includes('\0') || base.includes('\n')) {
+    throw new Error(`Invalid base ref "${base.slice(0, 40)}": give a branch, tag or commit, for example origin/main.`);
+  }
+}
+
 export async function verifyFindings(findings: ReviewFinding[], o: VerifyFindingsOptions = {}): Promise<FindingResult[]> {
+  if (o.base !== undefined) assertSafeBase(o.base);
   const cwd = resolve(o.cwd ?? '.');
   const fuzz = o.fuzz ?? 5;
   const out: FindingResult[] = [];

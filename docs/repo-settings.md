@@ -50,7 +50,7 @@ Settings, General, Social preview, Edit, Upload an image. To regenerate it, see
 Run `scripts/apply-rulesets.ps1 -DryRun` and read the output, then without `-DryRun`. It updates the existing
 "Protect main" ruleset (it already requires a PR, the checks, resolved conversations, linear history and blocks
 force-push and deletion) so that it also requires the dependency-review and Action self-test checks, and makes
-the review count and code-owner review parameters. Default approvals are 0 because there is one maintainer;
+the review count and code-owner review parameters. Default approvals are 1, approved by the other CODEOWNERS account;
 see [maintainers.md](maintainers.md).
 
 ## Starter issues

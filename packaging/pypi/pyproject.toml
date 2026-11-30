@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "okproof"
+version = "0.4.0"
+description = "Launcher for okproof, which checks a pull request against its issue's acceptance criteria, criterion by criterion. It runs the okproof npm package."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.8"
+authors = [{ name = "Rudra Kumar Pandey" }]
+keywords = ["testing", "acceptance-criteria", "pull-request", "ci", "playwright", "junit"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Testing",
+  "Environment :: Console",
+]
+
+[project.urls]
+Homepage = "https://okproof.github.io/okproof/"
+Source = "https://github.com/okproof/okproof"
+Issues = "https://github.com/okproof/okproof/issues"
+Changelog = "https://github.com/okproof/okproof/blob/main/CHANGELOG.md"
+
+[project.scripts]
+okproof = "okproof:main"
+
+[tool.setuptools]
+packages = ["okproof"]

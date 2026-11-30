@@ -1,6 +1,8 @@
 # What the gate trusts
 
-**The real control is CODEOWNERS plus required review.** okproof compares
+**The real control is CODEOWNERS plus required review.** (okproof now also compares the proof files with the base branch and fails the gate when
+a pull request weakens a criterion: `okproof gate --base`, on by default in the Action as `criteria-guard`. That catches the edit; it does not
+replace a person reading it.) okproof compares
 evidence with criteria, but it cannot stop someone with write access from
 editing the criteria, the workflow or the okproof settings, and it cannot make
 its own check required. Only repository settings can: a CODEOWNERS entry for
@@ -103,9 +105,9 @@ okproof verify --url http://localhost:3000 \
   `{ cookies: [{ name, value, domain, path, expires, httpOnly, secure, sameSite }], origins: [{ origin, localStorage: [{ name, value }] }] }`.
   Cookies are set with `Network.setCookies`. localStorage entries are written
   for each origin before the page's own scripts run.
-- `--header 'Name: value'` (repeatable): extra HTTP headers, set with
-  `Network.setExtraHTTPHeaders`. Chrome sends them on every request the page
-  makes, including to third-party origins, so use test credentials only.
+- `--header 'Name: value'` (repeatable): extra HTTP headers, added only to
+  requests for the app's own origin (never to third-party origins). Use test
+  credentials anyway.
 - `--login <script.mjs>`: a module whose default export is
   `async (page) => void`, run before each criterion (and before each replay),
   where `page` is okproof's driver `Page` (`goto`, `click(ref)`, `type(ref, text)`,

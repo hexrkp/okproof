@@ -11,6 +11,8 @@ export interface ProtocolOptions {
   version?: string;
   tools?: ToolDefinition[];
   log?: (message: string) => void;
+  /** Let okproof_verify_findings run repro commands when the agent also asks for it. Default false. */
+  allowCommands?: boolean;
 }
 
 type Id = string | number | null;
@@ -58,7 +60,7 @@ export function createProtocol(options: ProtocolOptions): Protocol {
         if (typeof args !== 'object' || args === null || Array.isArray(args)) {
           return fail(id, -32602, 'params.arguments must be an object.');
         }
-        return reply(id, await runTool(tool, args as Record<string, unknown>, { cwd, state }));
+        return reply(id, await runTool(tool, args as Record<string, unknown>, { cwd, state, allowCommands: options.allowCommands === true }));
       }
       default:
         return fail(id, -32601, `Method not found: ${method}`);

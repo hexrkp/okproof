@@ -185,14 +185,44 @@ export function splitHeadingFlags(raw: string): { title: string; requireVerify: 
   return { title, requireVerify, placeholder };
 }
 
+/** A code-fence marker line (up to 3 spaces, then 3 or more backticks or tildes), parsed without a regex. */
+function fenceMarker(line: string): { ch: string; len: number } | undefined {
+  let i = 0;
+  while (i < 3 && line[i] === ' ') i++;
+  const ch = line[i];
+  if (ch !== '`' && ch !== '~') return undefined;
+  let n = 0;
+  while (line[i + n] === ch) n++;
+  return n >= 3 ? { ch, len: n } : undefined;
+}
+
+/** True when a heading line writes the issue with its hash: `## #142 ...` (as opposed to a plain section title). */
+function headingHasHash(line: string): boolean {
+  return line.charCodeAt(skipSpace(line, 2)) === 0x23;
+}
+
 export function parseProof(source: string): ProofFile {
   let issue = '';
   let title = '';
   let requireVerify = false;
   let placeholder = false;
   const criteria: Criterion[] = [];
+  let fence: { ch: string; len: number } | undefined;
   for (const line of source.split(/\r?\n/)) {
+    // Lines inside a fenced code block are examples, not criteria or headings.
+    const marker = fenceMarker(line);
+    if (fence) {
+      if (marker && marker.ch === fence.ch && marker.len >= fence.len && line.trim() === marker.ch.repeat(marker.len)) fence = undefined;
+      continue;
+    }
+    if (marker) {
+      fence = marker;
+      continue;
+    }
     const heading = matchHeading(line);
+    if (heading && issue && headingHasHash(line)) {
+      throw new Error(`Proof file for #${issue} has a second issue heading "## #${heading.id}". One proof file covers one issue; put the other issue in its own file.`);
+    }
     if (heading && !issue) {
       issue = heading.id;
       ({ title, requireVerify, placeholder } = splitHeadingFlags(heading.rest));
@@ -238,9 +268,13 @@ export interface CriteriaDrift {
   onlyInProof: string[];
 }
 
-/** Compares a proof file's criteria with an issue body's checkboxes (order ignored). */
-export function compareToIssueBody(proof: ProofFile, body: string): CriteriaDrift {
-  const issue = issueBodyCriteria(body);
+/**
+ * Compares a proof file's criteria with an issue body's checkboxes (order ignored). The default scan reads every
+ * checkbox line; `okproof check --issue-body` passes the same scanner `okproof sync` uses (code fences skipped, an
+ * "Acceptance criteria" section honoured), so both commands agree on what the issue asks for.
+ */
+export function compareToIssueBody(proof: ProofFile, body: string, scan: (body: string) => string[] = issueBodyCriteria): CriteriaDrift {
+  const issue = scan(body);
   const mine = proof.criteria.map((c) => c.text.replace(/\s+/g, ' '));
   return {
     onlyInIssue: issue.filter((t) => !mine.includes(t)),

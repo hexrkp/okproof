@@ -1,3 +1,19 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img src="docs/assets/logo-light.svg" alt="okproof" width="300">
+  </picture>
+  <br><br>
+  <b>An auditor that tries to disprove "done".</b><br>
+  Every acceptance criterion is proven by a passing test, or reported as unproven.<br><br>
+  <a href="https://okproof.github.io/okproof/">Docs</a> ·
+  <a href="#quick-start-30-seconds">Quick start</a> ·
+  <a href="WHY.md">Why</a> ·
+  <a href="https://github.com/okproof/okproof/discussions">Discussions</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a> ·
+  <a href="SECURITY.md">Security</a>
+</p>
+
 # okproof
 
 **Your agent says it's done. okproof proves it, criterion by criterion.**
@@ -11,6 +27,7 @@
 [![npm downloads total](https://img.shields.io/npm/dt/okproof)](https://npm-stat.com/charts.html?package=okproof)
 [![GitHub stars](https://img.shields.io/github/stars/okproof/okproof?style=social)](https://github.com/okproof/okproof)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17307/badge)](https://www.bestpractices.dev/projects/17307)
+[![Status: pre-1.0](https://img.shields.io/badge/status-pre--1.0-orange.svg)](#project)
 
 ![okproof demo: an agent says done 5/5, okproof reports 3 met, 1 failed, 1 untested](docs/assets/demo.svg)
 
@@ -93,7 +110,7 @@ Write JUnit XML (or CTRF JSON), then `npx okproof ingest <file>`.
 
 | Runner | Reporter flag | Then |
 | --- | --- | --- |
-| Playwright | `npx playwright test --reporter=junit` (set `PLAYWRIGHT_JUNIT_OUTPUT_NAME=junit.xml`) | `npx okproof ingest junit.xml` |
+| Playwright | `npx playwright test --reporter=junit` (set `PLAYWRIGHT_JUNIT_OUTPUT_NAME=junit.xml`). Playwright's JUnit file shows a test that passed on retry as a plain pass, so use the okproof reporter or CTRF if you need **flaky** to be detected. | `npx okproof ingest junit.xml` |
 | Vitest | `npx vitest run --reporter=junit --outputFile=junit.xml` | `npx okproof ingest junit.xml` |
 | Jest | `npx jest --reporters=default --reporters=jest-junit` (needs `jest-junit`) | `npx okproof ingest junit.xml` |
 | pytest | `python -m pytest --junitxml=junit.xml` | `npx okproof ingest junit.xml` |
@@ -149,7 +166,7 @@ A test claims a criterion by carrying `[okproof:<id>]` in the title the runner r
 | Cypress | `--reporter junit --reporter-options mochaFile=results/junit-[hash].xml`, then `--results 'results/*.xml'`. A single `mochaFile=junit.xml` is overwritten by each spec. |
 | Playwright | Shards write one file each; ingest them with a glob. The okproof reporter counts `expect` steps. |
 
-`okproof lint` scans JavaScript, TypeScript, Python, Go, Java, Kotlin and C# test files. For Java, Kotlin and C# the tag normally sits in an annotation or attribute; lint judges the next method body. A method with no block body (an abstract method, a Kotlin or C# expression body) is not judged. Assertion words it recognises: `assertEquals`, `assertThat`, `Assert.`, `Assertions.`, `.Should()` and the other assertion words listed above.
+`okproof lint` scans JavaScript, TypeScript, Python, Go, Java, Kotlin and C# test files (`*.test.*`, `*.spec.*`, `*.e2e.*`, Cypress `*.cy.*`, files under `__tests__/`, and the Python, Go, Java, Kotlin and C# conventions). It does not read Ruby, PHP or Rust tests: their criteria are judged on the runner's results alone. For Java, Kotlin and C# the tag normally sits in an annotation or attribute; lint judges the next method body. A method with no block body (an abstract method, a Kotlin or C# expression body) is not judged. Assertion words it recognises: `assertEquals`, `assertThat`, `Assert.`, `Assertions.`, `.Should()` and the other assertion words listed above.
 
 ### Limits worth knowing
 
@@ -628,6 +645,32 @@ unless `--allow-survivors`. Result: `.okproof/mutate-<issue>.json`. See
 [docs/mutation-and-revert-check.md](docs/mutation-and-revert-check.md), which also
 says how to use Stryker or PIT instead.
 
+## Reviewing a pull request
+
+okproof judges a pull request against the proof files in the pull request, so a change that removes a
+criterion, rewords it to be easier, lowers its evidence level, adds `pre`, drops `{verify}`, or moves a
+positional id would be judged against the weakened file. Three commands close that gap and give a reviewer
+something to read. None of them runs your tests.
+
+- **`okproof criteria-diff --base origin/main`** lists what the pull request did to each criterion and which
+  changes weaken the proof. It exits 1 on a weakening change, `--json` for scripts.
+- **`okproof gate --base origin/main`** adds the same check to the gate. A weakened criterion fails the gate
+  even when every remaining test passes. `--allow-criteria-change` is for a reviewer who has read the change.
+  The comparison is against the merge base (or the base ref itself in a shallow clone).
+- **`okproof review --results <junit.xml|ctrf.json> --base origin/main`** prints one table: each criterion, what
+  changed in it, its result and evidence level, the tests that claim it (file and line, and whether that test
+  file changed in this pull request) and any weak or quarantined tests. `--json` is available.
+
+In the Action this is on by default: `criteria-guard` fails the gate on a weakening change, and a reviewer
+approves one by adding the **`okproof-criteria-change`** label to the pull request. The label is read from the
+event, so the workflow must also run when labels change: `on: pull_request: types: [opened, synchronize, reopened, labeled, unlabeled]`
+(`okproof init --workflow` writes that). If `base-ref` is set but the base branch cannot be fetched, the gate fails instead of skipping the guard; `reviewer-table` writes the table
+to the job summary. Both need the base branch (`base-ref`). More for reviewers: [docs/reviewing-prs.md](docs/reviewing-prs.md).
+
+An issue that keeps its cases in a table (ID, case, expected) works too:
+`okproof sync --issue 142 --table "Test cases" --id-col ID --text-col Expected` makes each row a criterion whose stable
+id is the case id, so a test tagged `[okproof:142.s1]` keeps pointing at case S1 whatever happens to the row order.
+
 ## Keep criteria in sync with the issue
 
 The GitHub issue is the source of truth. Instead of copying its checkboxes by hand:
@@ -1068,6 +1111,14 @@ issue to argue for a change.
 platform, visual diffing, load testing, monitoring, and grading pull requests
 with a model's opinion. See [WHY.md](WHY.md) for principles.
 
+**Maintenance and support.** okproof is maintained independently. There is no guaranteed response time and no SLA:
+issues and pull requests are looked at when time allows. Ask "how do I...?" questions in Discussions so Issues stay
+about reproducible bugs. The scope is what this README describes, and a request outside it may be closed to keep the
+project maintainable. Bug fixes are welcome; open an issue to agree the design before a large change. An issue labelled
+`needs-info` that gets no reply for 30 days is marked stale and closed 14 days later
+([`stale.yml`](.github/workflows/stale.yml)); anyone can reopen it by adding the details. Support routes are in
+[SUPPORT.md](SUPPORT.md) and security reports go through [SECURITY.md](SECURITY.md).
+
 **Who decides.** The maintainer and project lead is Rudra Kumar Pandey
 ([@hexrkp](https://github.com/hexrkp)). Small changes: a pull request with
 passing checks and maintainer approval. Larger changes (new commands, file
@@ -1082,7 +1133,8 @@ versions may break APIs, and the [changelog](CHANGELOG.md) says how.
 
 **Releases.** Cut from `main` by the release workflow only, each npm version
 with a provenance attestation linking it to the commit and workflow run. Builds
-from anywhere else are not official releases. See [RELEASING.md](RELEASING.md).
+from anywhere else are not official releases. See [RELEASING.md](RELEASING.md). To check that a release is the
+official one, or what to do about a copy that claims to be okproof, see [docs/provenance.md](docs/provenance.md).
 
 ## Cite
 

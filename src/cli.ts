@@ -28,11 +28,11 @@
 //                                 revert each changed source file and see which criteria's tests notice
 // okproof report [--out file.html] <ledger.json|dir>...   one static HTML report from ledger files (history when several)
 // okproof attestation verify <ledger.json> --repo owner/name   check a signed ledger with gh attestation verify
-// okproof mcp                       serve okproof to coding agents over MCP (stdio)
+// okproof mcp [--allow-commands]     serve okproof to coding agents over MCP (stdio); the flag lets the agent run repro commands from findings
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseProof, compareToIssueBody } from './proof.js';
-import { fetchIssue, syncProofFile, describeSync } from './sync.js';
+import { parseProof, compareToIssueBody, splitStableId } from './proof.js';
+import { fetchIssue, syncProofFile, describeSync, issueCriteria } from './sync.js';
 import type { LintRequest } from './trust.js';
 import { runGate } from './gate-run.js';
 import { runIngest } from './ingest-run.js';
@@ -49,6 +49,9 @@ import { runProbesCli } from './verify/probe-cli.js';
 import { WAIT_UNTIL_VALUES, type WaitUntil } from './driver/index.js';
 import { parseHeader, prepareAuth, type AuthOptions } from './verify/auth.js';
 import { startMcpServer } from './mcp/server.js';
+import { runCriteriaDiff } from './criteria-diff-cli.js';
+import { runReviewCommand } from './review-cli.js';
+import { tableCriteriaBody } from './issue-table.js';
 import { lintTests } from './lint.js';
 import { runInit, RUNNERS, type Runner } from './init.js';
 import { runDiffCommand, runRevertCommand } from './techcli.js';
@@ -62,7 +65,7 @@ import { runTagHash } from './taghash.js';
 import { runVerifyFindingsCli } from './findings-cli.js';
 import { runBriefCheckCli } from './brief-cli.js';
 
-const USAGE = 'Usage: okproof check [dir] [--dir d]... [--json] [--issue-body <file> [--issue N]] | okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--check | --push] [dir] | okproof tag-hash <id> [dir] | okproof ingest <junit.xml|ctrf.json|glob> [dir] | --results <file|glob>... [--dir d]... [--format junit|ctrf] [--lint [path|glob]] [--allow-quarantined] [--tag-scope suite] | okproof gate [dir] [--results <junit.xml|ctrf.json> [--format junit|ctrf]] [--require-issues 142,143] [--allow-empty] [--allow-survivors] [--lint [path|glob]] [--json] [--allow-quarantined] [--checks] | okproof lint [--tests <path|glob>] [--strict-relevance] [--max-claims N] [--json] [dir] | okproof explain <id> [--results <file|glob>...] [--json] | okproof suggest [--results <file|glob>...] [--tests <path>] [--json] | okproof init [--issue N --title T] [--runner playwright|junit|ctrf|vitest|jest|pytest] [--agents] [--workflow] [--yes] | okproof diff --base <ref> --test "<command>" --results <file> [--format junit|ctrf] [--timeout s] [--allow-preexisting] [dir] | okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [--mutate [--max-mutants n] [--allow-survivors]] [dir] | okproof verify-findings <file> [--base <ref>] [--allow-commands] [--blocking-severity high] | okproof brief-check <brief.md> [dir] [--strict] | okproof doctor [--repo owner/name] [--dir .okproof] [--check <job name>] [--no-network] | okproof report [--out file.html] <ledger.json|dir>... | okproof attestation verify <ledger.json> --repo owner/name | okproof mcp | okproof verify --url <baseUrl> [--probes-only | --no-probes] [--no-variants] [--no-sequences] [--wait-until load|domcontentloaded|networkidle] [--max-steps n] [--budget-tokens n] [--model id] [--dry-run] [--read-only | --allow-destructive] [--confirm 2of3] [--concurrency n] [--check-links] [--replay-only [--json [file]] [--variants]] [options]. okproof gate also takes --replays <file> and --require-replays. Any command that builds or checks ledgers also takes --min-level E0..E4 (default E2), --expect-commit <sha[,sha]>, --expect-url <origin> and --baseline <n|results file>; ingest and gate --results take --proof-matches-base';
+const USAGE = 'Usage: okproof check [dir] [--dir d]... [--json] [--issue-body <file> [--issue N]] | okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--table <heading> [--id-col ID] [--text-col Expected]] [--check | --push] [dir] | okproof tag-hash <id> [dir] | okproof ingest <junit.xml|ctrf.json|glob> [dir] | --results <file|glob>... [--dir d]... [--format junit|ctrf] [--lint [path|glob]] [--allow-quarantined] [--tag-scope suite] | okproof review --results <file|glob>... [--base <ref>] [--dir d]... [--json] | okproof criteria-diff --base <ref> [--json] [--allow-criteria-change] [dir] | okproof gate [dir] [--results <junit.xml|ctrf.json> [--format junit|ctrf]] [--base <ref>] [--allow-criteria-change] [--require-issues 142,143] [--allow-empty] [--allow-survivors] [--lint [path|glob]] [--json] [--allow-quarantined] [--checks] | okproof lint [--tests <path|glob>] [--strict-relevance] [--max-claims N] [--json] [dir] | okproof explain <id> [--results <file|glob>...] [--json] | okproof suggest [--results <file|glob>...] [--tests <path>] [--json] | okproof init [--issue N --title T] [--runner playwright|junit|ctrf|vitest|jest|pytest] [--agents] [--workflow] [--yes] | okproof diff --base <ref> --test "<command>" --results <file> [--format junit|ctrf] [--timeout s] [--allow-preexisting] [dir] | okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [--mutate [--max-mutants n] [--allow-survivors]] [dir] | okproof verify-findings <file> [--base <ref>] [--allow-commands] [--blocking-severity high] | okproof brief-check <brief.md> [dir] [--strict] | okproof doctor [--repo owner/name] [--dir .okproof] [--check <job name>] [--no-network] | okproof report [--out file.html] <ledger.json|dir>... | okproof attestation verify <ledger.json> --repo owner/name | okproof mcp [--allow-commands] | okproof verify --url <baseUrl> [--probes-only | --no-probes] [--no-variants] [--no-sequences] [--wait-until load|domcontentloaded|networkidle] [--max-steps n] [--budget-tokens n] [--model id] [--dry-run] [--read-only | --allow-destructive] [--confirm 2of3] [--concurrency n] [--check-links] [--replay-only [--json [file]] [--variants]] [options]. okproof gate also takes --replays <file> and --require-replays. Any command that builds or checks ledgers also takes --min-level E0..E4 (default E2), --expect-commit <sha[,sha]>, --expect-url <origin> and --baseline <n|results file>; ingest and gate --results take --proof-matches-base';
 const argv = process.argv.slice(2);
 const JSON_COMMANDS = new Set(['check', 'gate', 'lint', 'explain', 'suggest']);
 const lintRequest = (): LintRequest | undefined => (lintFlag === undefined ? undefined : { ...(typeof lintFlag === 'string' ? { tests: lintFlag } : tests !== undefined ? { tests } : {}), strictRelevance, ...(maxClaims !== undefined ? { maxClaims } : {}) });
@@ -276,7 +279,7 @@ function positional(list: string[], valued: string[]): string[] {
 }
 /** okproof sync: parses its own flags because --check is a bare switch. */
 async function runSync(): Promise<number> {
-  const valued = new Set(['issue', 'repo', 'body-file', 'title']);
+  const valued = new Set(['issue', 'repo', 'body-file', 'title', 'table', 'id-col', 'text-col']);
   const v = new Map<string, string>();
   let check = false;
   let push = false;
@@ -308,6 +311,12 @@ async function runSync(): Promise<number> {
   }
   const issue = Number(raw.replace(/^#/, ''));
   const dir = rest[0] ?? '.okproof';
+  // Checked before anything reaches the network: --push patches the GitHub issue, so a combination that is
+  // going to be refused must be refused first.
+  if (push && (v.has('table') || v.has('id-col') || v.has('text-col'))) {
+    console.error(`--table builds criteria from a table, so it cannot be combined with --push. ${USAGE}`);
+    return 2;
+  }
   if (push && (check || v.has('body-file'))) {
     console.error(`--push writes to the GitHub issue, so it cannot be combined with --check or --body-file. ${USAGE}`);
     return 2;
@@ -361,6 +370,15 @@ async function runSync(): Promise<number> {
       const pushed = await pushMissingCriteria({ repo, issue, criteria: mine, token: process.env.GITHUB_TOKEN || process.env.GH_TOKEN, apiUrl: process.env.GITHUB_API_URL });
       body = pushed.body;
       for (const t of pushed.added) console.log(`  pushed to #${issue}: ${t}`);
+    }
+  }
+  const tableHeading = v.get('table');
+  if (tableHeading !== undefined || v.has('id-col') || v.has('text-col')) {
+    try {
+      body = tableCriteriaBody(body, { heading: tableHeading === '' ? undefined : tableHeading, idCol: v.get('id-col') ?? 'ID', textCol: v.get('text-col') ?? 'Expected' });
+    } catch (e) {
+      console.error(`--table: ${(e as Error).message}`);
+      return 2;
     }
   }
   const result = await syncProofFile({ dir, issue, title, body, write: !check, issueUpdatedAt: updatedAt });
@@ -478,7 +496,7 @@ async function main(): Promise<number> {
       console.error(wanted ? `No proof file for issue #${wanted.replace(/^#/, '')} in ${dirs.join(', ')}.` : `${proofs.length} proof files in ${dirs.join(', ')}: say which one the issue body belongs to with --issue <number>.`);
       return 2;
     }
-    const drift = compareToIssueBody(target, await readFile(bodyFile, 'utf8'));
+    const drift = compareToIssueBody(target, await readFile(bodyFile, 'utf8'), (b) => issueCriteria(b).map((t) => splitStableId(t).text));
     const same = drift.onlyInIssue.length === 0 && drift.onlyInProof.length === 0;
     if (jsonFlag) {
       doc.ok = same;
@@ -542,10 +560,13 @@ async function main(): Promise<number> {
     else for (const line of renderSuggestions(out)) console.log(line);
     return 0;
   }
+  if (cmd === 'criteria-diff') return runCriteriaDiff(args.slice(1), minLevel());
+  if (cmd === 'review') return runReviewCommand(args.slice(1), format, jsonFlag, { minLevel: minLevel(), proofMatchesBase, tagScope: tagScope(), allowQuarantined, strictAssertions });
   if (cmd === 'diff') return runDiffCommand(args.slice(1), format);
   if (cmd === 'revert-check') return runRevertCommand(args.slice(1), format);
   if (cmd === 'mcp') {
-    await startMcpServer(process.stdin, process.stdout);
+    const allowCommands = args.includes('--allow-commands') || process.env.OKPROOF_MCP_ALLOW_COMMANDS === '1';
+    await startMcpServer(process.stdin, process.stdout, { allowCommands });
     return 0;
   }
   if (cmd === 'verify') return runVerify();

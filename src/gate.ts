@@ -10,6 +10,7 @@ import { criteriaHash, readVerifyFile } from './verify/ledger.js';
 import { techniqueFindings } from './techniques.js';
 import { staleTagProblems } from './taghash.js';
 import { ledgerBuildProblem, resolveExpectation, verifyUrlProblem, type BuildExpectation } from './build-identity.js';
+import { criteriaProblems, diffCriteria, weakening } from './criteria-diff.js';
 import { DEFAULT_MIN_LEVEL, effectiveLevel, requiredLevel, shortfall, type EvidenceLevel } from './evidence.js';
 
 export interface GateOptions {
@@ -39,6 +40,8 @@ export interface GateOptions {
   requireReplays?: boolean;
   /** The build the tests must have run against (default: OKPROOF_EXPECT_COMMIT / OKPROOF_EXPECT_URL). */
   expect?: BuildExpectation;
+  /** Compare the proof folder with the base commit; a weakened criterion fails the gate unless `allow` (a reviewer approved it). */
+  criteria?: { root: string; dirRel: string; baseSha: string; allow?: boolean };
 }
 
 /** What `okproof verify --replay-only --json` writes: one entry per repro file replayed. */
@@ -161,8 +164,16 @@ export async function evaluateGate(dir: string, options: GateOptions = {}): Prom
   const extra: string[] = [];
   if (options.checkNames) extra.push(...(await proofNameProblems(dir)));
   if (options.requireIssues && options.requireIssues.length > 0) extra.push(...(await requiredIssueProblems(dir, options.requireIssues)));
-  if (extra.length === 0) return core;
-  return { ok: false, problems: [...core.problems, ...extra], notes: core.notes };
+  const notes = [...core.notes];
+  if (options.criteria) {
+    const changes = await diffCriteria(options.criteria.root, options.criteria.dirRel, options.criteria.baseSha, options.minLevel ?? DEFAULT_MIN_LEVEL);
+    if (options.criteria.allow) {
+      const n = weakening(changes).length;
+      if (n > 0) notes.push(`${n} criteria change${n === 1 ? '' : 's'} that weaken the proof, allowed by a reviewer.`);
+    } else extra.push(...criteriaProblems(changes));
+  }
+  if (extra.length === 0) return { ...core, notes };
+  return { ok: false, problems: [...core.problems, ...extra], notes };
 }
 
 async function proofNames(dir: string): Promise<string[]> {

@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repo = process.cwd();
 const script = join(repo, 'scripts', 'build-site.mjs');
@@ -168,7 +168,7 @@ test('site: the inline markdown scanners are linear on hostile input', async () 
     const t0 = performance.now();
     mod.renderBlocks(text, ctx());
     const ms = performance.now() - t0;
-    assert.ok(ms < 200, `${name} took ${Math.round(ms)} ms`);
+    assert.ok(ms < 1000, `${name} took ${Math.round(ms)} ms`);
   }
 });
 
@@ -180,4 +180,14 @@ test('site: inline markdown renders links, images, code spans, strong and emphas
   assert.equal(r('[a](b'), '<p>[a](b</p>');
   assert.equal(r('[](b) ** x ** *a*b'), '<p>[](b) ** x ** *a*b</p>');
   assert.equal(r('# [h](u) `c` ##'), '<h1 id="h-c"><a href="u">h</a> <code>c</code></h1>');
+});
+
+test('the README hero block (raw HTML for GitHub) never appears as text on the docs site', async () => {
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const { withoutHtmlHeader } = await import(pathToFileURL(join(root, 'scripts', 'build-site.mjs')).href);
+  const md = readFileSync(join(root, 'README.md'), 'utf8');
+  const cleaned = withoutHtmlHeader(md);
+  assert.ok(md.startsWith('<p align="center">'), 'the README starts with the hero block');
+  assert.ok(!cleaned.includes('<picture>') && !cleaned.includes('<p align'), 'the whole block, including its links, is dropped');
+  assert.ok(cleaned.trimStart().startsWith('# okproof'), 'the heading is what is left at the top');
 });

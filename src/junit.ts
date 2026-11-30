@@ -142,7 +142,7 @@ interface Open {
 
 function outcomeOf(t: Open): TestOutcome {
   const { attrs } = t;
-  const status = t.skipped ? 'skipped' : t.failed ? 'failed' : t.flaky ? 'flaky' : 'passed';
+  const status = t.failed ? 'failed' : t.skipped ? 'skipped' : t.flaky ? 'flaky' : 'passed';
   const seconds = attrs.time ? Number(attrs.time) : undefined;
   const where = attrs.classname ? ` (${attrs.classname})` : '';
   // PHPUnit and some pytest plugins write assertions="N"; absent means unknown.

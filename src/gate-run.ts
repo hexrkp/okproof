@@ -14,6 +14,8 @@ import type { TagScope } from './tag-scope.js';
 import { applyTagScope } from './tag-scope.js';
 import { ledgersFromResults, parseGateArgs, proofNameProblems, requiredIssueProblems, unboundLedgerWarnings, type GateArgs, type LintRequest } from './trust.js';
 import { parseProof } from './proof.js';
+import { proofDirRelative, resolveCriteriaBase } from './criteria-diff.js';
+import { repoRoot } from './worktree.js';
 
 export const GATE_JSON_VERSION = 1;
 
@@ -124,6 +126,18 @@ export async function runGate(list: string[], opts: RunGateOptions): Promise<num
     }
   }
 
+  let criteriaRoot: string | undefined;
+  let criteriaBase: string | undefined;
+  if (a.base !== undefined) {
+    try {
+      criteriaRoot = repoRoot(process.cwd());
+      criteriaBase = resolveCriteriaBase(criteriaRoot, a.base);
+    } catch (e) {
+      console.error(`--base: ${(e as Error).message}`);
+      return 2;
+    }
+  }
+
   const results: DirResult[] = [];
   const groups: CheckGroup[] = [];
   const extraProblems: string[] = [...dupes];
@@ -157,7 +171,7 @@ export async function runGate(list: string[], opts: RunGateOptions): Promise<num
         return 2;
       }
     }
-    const result = await evaluateGate(dir, { allowEmpty: a.allowEmpty, requireVerify: a.requireVerify, ledgers, allowPreexisting: a.allowPreexisting, allowUncovered: a.allowUncovered, allowSurvivors: a.allowSurvivors, minLevel: opts.minLevel, replays, requireReplays: a.requireReplays });
+    const result = await evaluateGate(dir, { allowEmpty: a.allowEmpty, requireVerify: a.requireVerify, ledgers, allowPreexisting: a.allowPreexisting, allowUncovered: a.allowUncovered, allowSurvivors: a.allowSurvivors, minLevel: opts.minLevel, replays, requireReplays: a.requireReplays, ...(criteriaRoot && criteriaBase ? { criteria: { root: criteriaRoot, dirRel: proofDirRelative(criteriaRoot, dir), baseSha: criteriaBase, allow: a.allowCriteriaChange } } : {}) });
     const names = await proofNameProblems(dir);
     results.push({ dir, ok: result.ok && names.length === 0, problems: [...result.problems, ...names], notes: result.notes, ...(ledgers ? { ledgers } : {}) });
     group.ledgers = ledgers ?? (await committedLedgers(dir));
