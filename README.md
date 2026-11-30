@@ -1124,7 +1124,8 @@ versions may break APIs, and the [changelog](CHANGELOG.md) says how.
 
 **Releases.** Cut from `main` by the release workflow only, each npm version
 with a provenance attestation linking it to the commit and workflow run. Builds
-from anywhere else are not official releases. See [RELEASING.md](RELEASING.md).
+from anywhere else are not official releases. See [RELEASING.md](RELEASING.md). To check that a release is the
+official one, or what to do about a copy that claims to be okproof, see [docs/provenance.md](docs/provenance.md).
 
 ## Cite
 

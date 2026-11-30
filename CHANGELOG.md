@@ -32,6 +32,8 @@ All notable changes are listed here. The format follows
 - `okproof review --results <file|glob> [--base <ref>] [--json]` and the Action input `reviewer-table`: one table of criterion, change, result, level, claiming tests (file, line, changed in this pull request) and flags. Reads files only.
 - `okproof sync --table <heading> [--id-col ID] [--text-col Expected]`: criteria from a table of cases, with the case id as the stable id.
 - A warning when a results file looks like Playwright's JUnit output, where a retried test is a plain pass.
+- `scripts/timestamp-release.ps1`: a maintainer-run script that checks a release tarball's attestation, anchors its hash with OpenTimestamps and attaches the proof to the release.
+- docs/provenance.md: who made okproof and how to prove it (registry and release records), how to verify an official release (`npm audit signatures`, `gh attestation verify`), the name and logo policy, and what to do about a copy or a false ownership claim.
 - `.editorconfig`, a maintenance and support policy in the README, a pre-1.0 status badge, and a weekly workflow (`stale.yml`, issues labelled `needs-info` only) that closes issues waiting on the reporter.
 - docs/reviewing-prs.md (a read-only guide for reviewers), and the skill says what to do when the MCP tools are not connected.
 - Several results files: `--results` takes repeated values and globs for `ingest` and `gate`; outcomes merge (file, classname, suite, name), the worst status and lowest assertion count win across files; ledgers record `results: [{path, sha256}]` and `run: {id, sha, timestamp}`.
