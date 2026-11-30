@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `okproof tamper-check --base <ref>`, and `okproof gate --base` runs it too: fails on a test deleted, `.skip`/`.only` (and `xit`, `fit`, `@Disabled`, `@pytest.mark.skip` and similar) added, a snapshot file rewritten, or a `process.exit(0)`/`sys.exit(0)` added; warns on fewer assertions. A moved or renamed test is not reported. The Action's `tamper-guard` input (on by default) and the `okproof-test-change` label as a reviewer's override; `--allow-test-change`, `--skip-tamper-check` and `--skip-criteria-check` on `gate`.
+
 ## [0.4.0] - 2026-11-29
 
 ### Security

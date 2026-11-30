@@ -16,6 +16,7 @@ export { tools as mcpTools, runTool, type ToolDefinition, type ToolContext, type
 export { proofFromIssue, syncProofFile, fetchIssue, linkedIssues, issueCriteria, type SyncResult, type SyncOptions, type FetchedIssue } from './sync.js';
 export { tableCriteriaBody, caseIdToStableId, type TableSpec } from './issue-table.js';
 export { buildReview, renderReviewMarkdown, type Review, type ReviewRow, type ReviewTest } from './review.js';
+export { tamperCheck, tamperFindings, tamperProblems, parseDiff, TEST_CHANGE_OVERRIDE_LABEL, type TamperFinding, type TamperKind } from './tamper.js';
 export { diffProof, diffCriteria, criteriaProblems, weakening, describeChange, CRITERIA_OVERRIDE_LABEL, type CriteriaChange, type ChangeKind } from './criteria-diff.js';
 export { runDifferential, classify, type DiffOptions, type DiffResult } from './differential.js';
 export { runRevertCheck, groupFiles, type RevertOptions, type RevertResult } from './revert.js';

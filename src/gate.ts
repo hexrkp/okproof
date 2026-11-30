@@ -11,6 +11,7 @@ import { techniqueFindings } from './techniques.js';
 import { staleTagProblems } from './taghash.js';
 import { ledgerBuildProblem, resolveExpectation, verifyUrlProblem, type BuildExpectation } from './build-identity.js';
 import { criteriaProblems, diffCriteria, weakening } from './criteria-diff.js';
+import { tamperCheck, tamperProblems } from './tamper.js';
 import { DEFAULT_MIN_LEVEL, effectiveLevel, requiredLevel, shortfall, type EvidenceLevel } from './evidence.js';
 
 export interface GateOptions {
@@ -42,6 +43,8 @@ export interface GateOptions {
   expect?: BuildExpectation;
   /** Compare the proof folder with the base commit; a weakened criterion fails the gate unless `allow` (a reviewer approved it). */
   criteria?: { root: string; dirRel: string; baseSha: string; allow?: boolean };
+  /** Compare the tests with the base commit; a deleted, skipped or snapshot-rewritten test fails the gate unless `allow`. */
+  tamper?: { root: string; baseSha: string; allow?: boolean };
 }
 
 /** What `okproof verify --replay-only --json` writes: one entry per repro file replayed. */
@@ -171,6 +174,14 @@ export async function evaluateGate(dir: string, options: GateOptions = {}): Prom
       const n = weakening(changes).length;
       if (n > 0) notes.push(`${n} criteria change${n === 1 ? '' : 's'} that weaken the proof, allowed by a reviewer.`);
     } else extra.push(...criteriaProblems(changes));
+  }
+  if (options.tamper) {
+    const { findings } = tamperCheck(options.tamper.root, options.tamper.baseSha);
+    const errors = findings.filter((f) => f.severity === 'error');
+    for (const w of findings.filter((f) => f.severity === 'warn')) notes.push(`${w.file}: ${w.text}`);
+    if (options.tamper.allow) {
+      if (errors.length > 0) notes.push(`${errors.length} test change${errors.length === 1 ? '' : 's'} that can make a criterion pass without proving it, allowed by a reviewer.`);
+    } else extra.push(...tamperProblems(findings));
   }
   if (extra.length === 0) return { ...core, notes };
   return { ok: false, problems: [...core.problems, ...extra], notes };
