@@ -228,9 +228,8 @@ async function runVerify(): Promise<number> {
     return 2;
   }
   const probesOnly = f.get('probes-only') === true;
-  if (concurrency > 1 && f.get('no-probes') !== true) console.error('note: --concurrency applies with --no-probes; the probe-first path runs criteria one at a time.');
   if (probesOnly || f.get('no-probes') !== true) {
-    return runProbesCli({ dir, issue, url, auth, waitUntil, mode: probesOnly ? 'only' : 'first', model: str('model'), effort: str('effort') as Effort | undefined, maxSteps: Number(str('max-steps') ?? 15), strictDetectors: f.has('strict-detectors'), budgetTokens, checkLinks: f.get('check-links') === true, confirm });
+    return runProbesCli({ dir, issue, url, auth, waitUntil, mode: probesOnly ? 'only' : 'first', model: str('model'), effort: str('effort') as Effort | undefined, maxSteps: Number(str('max-steps') ?? 15), strictDetectors: f.has('strict-detectors'), budgetTokens, checkLinks: f.get('check-links') === true, confirm, concurrency });
   }
   let model: AnthropicModel;
   try {

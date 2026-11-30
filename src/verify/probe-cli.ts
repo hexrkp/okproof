@@ -20,6 +20,8 @@ export interface ProbesCliOptions {
   budgetTokens?: number;
   checkLinks?: boolean;
   confirm?: import('./run.js').Confirm;
+  /** Criteria run at once, 1 to 8 (default 1). */
+  concurrency?: number;
   /** Test hook: stands in for the Anthropic adapter. */
   makeModel?: () => ModelClient;
   log?: (line: string) => void;
@@ -41,6 +43,7 @@ export async function runProbesCli(o: ProbesCliOptions): Promise<number> {
     budgetTokens: o.budgetTokens,
     checkLinks: o.checkLinks,
     confirm: o.confirm,
+    concurrency: o.concurrency,
     ...o.auth,
     ...(o.mode === 'first' ? { model: makeModel } : {}),
     log: out,

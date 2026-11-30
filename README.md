@@ -603,6 +603,16 @@ results. They need a deterministic test suite, a checkout with history
 (`fetch-depth: 0`), and a test command that works in a fresh checkout apart from
 `node_modules`. Only the root `node_modules` is linked.
 
+### Mutation mode
+
+`okproof revert-check --mutate [--max-mutants 20] [--allow-survivors]` also mutates
+the lines the PR added or changed (flipped comparisons and booleans, `+`/`-`,
+`return` values) and re-runs the tests per mutant. A criterion whose tests let a
+mutant survive in code it depends on is `weakly-covered`, and the gate fails
+unless `--allow-survivors`. Result: `.okproof/mutate-<issue>.json`. See
+[docs/mutation-and-revert-check.md](docs/mutation-and-revert-check.md), which also
+says how to use Stryker or PIT instead.
+
 ## Keep criteria in sync with the issue
 
 The GitHub issue is the source of truth. Instead of copying its checkboxes by hand:
@@ -624,6 +634,13 @@ This writes `.okproof/142.md` (or the `[dir]` you pass; it must be inside the cu
 - `--check` fails with "proof file is out of date with issue #n; run okproof sync", and says why: the issue changed since the last sync, the proof file was edited locally, both, or (for a file written before this existed) that it cannot tell.
 - **Provenance.** `sync` writes one comment line under the heading, `<!-- okproof:issue updated_at=... sha256=... proof_sha256=... -->`. `sha256` is a digest of the issue's title and criteria at the sync, `proof_sha256` a digest of the proof file itself, and `updated_at` is the issue's timestamp for people to read. `--check` compares the recorded digests with the issue and the file, so it can tell "the issue changed" from "someone edited the proof file". `updated_at` is never compared (labels and comments change it). Files without the line behave as before; the next `sync` adds it, keeping any notes in a file that is already in step. Not built yet: `sync --push` (writing criteria back to the issue; it would need `issues: write`) and a text hash in the tag (`[okproof:142.3#a1b2]`).
 - A `--results` gate rebuilds its ledger from this job's tests, so it cannot see that a positional id was re-pointed since the tests were tagged. Where a committed ledger exists, the gate fails it as STALE (naming the edited ids). Stable ids avoid the problem.
+
+`okproof sync --issue 142 --push` (opt-in) first appends criteria that only the
+proof file has to the issue body (append only; needs `issues: write`), then syncs.
+
+Tags may carry a text hash, `[okproof:142.3#a1b2]` (`okproof tag-hash 142.3` prints
+it). If the criterion text is edited later, the gate and `okproof lint` report
+"criterion text changed since this test was tagged". Tags without a hash work as before.
 
 In the Action, `sync: check` (the default) does this on every run. It uses the `issue` input, or else the issues the PR body closes ("Closes #N", "Fixes #N", "Resolves #N" in the same repo, ignoring code blocks and HTML comments) that already have a proof file in `dir`. `sync: write` only rewrites the files in the workspace; committing them is up to your workflow. `sync: off` skips it.
 
@@ -929,6 +946,10 @@ against the live API**; its request and response shapes follow the SDK docs
 and are checked against a fake client only. Known limits: broken-link checks
 send no cookies; the key set is Enter, Tab, Escape, Backspace and arrows; one
 tab, no file uploads or dialogs.
+
+`--concurrency <1-8>` (default 1) runs criteria in parallel on the probe-first path.
+Each probe still runs once, the model is made once, and results, files and log keep
+criterion order.
 
 ### Keeping verifier cost low
 
