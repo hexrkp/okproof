@@ -60,11 +60,12 @@ without provenance.
    moves `v0` only for tags that match `v0.X.Y`.
 7. Approve the `npm` environment deployment when GitHub asks. The workflow then:
    - fails fast if the tag differs from `package.json`'s version;
-   - stamps the released commit into `src/release-info.ts` (`scripts/stamp-release.mjs`), so the
-     published package can write `uses: okproof/okproof@<sha> # vX.Y.Z` from `okproof init --workflow`;
-   - runs `npm ci --ignore-scripts` and `npm test`;
+   - runs `npm ci --ignore-scripts` and `npm test` on the unstamped source, as CI did;
+   - then stamps the released commit into `src/release-info.ts` (`scripts/stamp-release.mjs`) and
+     rebuilds, so the published package can write `uses: okproof/okproof@<sha> # vX.Y.Z` from
+     `okproof init --workflow` (the tests never run on the stamped tree);
    - packs, attests the tarball (`actions/attest-build-provenance`), and runs
-     `npm publish --provenance --access public`;
+     `npm publish --provenance --access public --ignore-scripts`;
    - moves `v0` to the released commit.
 
    The Action's default runtime installs and verifies the published package of the exact version
