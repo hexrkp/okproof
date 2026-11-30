@@ -230,3 +230,21 @@ test('action.yml: the reviewer table step runs before the gate and cannot fail t
   assert.match(step, /GITHUB_STEP_SUMMARY/);
   assert.match(yml, /reviewer-table:/);
 });
+
+test('action.yml: the criteria guard fails closed when the base cannot be fetched, and the review step uses the gate policy', async () => {
+  const yml = await readFile(join(root, 'action.yml'), 'utf8');
+  assert.match(yml, /BASE_REF: \$\{\{ inputs\.base-ref \}\}/);
+  assert.match(yml, /\[ -z "\$BASE_SHA" \]/);
+  assert.match(yml, /::error::okproof: criteria-guard is on/);
+  assert.match(yml, /::warning::okproof: could not fetch the base branch/);
+  const table = yml.indexOf('name: Reviewer table');
+  const step = yml.slice(table, yml.indexOf('name: Gate'));
+  assert.match(step, /policy=\(--min-level "\$\{MIN_LEVEL:-E2\}"\)/);
+  assert.match(step, /--proof-matches-base/);
+  assert.match(step, /OKPROOF_ALLOW_QUARANTINED/);
+});
+
+test('init workflow runs on label changes so the criteria override takes effect', () => {
+  const yml = workflowFor('playwright', okproofActionRef({ commit: SHA, version: '0.4.0' }));
+  assert.match(yml, /types: \[opened, synchronize, reopened, labeled, unlabeled\]/);
+});

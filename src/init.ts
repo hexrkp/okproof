@@ -177,7 +177,9 @@ export function workflowFor(runner: Runner, ref: ActionRef = okproofActionRef())
         run: npm test`;
   }
   return `name: okproof
-on: pull_request
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read

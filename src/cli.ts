@@ -561,7 +561,7 @@ async function main(): Promise<number> {
     return 0;
   }
   if (cmd === 'criteria-diff') return runCriteriaDiff(args.slice(1), minLevel());
-  if (cmd === 'review') return runReviewCommand(args.slice(1), format, jsonFlag, minLevel());
+  if (cmd === 'review') return runReviewCommand(args.slice(1), format, jsonFlag, { minLevel: minLevel(), proofMatchesBase, tagScope: tagScope(), allowQuarantined, strictAssertions });
   if (cmd === 'diff') return runDiffCommand(args.slice(1), format);
   if (cmd === 'revert-check') return runRevertCommand(args.slice(1), format);
   if (cmd === 'mcp') {

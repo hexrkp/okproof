@@ -75,3 +75,13 @@ test('okproof review shows the warning that Playwright-style JUnit hides retries
   const j = JSON.parse(run(root, ['review', '--results', 'pw.xml', '--base', 'main', '--json']).stdout);
   assert.equal(j.warnings.length, 1);
 });
+
+test('okproof review judges levels with the gate policy: --min-level E4 does not show a weak result as met', async () => {
+  const root = await pr();
+  const lenient = JSON.parse(run(root, ['review', '--results', 'junit.xml', '--base', 'main', '--json']).stdout);
+  const strict = JSON.parse(run(root, ['review', '--results', 'junit.xml', '--base', 'main', '--min-level', 'E4', '--json']).stdout);
+  const pick = (d: any) => d.rows.find((x: any) => x.id === '7.card');
+  assert.equal(pick(lenient).required, 2);
+  assert.equal(pick(strict).required, 4);
+  assert.notEqual(pick(strict).verdict, 'met', 'gate --min-level E4 would not call this met either');
+});

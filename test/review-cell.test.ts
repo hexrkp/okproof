@@ -20,3 +20,7 @@ test('line breaks become spaces', () => {
   assert.equal(cell('line one\nline two'), 'line one line two');
   assert.equal(cell('line one\r\nline two'), 'line one line two');
 });
+
+test('a less-than sign becomes an entity, so criterion text cannot inject HTML into the summary', () => {
+  assert.equal(cell('<img src=x>'), '&lt;img src=x>');
+});

@@ -206,3 +206,15 @@ test('MCP okproof_verify_findings: an agent cannot turn command execution on by 
   const notAsked = await runTool(tool, { findings }, { cwd: root, allowCommands: true });
   assert.doesNotMatch(notAsked.content[0]!.text, /still fails \(exit/);
 });
+
+test('a base ref that git would read as an option is refused, and nothing is written', async () => {
+  const root = await repo();
+  const target = join(root, 'pwned');
+  await assert.rejects(verifyFindings([f({ id: 'x', file: 'src/b.ts', quote: 'export const b = 2;' })], { cwd: root, base: `--output=${target}` }), /Invalid base ref/);
+  assert.equal((await readFile(target, 'utf8').catch(() => 'absent')), 'absent');
+  const tool = tools.find((t) => t.name === 'okproof_verify_findings')!;
+  const r = await runTool(tool, { findings: [f({ id: 'x' })], base: `--output=${target}` }, { cwd: root });
+  assert.equal(r.isError, true);
+  assert.match(r.content[0]!.text, /Invalid base ref/);
+  assert.equal((await readFile(target, 'utf8').catch(() => 'absent')), 'absent');
+});

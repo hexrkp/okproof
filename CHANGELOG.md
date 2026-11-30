@@ -11,6 +11,7 @@ All notable changes are listed here. The format follows
 ### Security
 
 - `okproof_verify_findings` (MCP): repro commands in a findings file now run only when the person who starts the server passes `okproof mcp --allow-commands` (or sets `OKPROOF_MCP_ALLOW_COMMANDS=1`) and the agent asks for them. Before, the agent's own `allow_commands: true` was enough to run shell commands from an untrusted file.
+- `okproof verify-findings --base` and the MCP tool refuse a base ref that starts with `-`; before, `--output=<file>` reached `git diff` as an option and wrote a file.
 - Action: the E4 base comparison now covers every folder in `proof-dirs`. In a monorepo that used only `packages/*/.okproof` it compared a folder that did not exist and granted E4 even when a package's proof files changed.
 
 ### Fixed

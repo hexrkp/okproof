@@ -34,7 +34,7 @@ tagged `[okproof:<id>]`. CI runs the tests. You then read, and run nothing:
 - `npx okproof review --results junit.xml --base origin/main` prints one table per pull request: criterion, what changed in it,
   result and level, the tests that claim it (with file and line, and whether that file changed in this pull request), and flags.
 - In CI the Action runs both: `criteria-guard` fails the gate on a weakening change and `reviewer-table` writes the table to the job
-  summary. A weakening change is approved by adding the `okproof-criteria-change` label.
+  summary. A weakening change is approved by adding the `okproof-criteria-change` label. The Action reads the label from the event, so the workflow must run on label changes: `on: pull_request: types: [opened, synchronize, reopened, labeled, unlabeled]`. Without `labeled`, adding the label does nothing until the next push.
 - A change to `.okproof/` still deserves a human read. Put it under CODEOWNERS so the approval is recorded.
 
 ## Criteria from a table of cases

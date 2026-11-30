@@ -652,7 +652,9 @@ something to read. None of them runs your tests.
   file changed in this pull request) and any weak or quarantined tests. `--json` is available.
 
 In the Action this is on by default: `criteria-guard` fails the gate on a weakening change, and a reviewer
-approves one by adding the **`okproof-criteria-change`** label to the pull request; `reviewer-table` writes the table
+approves one by adding the **`okproof-criteria-change`** label to the pull request. The label is read from the
+event, so the workflow must also run when labels change: `on: pull_request: types: [opened, synchronize, reopened, labeled, unlabeled]`
+(`okproof init --workflow` writes that). If `base-ref` is set but the base branch cannot be fetched, the gate fails instead of skipping the guard; `reviewer-table` writes the table
 to the job summary. Both need the base branch (`base-ref`). More for reviewers: [docs/reviewing-prs.md](docs/reviewing-prs.md).
 
 An issue that keeps its cases in a table (ID, case, expected) works too:

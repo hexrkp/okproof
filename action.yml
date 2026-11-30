@@ -27,7 +27,7 @@ inputs:
     required: false
     default: 'true'
   criteria-guard:
-    description: 'Fail the gate when the pull request weakens the acceptance criteria compared with the base branch: a criterion removed or reworded, an evidence level lowered, pre added, {verify} dropped, or a positional id moved. A reviewer approves such a change by adding the label okproof-criteria-change. "true" (default) or "false". Needs the base branch to be fetchable; skipped when base-ref is empty.'
+    description: 'Fail the gate when the pull request weakens the acceptance criteria compared with the base branch: a criterion removed or reworded, an evidence level lowered, pre added, {verify} dropped, or a positional id moved. A reviewer approves such a change by adding the label okproof-criteria-change. "true" (default) or "false". Needs the base branch to be fetchable: it is skipped when base-ref is empty, and the gate fails (not skips) when base-ref is set but the branch cannot be fetched. The label override needs the workflow to run on labeled and unlabeled pull request events (see the README).'
     required: false
     default: 'true'
   reviewer-table:
@@ -262,6 +262,9 @@ runs:
           done <<< "${PROOF_DIRS:-$DIR}"
         fi
         echo "matches=$match" >> "$GITHUB_OUTPUT"
+        if [ -n "$BASE_REF" ] && ! git rev-parse --verify --quiet FETCH_HEAD >/dev/null 2>&1; then
+          echo "::warning::okproof: could not fetch the base branch '$BASE_REF', so the proof folders cannot be compared with it (E4 is withheld and the criteria guard cannot run)."
+        fi
 
     - name: Differential proof
       shell: bash
@@ -343,12 +346,17 @@ runs:
         DIR: ${{ inputs.dir }}
         PROOF_DIRS: ${{ inputs.proof-dirs }}
         BASE_SHA: ${{ steps.base.outputs.sha }}
+        BASE_MATCH: ${{ steps.base.outputs.matches }}
+        MIN_LEVEL: ${{ inputs.min-level }}
+        OKPROOF_ALLOW_QUARANTINED: ${{ inputs.allow-quarantined == 'true' && '1' || '0' }}
+        OKPROOF_TAG_SCOPE: ${{ inputs.tag-scope }}
       run: |
-        # Never fails the job: the table helps a reviewer, the gate decides.
+        # Never fails the job: the table helps a reviewer, the gate decides. It uses the gate's own policy so the two agree.
         dirargs=(); while IFS= read -r d; do [ -n "$d" ] && dirargs+=(--dir "$d"); done <<< "${PROOF_DIRS:-$DIR}"
         base=(); [ -n "$BASE_SHA" ] && base=(--base "$BASE_SHA")
+        policy=(--min-level "${MIN_LEVEL:-E2}"); [ "$BASE_MATCH" = "true" ] && policy+=(--proof-matches-base)
         out="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
-        node "$GITHUB_ACTION_PATH/dist/src/cli.js" review --results "$RESULTS" "${base[@]}" "${dirargs[@]}" >> "$out" 2>/dev/null || echo "::notice::okproof: the reviewer table could not be built (the gate result is unaffected)."
+        node "$GITHUB_ACTION_PATH/dist/src/cli.js" review --results "$RESULTS" "${policy[@]}" "${base[@]}" "${dirargs[@]}" >> "$out" 2>/dev/null || echo "::notice::okproof: the reviewer table could not be built (the gate result is unaffected)."
 
     - name: Gate
       shell: bash
@@ -360,6 +368,7 @@ runs:
         MIN_LEVEL: ${{ inputs.min-level }}
         BASE_MATCH: ${{ steps.base.outputs.matches }}
         BASE_SHA: ${{ steps.base.outputs.sha }}
+        BASE_REF: ${{ inputs.base-ref }}
         CRITERIA_GUARD: ${{ inputs.criteria-guard }}
         CRITERIA_OK: ${{ contains(github.event.pull_request.labels.*.name, 'okproof-criteria-change') }}
         PROOF_DIRS: ${{ inputs.proof-dirs }}
@@ -381,6 +390,10 @@ runs:
           [ -n "$REPLAYS" ] && extra+=(--replays "$REPLAYS")
           [ "$OKPROOF_ALLOW_EMPTY" = "1" ] && extra+=(--allow-empty)
           [ "$OKPROOF_REQUIRE_VERIFY" = "1" ] && extra+=(--require-verify)
+          if [ "$CRITERIA_GUARD" = "true" ] && [ -n "$BASE_REF" ] && [ -z "$BASE_SHA" ]; then
+            echo "::error::okproof: criteria-guard is on and base-ref is '$BASE_REF', but that branch could not be fetched, so the criteria were not compared with it. Fix base-ref or fetch access, or set criteria-guard: false."
+            exit 1
+          fi
           if [ "$CRITERIA_GUARD" = "true" ] && [ -n "$BASE_SHA" ]; then
             extra+=(--base "$BASE_SHA")
             [ "$CRITERIA_OK" = "true" ] && extra+=(--allow-criteria-change)

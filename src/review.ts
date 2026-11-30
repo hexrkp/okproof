@@ -5,7 +5,8 @@
 // line when lint can find them) and whether each claiming test file changed in this pull
 // request, and the flags a reviewer should look at. It reads files only; it never runs tests.
 import { diffCriteria, describeChange, proofDirRelative, resolveCriteriaBase, type CriteriaChange } from './criteria-diff.js';
-import { formatLevel } from './evidence.js';
+import { formatLevel, type EvidenceLevel } from './evidence.js';
+import type { TagScope } from './tag-scope.js';
 import type { Ledger, LedgerEntry, TestOutcome } from './ledger.js';
 import type { LintResult } from './lint.js';
 import { loadResults, splitResultsSpec } from './results-merge.js';
@@ -55,8 +56,13 @@ export interface ReviewOptions {
   format?: string;
   cwd?: string;
   lint?: LintRequest;
-  /** The floor the gate is run with (`--min-level`), so a level change is judged against it. Default E2. */
-  minLevel?: number;
+  /** The floor the gate is run with (`--min-level`): levels, required levels and level changes are judged against it. Default E2. */
+  minLevel?: EvidenceLevel;
+  /** `.okproof/` matches the base branch (allows E4), exactly as for the gate. */
+  proofMatchesBase?: boolean;
+  tagScope?: TagScope;
+  allowQuarantined?: boolean;
+  strictAssertions?: boolean;
 }
 
 function changedPaths(root: string, baseSha: string): Set<string> {
@@ -79,8 +85,8 @@ export async function buildReview(opts: ReviewOptions): Promise<Review> {
   warnings.push(...loaded.warnings);
   for (const dir of opts.dirs) {
     let lint: LintResult | undefined;
-    const ledgers: Ledger[] = await ledgersFromResults(dir, opts.results, { format: opts.format, lint: opts.lint ?? {}, onLint: (l) => void (lint = l), loaded });
-    const changes = baseSha ? await diffCriteria(root, proofDirRelative(root, dir), baseSha, opts.minLevel) : [];
+    const ledgers: Ledger[] = await ledgersFromResults(dir, opts.results, { format: opts.format, lint: opts.lint ?? {}, onLint: (l) => void (lint = l), loaded, minLevel: opts.minLevel, proofMatchesBase: opts.proofMatchesBase, tagScope: opts.tagScope, allowQuarantined: opts.allowQuarantined, strictAssertions: opts.strictAssertions });
+    const changes = baseSha ? await diffCriteria(root, proofDirRelative(root, dir), baseSha, opts.minLevel ?? 2) : [];
     const where = new Map<string, { file: string; line: number }[]>();
     for (const f of [...(lint?.weak ?? []), ...(lint?.asserting ?? [])]) {
       for (const id of f.ids) where.set(id, [...(where.get(id) ?? []), { file: norm(f.file), line: f.line }]);
@@ -126,8 +132,8 @@ function rowFor(issue: string, e: LedgerEntry, changes: CriteriaChange[], locs: 
   };
 }
 
-/** One markdown table cell: backslashes first (so the escape added for a pipe is not undone by a backslash already there), then pipes, then line breaks. */
-export const cell = (s: string): string => s.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+/** One markdown table cell: backslashes first (so the escape added for a pipe is not undone by a backslash already there), then pipes, then `<` (text from a pull request must not become HTML in the summary), then line breaks. */
+export const cell = (s: string): string => s.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/</g, '&lt;').replace(/\r?\n/g, ' ');
 
 export function renderReviewMarkdown(r: Review): string {
   const lines: string[] = ['### okproof · reviewer table', ''];
