@@ -17,7 +17,6 @@ Source file: README.md
 [![License](https://img.shields.io/github/license/okproof/okproof.svg)](LICENSE)
 [![npm downloads/week](https://img.shields.io/npm/dw/okproof)](https://www.npmjs.com/package/okproof)
 [![npm downloads total](https://img.shields.io/npm/dt/okproof)](https://npm-stat.com/charts.html?package=okproof)
-[![GitHub release downloads](https://img.shields.io/github/downloads/okproof/okproof/total)](https://github.com/okproof/okproof/releases)
 [![GitHub stars](https://img.shields.io/github/stars/okproof/okproof?style=social)](https://github.com/okproof/okproof)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17307/badge)](https://www.bestpractices.dev/projects/17307)
 
