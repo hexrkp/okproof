@@ -111,7 +111,7 @@ const KEYWORDS: Record<string, string[]> = {
   'two-actors': ['concurrent', 'concurrently', 'two users', 'another user', 'other user', 'other users', 'isolated', 'isolation', 'session', 'sessions', 'simultaneous', 'simultaneously', 'each user', 'private', 'leak', 'leaks'],
   'in-app-navigation': ['navigate', 'navigates', 'navigation', 'click through', 'clicking through', 'menu', 'deep link', 'link', 'links'],
 };
-const ISOLATION_WORDS = ['isolated', 'isolation', 'another user', 'other user', 'other users', 'private', 'leak', 'leaks', 'each user', 'session', 'sessions', 'two users'];
+const ISOLATION_WORDS = ['isolated', 'isolation', 'another user', 'other user', 'other users', 'private', 'leak', 'leaks', 'each user', 'session', 'sessions'];
 
 function tokens(text: string): string[] {
   const out: string[] = [];
