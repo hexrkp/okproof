@@ -30,6 +30,10 @@ inputs:
     description: 'Fail the gate when the pull request weakens the acceptance criteria compared with the base branch: a criterion removed or reworded, an evidence level lowered, pre added, {verify} dropped, or a positional id moved. A reviewer approves such a change by adding the label okproof-criteria-change. "true" (default) or "false". Needs the base branch to be fetchable; skipped when base-ref is empty.'
     required: false
     default: 'true'
+  reviewer-table:
+    description: 'Write the reviewer table to the job summary: each criterion with what the pull request changed in it, its result and evidence level, the tests that claim it (file and line, and whether that file changed in this pull request) and any flags. Reads files only. Needs the results input. "true" (default) or "false".'
+    required: false
+    default: 'true'
   allow-quarantined:
     description: 'Let flaky tests listed (with an owner and an unexpired date) in the proof folder quarantine.json stop blocking. They never count as evidence. Protect that file with CODEOWNERS. "true" or "false".'
     required: false
@@ -330,6 +334,21 @@ runs:
         ISSUE: ${{ inputs.issue }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
       run: node "$GITHUB_ACTION_PATH/scripts/action-proof-links.mjs"
+
+    - name: Reviewer table
+      if: ${{ inputs.reviewer-table == 'true' && inputs.results != '' }}
+      shell: bash
+      env:
+        RESULTS: ${{ inputs.results }}
+        DIR: ${{ inputs.dir }}
+        PROOF_DIRS: ${{ inputs.proof-dirs }}
+        BASE_SHA: ${{ steps.base.outputs.sha }}
+      run: |
+        # Never fails the job: the table helps a reviewer, the gate decides.
+        dirargs=(); while IFS= read -r d; do [ -n "$d" ] && dirargs+=(--dir "$d"); done <<< "${PROOF_DIRS:-$DIR}"
+        base=(); [ -n "$BASE_SHA" ] && base=(--base "$BASE_SHA")
+        out="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
+        node "$GITHUB_ACTION_PATH/dist/src/cli.js" review --results "$RESULTS" "${base[@]}" "${dirargs[@]}" >> "$out" 2>/dev/null || echo "::notice::okproof: the reviewer table could not be built (the gate result is unaffected)."
 
     - name: Gate
       shell: bash

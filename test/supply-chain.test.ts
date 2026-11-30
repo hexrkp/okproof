@@ -219,3 +219,14 @@ test('action.yml: the criteria guard is wired from the base step to the gate, wi
   assert.match(yml, /extra\+=\(--base "\$BASE_SHA"\)/);
   assert.match(yml, /extra\+=\(--allow-criteria-change\)/);
 });
+
+test('action.yml: the reviewer table step runs before the gate and cannot fail the job', async () => {
+  const yml = await readFile(join(root, 'action.yml'), 'utf8');
+  const table = yml.indexOf('name: Reviewer table');
+  const gate = yml.indexOf('name: Gate');
+  assert.ok(table > 0 && table < gate, 'the table is written before the gate can stop the job');
+  const step = yml.slice(table, gate);
+  assert.match(step, /\|\| echo "::notice::okproof: the reviewer table could not be built/);
+  assert.match(step, /GITHUB_STEP_SUMMARY/);
+  assert.match(yml, /reviewer-table:/);
+});
