@@ -248,3 +248,15 @@ test('init workflow runs on label changes so the criteria override takes effect'
   const yml = workflowFor('playwright', okproofActionRef({ commit: SHA, version: '0.4.0' }));
   assert.match(yml, /types: \[opened, synchronize, reopened, labeled, unlabeled\]/);
 });
+
+test('release.yml: the MCP registry job waits for npm to show the version before it publishes', async () => {
+  const yml = await readFile(join(root, '.github', 'workflows', 'release.yml'), 'utf8');
+  const job = yml.slice(yml.indexOf('mcp-registry:'));
+  const wait = job.indexOf('Wait until npm shows this version');
+  const login = job.indexOf('./mcp-publisher login');
+  const publish = job.indexOf('./mcp-publisher publish');
+  assert.ok(wait > 0, 'there is a wait step');
+  assert.ok(wait < login && login < publish, 'it runs before the login and the publish');
+  assert.match(job, /registry\.npmjs\.org\/\$name\/\$version/, 'it asks the registry for this exact version');
+  assert.match(job, /exit 1/, 'it fails the job if the version never appears');
+});
