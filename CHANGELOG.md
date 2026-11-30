@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `okproof matrix --results <file|glob>... [--dir d]... [--json] [--html <file>] [--report-only]`: a repository-wide view of every criterion in every proof folder, unmet ones first. Exits 1 when any criterion is not met.
+
 ## [0.4.0] - 2026-11-29
 
 ### Security

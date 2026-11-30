@@ -33,6 +33,13 @@ tagged `[okproof:<id>]`. CI runs the tests. You then read, and run nothing:
   weaken the proof (removed, reworded, level lowered, `pre` added, `{verify}` dropped, id moved).
 - `npx okproof review --results junit.xml --base origin/main` prints one table per pull request: criterion, what changed in it,
   result and level, the tests that claim it (with file and line, and whether that file changed in this pull request), and flags.
+- `npx okproof matrix --results junit.xml --dir .okproof --dir other-proofs` is the repository-wide view: every criterion of every issue in
+  every folder, unmet first (failed, flaky, unproven, untested, insufficient, partial, wrong-build), then met, each with its evidence level
+  against the level required and the tests that claim it. It exits 1 when any criterion is not met and 0 otherwise; `--report-only` always
+  exits 0 (for a dashboard), `--json` prints one document ([json-output.md](json-output.md)), and `--html matrix.html` writes a static page
+  with no script. Limits: it judges only the results files you give it, so a test suite that was not run
+  shows up as untested criteria, not as a missing report; a folder with no proof files is noted and contributes nothing;
+  and, like the gate, it cannot tell whether a test is a good test.
 - In CI the Action runs both: `criteria-guard` fails the gate on a weakening change and `reviewer-table` writes the table to the job
   summary. A weakening change is approved by adding the `okproof-criteria-change` label. The Action reads the label from the event, so the workflow must run on label changes: `on: pull_request: types: [opened, synchronize, reopened, labeled, unlabeled]`. Without `labeled`, adding the label does nothing until the next push.
 - A change to `.okproof/` still deserves a human read. Put it under CODEOWNERS so the approval is recorded.
