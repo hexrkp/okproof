@@ -1,5 +1,6 @@
 // Audit gap 3: `okproof check --issue-body <file>` compares the proof file's
 // criteria with the checkboxes in an issue body. No network.
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -20,7 +21,7 @@ async function run(body: string, extra: string[] = [], proofs: Record<string, st
     for (const [name, text] of Object.entries(proofs)) await writeFile(join(dir, name), text);
     const file = join(root, 'issue.md');
     await writeFile(file, body);
-    const r = spawnSync(process.execPath, [cli, 'check', dir, '--issue-body', file, ...extra], { encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [cli, 'check', dir, '--issue-body', file, ...extra], { encoding: 'utf8', env: cleanEnv() });
     return { status: r.status, out: `${r.stdout}${r.stderr}` };
   } finally {
     await rm(root, { recursive: true, force: true });

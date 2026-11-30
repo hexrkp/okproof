@@ -33,6 +33,186 @@ export function slugify(text) {
 const SAFE_SCHEME = /^(https?|mailto):/i;
 const ANY_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
+// The inline scanners below are plain string code, not regular expressions: each pass walks the text
+// once and every "next such character" lookup is cached, so hostile input (long runs of ` * [ ] ( ))
+// cannot trigger quadratic or exponential backtracking. They match exactly what these patterns did:
+//   code span  (`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)
+//   image      !\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^)]*?&quot;)?\)
+//   link       \[([^\[\]]+)\]\(([^)\s]+)(?:\s+&quot;[^)]*?&quot;)?\)
+//   strong     \*\*([^*\s](?:[^*]*[^*\s])?)\*\*
+//   emphasis   (^|[^*\w])\*([^*\s](?:[^*]*[^*\s])?)\*(?![*\w])
+
+// The characters a JavaScript \s matches.
+const isWs = (c) => c === 32 || (c >= 9 && c <= 13) || c === 0xa0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000 || c === 0xfeff;
+const isWord = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+
+// First index >= from whose char code satisfies pred (s.length when none). Queries must not go backwards,
+// so each character of s is examined once per cursor.
+function cursor(s, pred) {
+  let at = -1;
+  return (from) => {
+    if (at < from) {
+      at = from;
+      while (at < s.length && !pred(s.charCodeAt(at))) at++;
+    }
+    return at;
+  };
+}
+
+function codeSpans(s, make) {
+  const runs = []; // flat: start, length of every maximal run of backticks
+  for (let i = 0; i < s.length; ) {
+    if (s.charCodeAt(i) !== 96) {
+      i++;
+      continue;
+    }
+    let j = i + 1;
+    while (j < s.length && s.charCodeAt(j) === 96) j++;
+    runs.push(i, j - i);
+    i = j;
+  }
+  if (runs.length === 0) return s;
+  const byLen = new Map(); // run length -> run numbers, ascending
+  for (let r = 0; r < runs.length / 2; r++) {
+    const len = runs[2 * r + 1];
+    if (!byLen.has(len)) byLen.set(len, { at: [], cur: 0 });
+    byLen.get(len).at.push(r);
+  }
+  // The first run of exactly n backticks after run r (queries only move forward).
+  const closer = (n, r) => {
+    const e = byLen.get(n);
+    if (!e) return -1;
+    while (e.cur < e.at.length && e.at[e.cur] <= r) e.cur++;
+    return e.cur < e.at.length ? e.at[e.cur] : -1;
+  };
+  let out = '';
+  let last = 0;
+  for (let r = 0; r < runs.length / 2; ) {
+    const end = runs[2 * r] + runs[2 * r + 1];
+    let matched = false;
+    // A run of L backticks may open a span of L, L-1, ... 1 backticks (the leftover ones stay literal).
+    for (let n = runs[2 * r + 1]; n >= 1; n--) {
+      const c = closer(n, r);
+      if (c < 0) continue;
+      out += s.slice(last, end - n) + make(s.slice(end, runs[2 * c]));
+      last = runs[2 * c] + n;
+      r = c + 1;
+      matched = true;
+      break;
+    }
+    if (!matched) r++;
+  }
+  return out + s.slice(last);
+}
+
+// Images (image = true) and links. `make(label, url)` returns the replacement.
+function linkSpans(s, image, make) {
+  const n = s.length;
+  const nextClose = cursor(s, (c) => c === 93);
+  const nextBracket = cursor(s, (c) => c === 91 || c === 93);
+  const nextUrlEnd = cursor(s, (c) => c === 41 || isWs(c));
+  const nextNonWs = cursor(s, (c) => !isWs(c));
+  const nextParen = cursor(s, (c) => c === 41);
+  let out = '';
+  let last = 0;
+  let i = 0;
+  while (i < n) {
+    const start = s.indexOf(image ? '![' : '[', i);
+    if (start < 0) break;
+    i = start + 1;
+    const open = start + (image ? 2 : 1);
+    const close = image ? nextClose(open) : nextBracket(open);
+    if (close >= n) break; // no bracket left, so no later candidate can match either
+    if (s.charCodeAt(close) !== 93 || (!image && close === open)) continue;
+    if (s.charCodeAt(close + 1) !== 40) continue;
+    const u = close + 2;
+    const ue = nextUrlEnd(u);
+    if (ue === u || ue >= n) continue;
+    let matchEnd;
+    if (s.charCodeAt(ue) === 41) matchEnd = ue + 1;
+    else {
+      const q = nextNonWs(ue);
+      if (!s.startsWith('&quot;', q)) continue;
+      const p = nextParen(q + 6);
+      if (p >= n || p - 6 < q + 6 || !s.startsWith('&quot;', p - 6)) continue;
+      matchEnd = p + 1;
+    }
+    out += s.slice(last, start) + make(s.slice(open, close), s.slice(u, ue));
+    last = matchEnd;
+    i = matchEnd;
+  }
+  return out + s.slice(last);
+}
+
+// s.replace(/[([^]]*)]([^)]*)/g, '$1') without backtracking: keeps each link's label, drops its target.
+function stripLinks(s) {
+  const nextClose = cursor(s, (c) => c === 93);
+  const nextParen = cursor(s, (c) => c === 41);
+  let out = '';
+  let last = 0;
+  for (let i = s.indexOf('['); i >= 0; i = s.indexOf('[', i + 1)) {
+    const close = nextClose(i + 1);
+    if (close >= s.length) break;
+    if (s.charCodeAt(close + 1) !== 40) continue;
+    const p = nextParen(close + 2);
+    if (p >= s.length) continue;
+    out += s.slice(last, i) + s.slice(i + 1, close);
+    last = p + 1;
+    i = p; // the next search starts at p + 1
+  }
+  return out + s.slice(last);
+}
+
+function strong(s) {
+  const nextStar = cursor(s, (c) => c === 42);
+  let out = '';
+  let last = 0;
+  for (let i = s.indexOf('**'); i >= 0 && i < s.length; i = s.indexOf('**', i + 1)) {
+    const a = i + 2;
+    const e = nextStar(a);
+    if (e - a < 1 || e + 1 >= s.length || s.charCodeAt(e + 1) !== 42) continue;
+    if (isWs(s.charCodeAt(a)) || isWs(s.charCodeAt(e - 1))) continue;
+    out += `${s.slice(last, i)}<strong>${s.slice(a, e)}</strong>`;
+    last = e + 2;
+    i = e + 1; // the next search starts at e + 2
+  }
+  return out + s.slice(last);
+}
+
+function emphasis(s) {
+  const n = s.length;
+  const nextStar = cursor(s, (c) => c === 42);
+  let out = '';
+  let last = 0;
+  let q = 0;
+  while (q < n) {
+    // q is where the optional one-character prefix would sit; o is the opening star.
+    let o = -1;
+    let prefixEnd = q;
+    const c = s.charCodeAt(q);
+    if (q === 0 && c === 42) o = 0;
+    else if (c !== 42 && !isWord(c) && s.charCodeAt(q + 1) === 42) {
+      o = q + 1;
+      prefixEnd = q + 1;
+    }
+    if (o >= 0) {
+      const a = o + 1;
+      const e = nextStar(a);
+      if (a < n && e - a >= 1 && e < n && !isWs(s.charCodeAt(a)) && !isWs(s.charCodeAt(e - 1))) {
+        const after = e + 1 < n ? s.charCodeAt(e + 1) : -1;
+        if (after !== 42 && !(after >= 0 && isWord(after))) {
+          out += `${s.slice(last, prefixEnd)}<em>${s.slice(a, e)}</em>`;
+          last = e + 1;
+          q = e + 1;
+          continue;
+        }
+      }
+    }
+    q++;
+  }
+  return out + s.slice(last);
+}
+
 function inline(raw, ctx) {
   const stash = [];
   const hold = (html) => {
@@ -41,22 +221,22 @@ function inline(raw, ctx) {
   };
   let s = raw.replace(/\u0000/g, '');
   // code spans first, so their content is never interpreted
-  s = s.replace(/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g, (_, _t, code) => hold(`<code>${esc(code.trim())}</code>`));
+  s = codeSpans(s, (code) => hold(`<code>${esc(code.trim())}</code>`));
   s = esc(s);
   // images
-  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^)]*?&quot;)?\)/g, (_, alt, url) => {
+  s = linkSpans(s, true, (alt, url) => {
     const src = ctx.image(url);
     return src ? hold(`<img src="${src}" alt="${alt}" loading="lazy">`) : alt;
   });
   // links (text may hold stashed images / code)
-  s = s.replace(/\[((?:[^\[\]]|\u0000\d+\u0000)+)\]\(([^)\s]+)(?:\s+&quot;[^)]*?&quot;)?\)/g, (_, text, url) => {
+  s = linkSpans(s, false, (text, url) => {
     const href = ctx.link(url);
     if (!href) return text;
     const rel = /^https?:/i.test(href) ? ' rel="noopener"' : '';
     return hold(`<a href="${href}"${rel}>${text}</a>`);
   });
-  s = s.replace(/\*\*([^*\s](?:[^*]*[^*\s])?)\*\*/g, '<strong>$1</strong>');
-  s = s.replace(/(^|[^*\w])\*([^*\s](?:[^*]*[^*\s])?)\*(?![*\w])/g, '$1<em>$2</em>');
+  s = strong(s);
+  s = emphasis(s);
   for (let i = 0; i < 5 && s.includes('\u0000'); i++) {
     s = s.replace(/\u0000(\d+)\u0000/g, (_, n) => stash[Number(n)] ?? '');
   }
@@ -66,7 +246,27 @@ function inline(raw, ctx) {
 // ---------------------------------------------------------------- blocks
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([A-Za-z0-9_+-]*)[^`]*$/;
-const HEADING = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;
+// ATX heading as plain string code of /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/ ("." never matches U+2028 / U+2029).
+// Returns [line, hashes, text] or null.
+function parseHeading(line) {
+  let h = 0;
+  while (h < line.length && line.charCodeAt(h) === 35) h++;
+  if (h < 1 || h > 6 || h >= line.length || !isWs(line.charCodeAt(h))) return null;
+  let k = h;
+  while (k < line.length && isWs(line.charCodeAt(k))) k++;
+  let end = line.length;
+  while (end > k && isWs(line.charCodeAt(end - 1))) end--; // trailing blanks
+  let g = end;
+  while (g > k && line.charCodeAt(g - 1) === 35) g--; // closing hashes ...
+  if (g < end && g > k && isWs(line.charCodeAt(g - 1))) {
+    // ... count only when separated from the text by blanks
+    end = g;
+    while (end > k && isWs(line.charCodeAt(end - 1))) end--;
+  }
+  const text = line.slice(k, end);
+  if (text.includes(' ') || text.includes(' ')) return null;
+  return [line, line.slice(0, h), text];
+}
 const UL = /^(\s{0,3})([-*+])\s+(.*)$/;
 const OL = /^(\s{0,3})(\d{1,9})[.)]\s+(.*)$/;
 const HR = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
@@ -96,7 +296,7 @@ function splitRow(line) {
 }
 
 const startsBlock = (line) =>
-  FENCE.test(line) || HEADING.test(line) || UL.test(line) || OL.test(line) || HR.test(line) || /^\s{0,3}>/.test(line);
+  FENCE.test(line) || parseHeading(line) !== null || UL.test(line) || OL.test(line) || HR.test(line) || /^\s{0,3}>/.test(line);
 
 export function renderBlocks(src, ctx) {
   const lines = src.replace(/\r\n?/g, '\n').split('\n');
@@ -122,11 +322,11 @@ export function renderBlocks(src, ctx) {
       out.push(`<pre><code${cls}>${esc(body.join('\n'))}</code></pre>`);
       continue;
     }
-    m = HEADING.exec(line);
+    m = parseHeading(line);
     if (m) {
       const level = m[1].length;
       const text = m[2];
-      const plain = text.replace(/`/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_]/g, '');
+      const plain = stripLinks(text.replace(/`/g, '')).replace(/[*_]/g, '');
       let id = slugify(plain) || 'section';
       const n = ctx.ids.get(id) ?? 0;
       ctx.ids.set(id, n + 1);

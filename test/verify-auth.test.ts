@@ -1,6 +1,7 @@
 // Audit gap 7: the verifier can only test what it can reach. It needs a way to
 // be signed in (storage state, cookies, headers, a login hook) without ever
 // printing or saving the secrets.
+import { cleanEnv } from './helpers/clean-env.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
@@ -155,7 +156,7 @@ test('parseHeader accepts "Name: value" and rejects anything else without echoin
 });
 
 function okproof(args: string[]) {
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  const env: NodeJS.ProcessEnv = cleanEnv();
   delete env.ANTHROPIC_API_KEY;
   const r = spawnSync(process.execPath, [cli, 'verify', '--url', 'http://127.0.0.1:9', ...args], { env, encoding: 'utf8' });
   return { status: r.status, out: `${r.stdout}${r.stderr}` };

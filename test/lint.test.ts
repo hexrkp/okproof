@@ -1,3 +1,4 @@
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -121,11 +122,11 @@ test('lintTests: missing proof folder skips cross-checks; unknown tests path thr
 
 test('lint CLI: exit 1 for a weak test, 0 when clean', async () => {
   const bad = await project({ 'a.test.ts': "test('x [okproof:5.1]', () => {});" });
-  const r1 = spawnSync(process.execPath, [cli, 'lint', bad], { encoding: 'utf8' });
+  const r1 = spawnSync(process.execPath, [cli, 'lint', bad], { encoding: 'utf8', env: cleanEnv() });
   assert.equal(r1.status, 1);
   assert.match(r1.stdout, /WEAK/);
   const good = await project({ 'a.test.ts': "test('x [okproof:5.1]', () => { expect(add(1)).toBe(2); });" });
-  const r2 = spawnSync(process.execPath, [cli, 'lint', '--tests', 'a.test.ts', good], { encoding: 'utf8' });
+  const r2 = spawnSync(process.execPath, [cli, 'lint', '--tests', 'a.test.ts', good], { encoding: 'utf8', env: cleanEnv() });
   assert.equal(r2.status, 0);
   assert.match(r2.stdout, /0 weak/);
   await rm(bad, { recursive: true, force: true });
@@ -136,12 +137,12 @@ test('ingest --strict-assertions makes unknown counts unproven', async () => {
   const root = await project({}, '## #1 Demo\n- [ ] Does it\n');
   await writeFile(join(root, '.okproof', '1.md'), '## #1 Demo\n- [ ] Does it\n');
   await writeFile(join(root, 'j.xml'), '<testcase name="a [okproof:1.1]"/>');
-  const env = { ...process.env, GITHUB_ACTIONS: '' };
+  const env = cleanEnv({ GITHUB_ACTIONS: '' });
   const off = spawnSync(process.execPath, [cli, 'ingest', join(root, 'j.xml'), join(root, '.okproof')], { encoding: 'utf8', env });
   assert.match(off.stdout, /1\/1 criteria met, proven/);
   const on = spawnSync(process.execPath, [cli, 'ingest', join(root, 'j.xml'), join(root, '.okproof'), '--strict-assertions'], { encoding: 'utf8', env });
   assert.match(on.stdout, /1 unproven \(no assertions\), not proven/);
-  const gate = spawnSync(process.execPath, [cli, 'gate', join(root, '.okproof')], { encoding: 'utf8' });
+  const gate = spawnSync(process.execPath, [cli, 'gate', join(root, '.okproof')], { encoding: 'utf8', env: cleanEnv() });
   assert.equal(gate.status, 1);
   assert.match(gate.stderr, /UNPROVEN \(no assertions\)/);
   await rm(root, { recursive: true, force: true });

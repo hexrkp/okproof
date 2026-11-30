@@ -1,4 +1,5 @@
 // Proof-first release, items 1 and 6: partial and wrong-build verdicts, and the Decision header.
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -17,7 +18,7 @@ const SHA_A = 'a'.repeat(40);
 const SHA_B = 'b'.repeat(40);
 
 function okproof(args: string[], cwd: string, env: Record<string, string> = {}) {
-  const e: NodeJS.ProcessEnv = { ...process.env, ...env };
+  const e: NodeJS.ProcessEnv = cleanEnv({ ...env });
   for (const k of ['GITHUB_ACTIONS', 'GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_SHA', 'OKPROOF_EXPECT_COMMIT', 'OKPROOF_EXPECT_URL', 'OKPROOF_BASELINE']) if (!(k in env)) delete e[k];
   const r = spawnSync(process.execPath, [cli, ...args], { env: e, encoding: 'utf8', cwd });
   return { status: r.status, out: `${r.stdout}${r.stderr}` };

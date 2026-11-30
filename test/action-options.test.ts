@@ -1,4 +1,5 @@
 // Independent review, round 2: the GitHub Action's option handling.
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
@@ -140,7 +141,7 @@ test('the CLI reads the Action settings from OKPROOF_* variables', async () => {
     await writeFile(join(dir, 'a.spec.ts'), `test('user can export a report [okproof:1.1]', () => { expect(2 + 2).toBe(4); });\n`);
     await writeFile(join(dir, 'junit.xml'), '<testsuite><testcase name="user can export a report [okproof:1.1]" assertions="3"/></testsuite>');
     const run = (env: Record<string, string>) => {
-      const e: NodeJS.ProcessEnv = { ...process.env, ...env };
+      const e: NodeJS.ProcessEnv = cleanEnv({ ...env });
       for (const k of ['GITHUB_ACTIONS', 'GITHUB_TOKEN', 'GH_TOKEN']) delete e[k];
       return spawnSync(process.execPath, [cli, 'gate', '--results', 'junit.xml', '.okproof'], { cwd: dir, env: e, encoding: 'utf8' });
     };
@@ -170,7 +171,7 @@ test('with strict assertions a count-less test is unproven unless lint finds a r
       join(dir, 'junit.xml'),
       '<testsuite><testcase name="user can export a report [okproof:1.1]"/><testcase name="user can delete a report [okproof:1.2]"/></testsuite>',
     );
-    const e: NodeJS.ProcessEnv = { ...process.env, OKPROOF_STRICT_ASSERTIONS: '1', OKPROOF_LINT: 'auto' };
+    const e: NodeJS.ProcessEnv = cleanEnv({ OKPROOF_STRICT_ASSERTIONS: '1', OKPROOF_LINT: 'auto' });
     for (const k of ['GITHUB_ACTIONS', 'GITHUB_TOKEN', 'GH_TOKEN']) delete e[k];
     const r = spawnSync(process.execPath, [cli, 'gate', '--results', 'junit.xml', '.okproof'], { cwd: dir, env: e, encoding: 'utf8' });
     const out = r.stdout + r.stderr;

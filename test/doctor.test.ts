@@ -1,3 +1,4 @@
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -221,7 +222,7 @@ test('okproof doctor --no-network runs offline and exits 1 on a failure', async 
   const bad = await repo({ '.gitignore': '' });
   const good = await repo(GOOD);
   try {
-    const run = (cwd: string) => spawnSync(process.execPath, [cli, 'doctor', '--no-network'], { cwd, encoding: 'utf8', env: { ...process.env, GITHUB_TOKEN: '', GH_TOKEN: '' } });
+    const run = (cwd: string) => spawnSync(process.execPath, [cli, 'doctor', '--no-network'], { cwd, encoding: 'utf8', env: cleanEnv({ GITHUB_TOKEN: '', GH_TOKEN: '' }) });
     const b = run(bad);
     assert.equal(b.status, 1, b.stdout + b.stderr);
     assert.match(b.stdout, /FAIL .*CODEOWNERS/);

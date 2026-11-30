@@ -1,4 +1,5 @@
 // Proof-first release, item 5: okproof brief-check.
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
@@ -93,7 +94,7 @@ async function project(brief: string, criteria: string[]) {
   await writeFile(join(root, 'brief.md'), brief);
   return root;
 }
-const run = (root: string, ...a: string[]) => spawnSync(process.execPath, [cli, 'brief-check', 'brief.md', ...a], { cwd: root, encoding: 'utf8' });
+const run = (root: string, ...a: string[]) => spawnSync(process.execPath, [cli, 'brief-check', 'brief.md', ...a], { cwd: root, encoding: 'utf8', env: cleanEnv() });
 
 test('CLI: contradictions exit 1; uncovered rules are warnings unless --strict', async () => {
   const bad = await project(BRIEF, ['Accounts are locked after 3 failed login attempts']);
@@ -114,7 +115,7 @@ test('CLI: contradictions exit 1; uncovered rules are warnings unless --strict',
 
 test('CLI: missing files and empty proof folders exit 2', async () => {
   const root = await project(BRIEF, ['x']);
-  assert.equal(spawnSync(process.execPath, [cli, 'brief-check', 'nope.md'], { cwd: root, encoding: 'utf8' }).status, 2);
-  assert.equal(spawnSync(process.execPath, [cli, 'brief-check'], { cwd: root, encoding: 'utf8' }).status, 2);
+  assert.equal(spawnSync(process.execPath, [cli, 'brief-check', 'nope.md'], { cwd: root, encoding: 'utf8', env: cleanEnv() }).status, 2);
+  assert.equal(spawnSync(process.execPath, [cli, 'brief-check'], { cwd: root, encoding: 'utf8', env: cleanEnv() }).status, 2);
   assert.equal(run(root, '--bogus').status, 2);
 });

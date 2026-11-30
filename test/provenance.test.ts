@@ -1,4 +1,5 @@
 // E-8: proof files record where they came from; sync --check says whether the issue or the file moved.
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -122,7 +123,7 @@ test('a proof file with no record behaves as before, says why it cannot tell, an
 test('the CLI explains the cause on stderr/stdout and exits 1', async () => {
   const cwd = await tmp();
   await writeFile(join(cwd, 'issue.md'), '# T\n- [ ] one\n- [ ] two\n');
-  const run = (...a: string[]) => spawnSync(process.execPath, [cli, 'sync', ...a], { cwd, encoding: 'utf8', env: { ...process.env, GITHUB_ACTIONS: '' } });
+  const run = (...a: string[]) => spawnSync(process.execPath, [cli, 'sync', ...a], { cwd, encoding: 'utf8', env: cleanEnv({ GITHUB_ACTIONS: '' }) });
   assert.equal(run('--issue', '3', '--body-file', 'issue.md').status, 0);
   await writeFile(join(cwd, 'issue.md'), '# T\n- [ ] one\n- [ ] three\n');
   const r = run('--issue', '3', '--body-file', 'issue.md', '--check');

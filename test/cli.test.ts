@@ -1,3 +1,4 @@
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -16,7 +17,7 @@ async function ingest(extraEnv: Record<string, string>) {
   const xml = join(root, 'junit.xml');
   await writeFile(xml, '<testsuite><testcase name="does it [okproof:1.1]"/></testsuite>');
   const summary = join(root, 'summary.md');
-  const env: NodeJS.ProcessEnv = { ...process.env, GITHUB_ACTIONS: 'true', GITHUB_STEP_SUMMARY: summary, ...extraEnv };
+  const env: NodeJS.ProcessEnv = cleanEnv({ GITHUB_ACTIONS: 'true', GITHUB_STEP_SUMMARY: summary, ...extraEnv });
   delete env.GITHUB_TOKEN;
   delete env.GH_TOKEN;
   const r = spawnSync(process.execPath, [cli, 'ingest', xml, dir], { env, encoding: 'utf8' });

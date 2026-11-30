@@ -32,7 +32,12 @@ test('site: real docs build, and every page has title, description and canonical
     assert.match(t, /<link rel="canonical" href="https:\/\/rudr19\.github\.io\/okproof\/[^"]*">/, `${p} canonical`);
   }
   assert.match(read(out, 'index.html'), /"@type": "SoftwareApplication"/);
-  assert.ok(read(out, 'index.html').includes('rel="canonical" href="https://rudr19.github.io/okproof/">'));
+  const canonical = /<link rel="canonical" href="([^"]*)">/.exec(read(out, 'index.html'));
+  assert.ok(canonical, 'index.html has a canonical link');
+  const canonicalUrl = new URL(canonical[1]!);
+  assert.equal(canonicalUrl.protocol, 'https:');
+  assert.equal(canonicalUrl.host, 'rudr19.github.io');
+  assert.equal(canonicalUrl.pathname, '/okproof/');
   assert.doesNotMatch(read(out, 'index.html'), /\{\{version\}\}/);
 });
 
@@ -40,12 +45,17 @@ test('site: sitemap lists every indexable page, robots.txt points to it', () => 
   const out = tmp();
   build(repo, out);
   const sitemap = read(out, 'sitemap.xml');
-  const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
-  for (const p of html(out).filter((f) => f !== '404.html')) {
-    const url = p === 'index.html' ? 'https://rudr19.github.io/okproof/' : `https://rudr19.github.io/okproof/${p}`;
-    assert.ok(locs.includes(url), `sitemap lacks ${url}`);
+  const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]!));
+  for (const u of locs) {
+    assert.equal(u.protocol, 'https:');
+    assert.equal(u.host, 'rudr19.github.io');
   }
-  assert.ok(!locs.some((l) => l.includes('404')));
+  const paths = new Set(locs.map((u) => u.pathname));
+  for (const p of html(out).filter((f) => f !== '404.html')) {
+    const expected = p === 'index.html' ? '/okproof/' : `/okproof/${p}`;
+    assert.ok(paths.has(expected), `sitemap lacks ${expected}`);
+  }
+  assert.ok(![...paths].some((p) => p.split('/').pop() === '404.html'));
   assert.match(read(out, 'robots.txt'), /Sitemap: https:\/\/rudr19\.github\.io\/okproof\/sitemap\.xml/);
 });
 
@@ -133,4 +143,41 @@ test('llms: generator is deterministic and under 300 KB; llms.txt links point at
   for (const m of txt.matchAll(/blob\/main\/([^)#]+)\)/g)) {
     assert.ok(existsSync(join(repo, m[1])), `llms.txt links to missing ${m[1]}`);
   }
+});
+
+test('site: the inline markdown scanners are linear on hostile input', async () => {
+  const mod: any = await import(pathToFileURL(script).href);
+  const ctx = () => ({ ids: new Map(), title: undefined, link: (u: string) => u, image: (u: string) => u });
+  const n = 40000;
+  const hostile: Record<string, string> = {
+    brackets: '['.repeat(n),
+    openLinks: '[a](x '.repeat(n / 6),
+    nested: '[a]('.repeat(n / 4),
+    unclosedUrls: '[a](x'.repeat(n / 5) + ' '.repeat(n),
+    images: '![a](b "'.repeat(n / 8),
+    ticks: '`'.repeat(n),
+    spans: '`a'.repeat(n / 2),
+    stars: '*a '.repeat(n / 3),
+    doubleStars: '**a '.repeat(n / 4),
+    headingBlanks: '# a' + ' '.repeat(n) + 'x',
+    headingLinks: '# ' + '['.repeat(n),
+    headingHashes: '# a' + ' #'.repeat(n / 2) + 'x',
+    mixed: '`*[!(]) "'.repeat(n / 9),
+  };
+  for (const [name, text] of Object.entries(hostile)) {
+    const t0 = performance.now();
+    mod.renderBlocks(text, ctx());
+    const ms = performance.now() - t0;
+    assert.ok(ms < 200, `${name} took ${Math.round(ms)} ms`);
+  }
+});
+
+test('site: inline markdown renders links, images, code spans, strong and emphasis as before', async () => {
+  const mod: any = await import(pathToFileURL(script).href);
+  const ctx = { ids: new Map(), title: undefined, link: (u: string) => u, image: (u: string) => (u.startsWith('x') ? null : `I/${u}`) };
+  const r = (s: string): string => mod.renderBlocks(s, ctx);
+  assert.equal(r('a [t](u "ti") b ![alt](p) ![gone](x1) ``c ` d`` **s** *e* _x_'), '<p>a <a href="u">t</a> b <img src="I/p" alt="alt" loading="lazy"> gone <code>c ` d</code> <strong>s</strong> <em>e</em> _x_</p>');
+  assert.equal(r('[a](b'), '<p>[a](b</p>');
+  assert.equal(r('[](b) ** x ** *a*b'), '<p>[](b) ** x ** *a*b</p>');
+  assert.equal(r('# [h](u) `c` ##'), '<h1 id="h-c"><a href="u">h</a> <code>c</code></h1>');
 });

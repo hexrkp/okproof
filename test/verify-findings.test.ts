@@ -1,4 +1,5 @@
 // Proof-first release, item 4: okproof verify-findings.
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -164,7 +165,7 @@ test('CLI: exit 1 on a confirmed blocking finding, 0 otherwise, 2 on a bad file;
   const root = await repo();
   const file = join(root, 'findings.json');
   await writeFile(file, JSON.stringify([f({ id: 'hi', file: 'src/b.ts', quote: 'export const b = 2;', severity: 'high' })]));
-  const run = (...a: string[]) => spawnSync(process.execPath, [cli, 'verify-findings', file, ...a], { cwd: root, encoding: 'utf8' });
+  const run = (...a: string[]) => spawnSync(process.execPath, [cli, 'verify-findings', file, ...a], { cwd: root, encoding: 'utf8', env: cleanEnv() });
   const blocked = run('--json-out', join(root, 'out.json'), '--md-out', join(root, 'out.md'));
   assert.equal(blocked.status, 1, blocked.stdout + blocked.stderr);
   assert.match(blocked.stdout, /1 blocking/);

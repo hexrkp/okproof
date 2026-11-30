@@ -1,3 +1,4 @@
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
@@ -69,12 +70,12 @@ test('okproof ingest reads a .json file as CTRF and writes a ledger', async () =
     ),
   );
   const cli = join(process.cwd(), 'dist', 'src', 'cli.js');
-  const run = spawnSync(process.execPath, [cli, 'ingest', file, dir], { cwd: dir, encoding: 'utf8', env: { ...process.env, GITHUB_ACTIONS: '' } });
+  const run = spawnSync(process.execPath, [cli, 'ingest', file, dir], { cwd: dir, encoding: 'utf8', env: cleanEnv({ GITHUB_ACTIONS: '' }) });
   assert.equal(run.status, 0, run.stderr);
   const ledger = JSON.parse(await readFile(join(dir, 'ledger-900.json'), 'utf8'));
   assert.deepEqual(ledger.entries.map((e: { verdict: string }) => e.verdict), ['met', 'flaky']);
   assert.equal(ledger.proven, false);
 
-  const bad = spawnSync(process.execPath, [cli, 'ingest', file, dir, '--format', 'bogus'], { cwd: dir, encoding: 'utf8' });
+  const bad = spawnSync(process.execPath, [cli, 'ingest', file, dir, '--format', 'bogus'], { cwd: dir, encoding: 'utf8', env: cleanEnv() });
   assert.equal(bad.status, 2);
 });

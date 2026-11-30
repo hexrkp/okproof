@@ -1,5 +1,6 @@
 // Research findings B-03 and E-15: add_criterion validates first, rate limit, status from a results file,
 // run identity, quoted data, symlink containment, bounded input lines.
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
@@ -115,7 +116,7 @@ test('E-15(d): status shows run identity and refuses "Done" when the ledger pred
   const cwd = await project();
   try {
     await writeFile(join(cwd, 'junit.xml'), '<testsuite><testcase name="a [okproof:142.1]" assertions="2"/><testcase name="b [okproof:142.bill]" assertions="2"/></testsuite>');
-    const ingest = spawnSync(process.execPath, [join(process.cwd(), 'dist', 'src', 'cli.js'), 'ingest', 'junit.xml', '.okproof'], { cwd, encoding: 'utf8', env: { ...process.env, OKPROOF_NO_COMMENT: '1' } });
+    const ingest = spawnSync(process.execPath, [join(process.cwd(), 'dist', 'src', 'cli.js'), 'ingest', 'junit.xml', '.okproof'], { cwd, encoding: 'utf8', env: cleanEnv({ OKPROOF_NO_COMMENT: '1' }) });
     assert.equal(ingest.status, 0, ingest.stderr);
     const ledger = JSON.parse(await readFile(join(cwd, '.okproof', 'ledger-142.json'), 'utf8'));
     assert.ok(ledger.run?.at, 'the ledger records when it was built');
@@ -126,7 +127,7 @@ test('E-15(d): status shows run identity and refuses "Done" when the ledger pred
     git(cwd, 'init', '-q');
     git(cwd, 'add', '-A');
     const t = new Date(Date.now() + 3_600_000).toISOString();
-    const commit = spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'x'], { cwd, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_DATE: t, GIT_COMMITTER_DATE: t } });
+    const commit = spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'x'], { cwd, encoding: 'utf8', env: cleanEnv({ GIT_AUTHOR_DATE: t, GIT_COMMITTER_DATE: t }) });
     assert.equal(commit.status, 0, commit.stderr);
     r = await call(cwd, 'okproof_status');
     assert.match(r.text, /^Not done: 2 of 2 criteria proven, but the ledger predates HEAD/);

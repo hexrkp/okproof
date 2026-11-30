@@ -1,3 +1,4 @@
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -79,7 +80,7 @@ test('okproof tag-hash prints the hash and the tag; unknown id exits 1', async (
   try {
     await mkdir(join(dir, '.okproof'));
     await writeFile(join(dir, '.okproof', '5.md'), '## #5 T\n- [ ] {#pay} Payments are charged once\n');
-    const run = (...a: string[]) => spawnSync(process.execPath, [cli, 'tag-hash', ...a], { cwd: dir, encoding: 'utf8' });
+    const run = (...a: string[]) => spawnSync(process.execPath, [cli, 'tag-hash', ...a], { cwd: dir, encoding: 'utf8', env: cleanEnv() });
     const ok = run('5.pay');
     assert.equal(ok.status, 0, ok.stderr);
     const h = criterionTextHash('Payments are charged once');

@@ -1,3 +1,4 @@
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
@@ -12,7 +13,7 @@ const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 async function setup(body: string) {
   const cwd = await mkdtemp(join(tmpdir(), 'okproof-sync-cli-'));
   await writeFile(join(cwd, 'issue.md'), body);
-  const run = (...a: string[]) => spawnSync(process.execPath, [cli, 'sync', ...a], { cwd, encoding: 'utf8' });
+  const run = (...a: string[]) => spawnSync(process.execPath, [cli, 'sync', ...a], { cwd, encoding: 'utf8', env: cleanEnv() });
   return { cwd, run };
 }
 
@@ -55,6 +56,6 @@ test('sync usage errors exit 2', async () => {
   assert.equal(run('--issue', '0', '--body-file', 'issue.md').status, 2);
   assert.equal(run('--issue', '1', '--bogus', 'x').status, 2);
   assert.equal(run('--issue', '1', '--body-file', 'issue.md', '../outside').status, 2);
-  const noRepo = spawnSync(process.execPath, [cli, 'sync', '--issue', '1'], { encoding: 'utf8', env: { ...process.env, GITHUB_REPOSITORY: '' } });
+  const noRepo = spawnSync(process.execPath, [cli, 'sync', '--issue', '1'], { encoding: 'utf8', env: cleanEnv({ GITHUB_REPOSITORY: '' }) });
   assert.equal(noRepo.status, 2);
 });

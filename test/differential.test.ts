@@ -1,6 +1,7 @@
 // Differential proof and revert check, end to end, in tiny throwaway git repos.
 // The "test runner" is a small node script: each case in test/cases.json names
 // a file and the text it must contain, and the script writes JUnit XML.
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, rm, stat } from 'node:fs/promises';
@@ -33,7 +34,7 @@ const rows = cases.map((c) => {
 writeFileSync(process.env.OUT || 'results.xml', '<testsuite>' + rows.join('') + '</testsuite>');
 `;
 
-const ENV: NodeJS.ProcessEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+const ENV: NodeJS.ProcessEnv = cleanEnv({ GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' });
 delete ENV.GITHUB_ACTIONS;
 delete ENV.GITHUB_TOKEN;
 delete ENV.GH_TOKEN;

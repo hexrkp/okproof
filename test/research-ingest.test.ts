@@ -1,3 +1,4 @@
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -78,7 +79,7 @@ test('ingest --results with a glob writes results[] and run identity into the le
   await mkdir(join(root, 'pkg'));
   await writeFile(join(root, 'pkg', '10.md'), '## #10 Pkg\n- [ ] Exports are listed alphabetically\n');
   await writeFile(join(root, 'results', 'a.xml'), suite(tc('sign in [okproof:9.1]') + tc('invoice [okproof:9.2]') + tc('exports listed alphabetically [okproof:10.1]')));
-  const r = spawnSync(process.execPath, [cli, 'ingest', '--results', 'results/*.xml', '--dir', '.okproof', '--dir', 'pkg'], { cwd: root, encoding: 'utf8', env: { ...process.env, GITHUB_RUN_ID: '77' } });
+  const r = spawnSync(process.execPath, [cli, 'ingest', '--results', 'results/*.xml', '--dir', '.okproof', '--dir', 'pkg'], { cwd: root, encoding: 'utf8', env: cleanEnv({ GITHUB_RUN_ID: '77' }) });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const l9 = JSON.parse(await readFile(join(root, '.okproof', 'ledger-9.json'), 'utf8'));
   assert.equal(l9.results[0].path, 'results/a.xml');
@@ -132,7 +133,7 @@ test('gate --allow-quarantined agrees with ingest; without the flag the flaky te
   await writeFile(join(root, '.okproof', 'quarantine.json'), JSON.stringify([{ test: 'sign in flaky [okproof:9.1]', owner: 'o', expires: '2999-12-31' }]));
   const flakyXml = suite(tc('sign in flaky [okproof:9.1]', '<flakyFailure message="m"/>') + tc('sign in solid [okproof:9.1]') + tc('invoice [okproof:9.2]'));
   await writeFile(join(root, 'results', 'a.xml'), flakyXml);
-  const run = (...a: string[]) => spawnSync(process.execPath, [cli, ...a], { cwd: root, encoding: 'utf8' });
+  const run = (...a: string[]) => spawnSync(process.execPath, [cli, ...a], { cwd: root, encoding: 'utf8', env: cleanEnv() });
   assert.equal(run('gate', '--results', 'results/a.xml').status, 1);
   const ok = run('gate', '--results', 'results/a.xml', '--allow-quarantined');
   assert.equal(ok.status, 0, ok.stderr + ok.stdout);
@@ -257,7 +258,7 @@ test('explain says why a criterion is in its state', () => {
 test('--json output is exactly one JSON document on stdout for check, lint, gate and explain', async () => {
   const root = await fixture();
   await writeFile(join(root, 'results', 'a.xml'), suite(tc('sign in [okproof:9.1]') + tc('invoice [okproof:9.2]')));
-  const run = (...a: string[]) => spawnSync(process.execPath, [cli, ...a], { cwd: root, encoding: 'utf8' });
+  const run = (...a: string[]) => spawnSync(process.execPath, [cli, ...a], { cwd: root, encoding: 'utf8', env: cleanEnv() });
   const check = JSON.parse(run('check', '--json').stdout);
   assert.equal(check.schemaVersion, 1);
   assert.equal(check.dirs[0].proofs[0].criteria.length, 2);
@@ -275,7 +276,7 @@ test('--json output is exactly one JSON document on stdout for check, lint, gate
 
 test('a shell-expanded results glob gets a clear error', async () => {
   const root = await fixture();
-  const r = spawnSync(process.execPath, [cli, 'ingest', 'a.xml', '.okproof', 'b.xml'], { cwd: root, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [cli, 'ingest', 'a.xml', '.okproof', 'b.xml'], { cwd: root, encoding: 'utf8', env: cleanEnv() });
   assert.equal(r.status, 2);
   assert.match(r.stderr, /quote the glob/);
 });

@@ -1,3 +1,4 @@
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -143,13 +144,13 @@ test('--agents does not overwrite an existing skill file', async () => {
 
 test('CLI: okproof init --agents --workflow --runner playwright --yes', async () => {
   const cwd = await tmp();
-  const r = spawnSync(process.execPath, [cli, 'init', '--agents', '--workflow', '--runner', 'playwright', '--yes'], { cwd, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [cli, 'init', '--agents', '--workflow', '--runner', 'playwright', '--yes'], { cwd, encoding: 'utf8', env: cleanEnv() });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /created {2}\.github\/workflows\/okproof\.yml/);
   assert.match(r.stdout, /Next steps/);
-  const check = spawnSync(process.execPath, [cli, 'check'], { cwd, encoding: 'utf8' });
+  const check = spawnSync(process.execPath, [cli, 'check'], { cwd, encoding: 'utf8', env: cleanEnv() });
   assert.equal(check.status, 0, check.stderr);
-  const bad = spawnSync(process.execPath, [cli, 'init', '--runner', 'nope'], { cwd, encoding: 'utf8' });
+  const bad = spawnSync(process.execPath, [cli, 'init', '--runner', 'nope'], { cwd, encoding: 'utf8', env: cleanEnv() });
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /Unknown --runner/);
 });

@@ -1,3 +1,4 @@
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -18,7 +19,7 @@ import { criteriaHash } from '../src/verify/ledger.js';
 
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 const run = (cwd: string, argv: string[]) =>
-  spawnSync(process.execPath, [cli, ...argv], { cwd, encoding: 'utf8', env: { ...process.env, OKPROOF_NO_COMMENT: '1', GITHUB_ACTIONS: '', OKPROOF_MIN_LEVEL: '', OKPROOF_PROOF_MATCHES_BASE: '' } });
+  spawnSync(process.execPath, [cli, ...argv], { cwd, encoding: 'utf8', env: cleanEnv({ OKPROOF_NO_COMMENT: '1', GITHUB_ACTIONS: '', OKPROOF_MIN_LEVEL: '', OKPROOF_PROOF_MATCHES_BASE: '' }) });
 
 const PASS = (id: string, extra: Partial<TestOutcome> = {}): TestOutcome => ({ title: `works [okproof:${id}]`, status: 'passed', assertions: 2, ...extra });
 
@@ -409,7 +410,7 @@ test('CLI: ingest writes levels; --proof-matches-base with gate --results lets E
 
 test('CLI: OKPROOF_MIN_LEVEL sets the default level', async () => {
   const root = await project('## #7 Pay\n- [ ] A\n', '<testsuite><testcase name="works [okproof:7.1]"/></testsuite>');
-  const r = spawnSync(process.execPath, [cli, 'gate', '--results', 'junit.xml'], { cwd: root, encoding: 'utf8', env: { ...process.env, OKPROOF_MIN_LEVEL: 'E3', GITHUB_ACTIONS: '' } });
+  const r = spawnSync(process.execPath, [cli, 'gate', '--results', 'junit.xml'], { cwd: root, encoding: 'utf8', env: cleanEnv({ OKPROOF_MIN_LEVEL: 'E3', GITHUB_ACTIONS: '' }) });
   assert.equal(r.status, 1);
   assert.match(r.stderr, /requires E3/);
 });

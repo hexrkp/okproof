@@ -1,4 +1,5 @@
 // E-14 report and E-6 attestation: pure builders, no network, no signing.
+import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -61,13 +62,13 @@ test('report CLI: reads files and a ledger directory, rejects non-ledgers', asyn
   await writeFile(join(d, 'a', 'ledger-8.json'), JSON.stringify(ledger('8', ['failed'])));
   await writeFile(join(d, 'bad.json'), '{"nope":1}');
   const out = join(d, 'r.html');
-  const r = spawnSync(process.execPath, [cli, 'report', '--out', out, join(d, 'a')], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [cli, 'report', '--out', out, join(d, 'a')], { encoding: 'utf8', env: cleanEnv() });
   assert.equal(r.status, 0, r.stderr);
   const html = await readFile(out, 'utf8');
   assert.ok(html.includes('#7 ') && html.includes('#8 '));
-  const bad = spawnSync(process.execPath, [cli, 'report', '--out', out, join(d, 'bad.json')], { encoding: 'utf8' });
+  const bad = spawnSync(process.execPath, [cli, 'report', '--out', out, join(d, 'bad.json')], { encoding: 'utf8', env: cleanEnv() });
   assert.notEqual(bad.status, 0);
-  assert.equal(spawnSync(process.execPath, [cli, 'report'], { encoding: 'utf8' }).status, 2);
+  assert.equal(spawnSync(process.execPath, [cli, 'report'], { encoding: 'utf8', env: cleanEnv() }).status, 2);
   assert.equal((await readRuns([join(d, 'a')])).length, 2);
 });
 

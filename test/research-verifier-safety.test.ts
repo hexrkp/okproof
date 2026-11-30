@@ -1,4 +1,5 @@
 // Research finding E-17 and B-09: dry run, read-only, N-of-M confirmation, concurrency, --check-links.
+import { cleanEnv } from './helpers/clean-env.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -96,13 +97,13 @@ test('--dry-run lists the criteria and a token ceiling without a browser, a mode
     const lines = await planVerify({ dir, maxSteps: 15, budgetTokens: 20000, probes: true, confirm: { need: 1, of: 1 } });
     assert.match(lines.join('\n'), /dry run: 2 criteria/);
     assert.match(lines.join('\n'), /rough ceiling: 40000 model tokens/);
-    const r = spawnSync(process.execPath, [cli, 'verify', '--dry-run', '--dir', dir, '--url', 'http://127.0.0.1:9'], { encoding: 'utf8', env: { ...process.env, ANTHROPIC_API_KEY: '', OKPROOF_CHROME: '/nonexistent' } });
+    const r = spawnSync(process.execPath, [cli, 'verify', '--dry-run', '--dir', dir, '--url', 'http://127.0.0.1:9'], { encoding: 'utf8', env: cleanEnv({ ANTHROPIC_API_KEY: '', OKPROOF_CHROME: '/nonexistent' }) });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /No browser or model was started/);
-    const bad = spawnSync(process.execPath, [cli, 'verify', '--confirm', '5of3', '--dir', dir, '--url', 'http://x'], { encoding: 'utf8' });
+    const bad = spawnSync(process.execPath, [cli, 'verify', '--confirm', '5of3', '--dir', dir, '--url', 'http://x'], { encoding: 'utf8', env: cleanEnv() });
     assert.equal(bad.status, 2);
     assert.match(bad.stderr, /--confirm/);
-    const badC = spawnSync(process.execPath, [cli, 'verify', '--concurrency', '0', '--dir', dir, '--url', 'http://x'], { encoding: 'utf8' });
+    const badC = spawnSync(process.execPath, [cli, 'verify', '--concurrency', '0', '--dir', dir, '--url', 'http://x'], { encoding: 'utf8', env: cleanEnv() });
     assert.equal(badC.status, 2);
     assert.match(badC.stderr, /--concurrency/);
   } finally {
