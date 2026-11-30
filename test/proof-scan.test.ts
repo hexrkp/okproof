@@ -126,7 +126,9 @@ test('hostile input: 200 KB of spaces and dashes is scanned in linear time', () 
     matchItem(line);
   }
   const elapsed = performance.now() - started;
-  assert.ok(elapsed < 200, `scanning hostile input took ${Math.round(elapsed)} ms`);
+  // A quadratic scan of 200,000 characters would take tens of seconds, so a limit of one second still catches it
+  // while tolerating a slow, busy CI runner (the old 200 ms limit failed at 270 ms on a loaded Windows job).
+  assert.ok(elapsed < 1000, `scanning hostile input took ${Math.round(elapsed)} ms`);
   // And through the parsers that call the scans.
   const parseStarted = performance.now();
   for (const line of [hostile[1]!, hostile[4]!, hostile[7]!, hostile[8]!]) {
@@ -139,7 +141,7 @@ ${line}
 `);
   }
   const parseElapsed = performance.now() - parseStarted;
-  assert.ok(parseElapsed < 200, `parsing hostile input took ${Math.round(parseElapsed)} ms`);
+  assert.ok(parseElapsed < 1000, `parsing hostile input took ${Math.round(parseElapsed)} ms`);
 });
 
 function parseProofSafe(text: string): void {

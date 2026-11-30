@@ -156,7 +156,7 @@ test('globMatch: pathological patterns are fast and long patterns are refused', 
   const t0 = Date.now();
   assert.equal(globMatch('*a*a*a*a*a*a*b', 'a'.repeat(10_000)), false);
   assert.equal(globMatch('**/**/**/**/**/x', 'a/'.repeat(2000) + 'y'), false);
-  assert.ok(Date.now() - t0 < 200, `took ${Date.now() - t0} ms`);
+  assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0} ms`);
   assert.throws(() => globMatch('a'.repeat(513), 'a'), /512/);
 });
 

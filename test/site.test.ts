@@ -168,7 +168,7 @@ test('site: the inline markdown scanners are linear on hostile input', async () 
     const t0 = performance.now();
     mod.renderBlocks(text, ctx());
     const ms = performance.now() - t0;
-    assert.ok(ms < 200, `${name} took ${Math.round(ms)} ms`);
+    assert.ok(ms < 1000, `${name} took ${Math.round(ms)} ms`);
   }
 });
 

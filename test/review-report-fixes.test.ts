@@ -66,5 +66,5 @@ test('__tests__ detection is plain string code: right answers, and fast on a hos
   const hostile = '__tests__/'.repeat(60000) + 'x';
   const t = Date.now();
   assert.equal(inDunderTests(hostile), false);
-  assert.ok(Date.now() - t < 200, `took ${Date.now() - t} ms`);
+  assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms`);
 });
