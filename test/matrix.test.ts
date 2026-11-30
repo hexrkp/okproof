@@ -123,3 +123,15 @@ test('matrix: without --dir the default .okproof folder is used', async () => {
   const doc = JSON.parse(run(root, ['matrix', '--results', 'junit.xml', '--json']).stdout);
   assert.equal(doc.summary.criteria, 5);
 });
+
+test('control characters in criterion text and test titles never reach the text output', async () => {
+  const { oneLine } = await import('../src/matrix.js');
+  const ESC = String.fromCharCode(27);
+  assert.equal(oneLine(`a${ESC}[31mred${ESC}[0m`), 'a?[31mred?[0m', 'the escape is replaced, so no terminal sequence survives');
+  assert.equal(oneLine('line one\r\nline two\tend'), 'line one  line two end');
+  assert.equal(oneLine(`bell${String.fromCharCode(7)} nul${String.fromCharCode(0)} del${String.fromCharCode(127)}`), 'bell? nul? del?');
+  assert.equal(oneLine('plain text, unicode: naive cafe \u00e9 and \u4e2d\u6587'), 'plain text, unicode: naive cafe \u00e9 and \u4e2d\u6587', 'ordinary and non-Latin text is untouched');
+  const t = Date.now();
+  oneLine((ESC + 'x').repeat(500_000));
+  assert.ok(Date.now() - t < 2000, `took ${Date.now() - t} ms`);
+});

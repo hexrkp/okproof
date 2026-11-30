@@ -119,7 +119,21 @@ export async function buildMatrix(opts: MatrixOptions): Promise<Matrix> {
   return matrixFromLedgers(found, [...loaded.warnings], notes);
 }
 
-const oneLine = (s: string): string => s.split('\r').join(' ').split('\n').join(' ');
+/**
+ * One line of plain text for a terminal or a log: line breaks and tabs become spaces, and every other control character
+ * (including the escape that starts a terminal sequence) becomes a question mark, because criterion text and test titles
+ * come from the pull request. Linear in the length.
+ */
+export const oneLine = (s: string): string => {
+  let out = '';
+  for (const ch of s) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code === 9 || code === 10 || code === 13) out += ' ';
+    else if (code < 32 || (code >= 127 && code <= 159)) out += '?';
+    else out += ch;
+  }
+  return out;
+};
 const levelText = (c: MatrixCriterion): string => (c.level !== undefined && c.required !== undefined ? formatLevel(c.level as EvidenceLevel, c.required as EvidenceLevel) : c.level !== undefined ? `E${c.level}` : '-');
 
 export function summaryLine(m: Matrix): string {
