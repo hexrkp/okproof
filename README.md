@@ -18,6 +18,7 @@
 [![npm downloads total](https://img.shields.io/npm/dt/okproof)](https://npm-stat.com/charts.html?package=okproof)
 [![GitHub stars](https://img.shields.io/github/stars/okproof/okproof?style=social)](https://github.com/okproof/okproof)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17307/badge)](https://www.bestpractices.dev/projects/17307)
+[![Status: pre-1.0](https://img.shields.io/badge/status-pre--1.0-orange.svg)](#project)
 
 ![okproof demo: an agent says done 5/5, okproof reports 3 met, 1 failed, 1 untested](docs/assets/demo.svg)
 
@@ -1100,6 +1101,14 @@ issue to argue for a change.
 **Non-goals.** Replacing your test runner or browser library, a browser-agent
 platform, visual diffing, load testing, monitoring, and grading pull requests
 with a model's opinion. See [WHY.md](WHY.md) for principles.
+
+**Maintenance and support.** okproof is maintained independently. There is no guaranteed response time and no SLA:
+issues and pull requests are looked at when time allows. Ask "how do I...?" questions in Discussions so Issues stay
+about reproducible bugs. The scope is what this README describes, and a request outside it may be closed to keep the
+project maintainable. Bug fixes are welcome; open an issue to agree the design before a large change. An issue labelled
+`needs-info` that gets no reply for 30 days is marked stale and closed 14 days later
+([`stale.yml`](.github/workflows/stale.yml)); anyone can reopen it by adding the details. Support routes are in
+[SUPPORT.md](SUPPORT.md) and security reports go through [SECURITY.md](SECURITY.md).
 
 **Who decides.** The maintainer and project lead is Rudra Kumar Pandey
 ([@hexrkp](https://github.com/hexrkp)). Small changes: a pull request with

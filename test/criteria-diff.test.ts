@@ -145,3 +145,13 @@ test('okproof criteria-diff and gate --base honour --min-level', async () => {
   assert.equal(strict.status, 1, strict.stdout + strict.stderr);
   assert.match(strict.stdout, /LOWERED/);
 });
+
+test('proofDirRelative gives a plain relative path, whichever way the folder is spelled', async () => {
+  const { proofDirRelative } = await import('../src/criteria-diff.js');
+  const root = await mkdtemp(join(tmpdir(), 'okproof-rel-'));
+  await mkdir(join(root, 'packages', 'a', '.okproof'), { recursive: true });
+  assert.equal(proofDirRelative(root, join(root, 'packages', 'a', '.okproof')), 'packages/a/.okproof');
+  assert.equal(proofDirRelative(root, join(root, 'packages', 'a', '..', 'a', '.okproof')), 'packages/a/.okproof');
+  // a folder that does not exist yet (a new proof folder in the pull request)
+  assert.equal(proofDirRelative(root, join(root, 'packages', 'new', '.okproof')), 'packages/new/.okproof');
+});

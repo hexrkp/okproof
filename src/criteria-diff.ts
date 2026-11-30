@@ -10,6 +10,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { DEFAULT_MIN_LEVEL } from './evidence.js';
 import { parseProof, type Criterion, type ProofFile } from './proof.js';
+import { realOrResolved } from './worktree.js';
 
 export type ChangeKind = 'added' | 'removed' | 'edited' | 'level-lowered' | 'level-raised' | 'pre-added' | 'pre-removed' | 'verify-dropped' | 'renumbered' | 'file-removed';
 
@@ -194,7 +195,11 @@ async function readHeadProofs(dir: string): Promise<Map<string, ProofFile>> {
   return out;
 }
 
-/** Folder relative to the repository root, for git. */
+/**
+ * Folder relative to the repository root, for git. Both sides go through their real paths: git reports the root in
+ * one spelling and the folder may be given in another (on Windows runners, RUNNER~1 against runneradmin), and
+ * comparing the two spellings would give a path full of `..` that finds no files.
+ */
 export function proofDirRelative(root: string, dir: string): string {
-  return relative(root, resolve(dir)).split(sep).join('/');
+  return relative(realOrResolved(root), realOrResolved(dir)).split(sep).join('/');
 }
