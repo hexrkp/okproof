@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `okproof sync --from ears|openspec|speckit|spec`: criteria with stable ids from a requirements or spec file (EARS acceptance criteria, OpenSpec scenarios, Spec Kit requirements and acceptance scenarios, or a plain MUST/SHALL list), with `--check` drift detection. See docs/spec-adapters.md.
+
 ## [0.4.0] - 2026-11-29
 
 ### Security

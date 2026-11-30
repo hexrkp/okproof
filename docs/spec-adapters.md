@@ -1,0 +1,90 @@
+# Criteria from a spec file
+
+`okproof sync --from <format>` reads a requirements or spec file, turns its criteria into
+`- [ ] {#stable-id} text` lines, and then runs the same sync as for an issue: the proof file
+`.okproof/<n>.md` is written, `--check` fails when the spec has drifted, and tests are tagged
+`[okproof:<n>.<id>]`. It is the same idea as `--table`, for specs that already carry structure.
+
+```sh
+npx okproof sync --issue 142 --from ears --body-file .kiro/specs/login/requirements.md
+npx okproof sync --issue 142 --from ears --body-file .kiro/specs/login/requirements.md --check   # CI
+```
+
+`--issue <n>` names the proof file (`.okproof/142.md`); it does not have to be a real GitHub
+issue when you use `--body-file`. Without `--body-file`, `--from` reads the issue body from GitHub,
+as `--table` does. `--from` cannot be combined with `--table` or `--push`, and an unknown format
+lists the valid ones. The title comes from `--title`, else the file's first heading.
+
+Every format ignores fenced code blocks (a fence closes only with the same character and at least
+as many of them). Text is whitespace-normalised and `**bold**` markers are dropped. Ids are lower
+case letters, digits and hyphens, always with a letter (see [stable-ids.md](stable-ids.md)); two
+criteria with one id are an error naming both. A file with no recognisable criteria is an error that
+says what the format looks like. The parsers are plain string code and read the file in linear time.
+
+An id comes from the spec's structure or wording, so it moves when that does: renumbering a
+requirement or renaming a scenario changes the id, and the old tags stop matching (the gate reports
+them as dangling). A criterion's text can change without moving its id, and `--check` reports that
+as drift.
+
+## `ears`
+
+EARS acceptance criteria, as in `.kiro/specs/<name>/requirements.md`.
+
+```md
+### Requirement 3
+#### Acceptance Criteria
+1. WHEN a member submits the form THEN the system SHALL save it
+2. IF the email is invalid THEN the system SHALL show an error
+```
+
+- A criterion is a list item or a plain line that starts with `WHEN`, `WHILE`, `IF`, `WHERE` or `THE` and contains `SHALL` (any case). A wrapped item continues on indented lines.
+- A heading or plain line `Requirement <n>` (the number must contain a digit; `: title` may follow) starts a requirement. Ids are `r<n>-<k>` with `k` the position among that requirement's criteria: `r3-1`, `r3-2`. Criteria before the first requirement are `ac-1`, `ac-2`.
+
+## `openspec`
+
+OpenSpec delta specs (and the base specs they change).
+
+```md
+## ADDED Requirements
+### Requirement: Session expiry
+#### Scenario: Idle session
+- **WHEN** a session is idle for 30 minutes
+- **THEN** the session is closed
+```
+
+- One criterion per `#### Scenario: <name>`. The id is the requirement name and the scenario name slugged (`session-expiry-idle-session`). The text is the scenario name, then its `GIVEN` / `WHEN` / `THEN` / `AND` / `BUT` bullets.
+- Scenarios under `## REMOVED` or `## RENAMED` headings are skipped. The requirement statement itself ("The system SHALL ...") is not a criterion; only scenarios are.
+
+## `speckit`
+
+A Spec Kit feature spec.
+
+```md
+### User Story 1 - Sign in (Priority: P1)
+1. **Given** a member, **When** they sign in, **Then** they see the dashboard
+- **FR-001**: System MUST let a member sign in
+```
+
+- Each `FR-<id>` line is a criterion with id `fr-001`. Each list item that starts with Given and has a When and a Then is a criterion, `us<story>-<k>` by its position in its `User Story <n>` section (`us1-2`); outside any story it is `as-1`, `as-2`.
+- Success criteria (`SC-001`), edge cases and `[NEEDS CLARIFICATION]` markers are not interpreted (the marker stays in the text).
+
+## `spec`
+
+A plain `SPEC.md` convention. Headings group requirements by area; a requirement is a list item
+(bullet, numbered or checkbox) that contains `MUST` or `SHALL` as a word, in any case.
+
+```md
+## Login
+- [LOGIN-1] A member MUST be able to sign in with an email and a password.
+- [LOGIN-2]: The system SHALL lock an account after five failed attempts.
+- Passwords must never be written to a log.
+```
+
+- A bracketed id at the start of the item (optional colon after it) is the stable id, lower-cased: `login-1`. Without one the id is a slug of the text, cut at 48 characters. The slug follows the wording, so give an item a bracketed id when you expect to reword it. Two items whose first 48 characters slug alike are a duplicate-id error.
+- Plain paragraphs are never requirements, and the area headings are not part of the id. Lower-case "must" in an ordinary list item counts, so keep notes out of lists or reword them.
+
+## What is not covered
+
+- Only the layouts above. Setext headings (underlined with `===`), HTML, block quotes, tables, and requirements split across several list levels are not read; a nested bullet that is not indented as a continuation counts as its own item.
+- Nothing is inferred from meaning. A criterion is recognised by its leading keyword or id, so a requirement phrased another way is silently absent: read the output of `okproof sync` (it lists every criterion added) before trusting a count.
+- Spec files are not validated against their tool's schema, and the tools' own task or status files are not read.
