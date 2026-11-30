@@ -66,14 +66,6 @@ test('stamp-release replaces the placeholder once, and only with a full sha', as
   assert.throws(() => stampMod.stamp(out, SHA), /no release placeholder/);
 });
 
-test('release.yml stamps the commit before it builds', async () => {
-  const yml = await readFile(join(root, '.github', 'workflows', 'release.yml'), 'utf8');
-  const stamp = yml.indexOf('scripts/stamp-release.mjs');
-  assert.ok(stamp > 0);
-  assert.ok(stamp < yml.indexOf('run: npm test'), 'stamp runs before npm test (which builds)');
-  assert.ok(stamp < yml.indexOf('run: npm pack'));
-});
-
 test('action runtime: only an exact MAJOR.MINOR.PATCH version is accepted', () => {
   assert.equal(runtime.exactVersion('{"version":"0.3.0"}'), '0.3.0');
   for (const bad of ['{"version":"0.3.0-rc.1"}', '{"version":"^0.3.0"}', '{"version":"latest"}', '{"version":"0.3"}', '{"version":"0.3.0 && x"}', '{}', 'not json']) {
@@ -191,4 +183,14 @@ test('action.yml defaults to the published runtime; the self-test builds from so
   assert.doesNotMatch(yml, /npm ci --ignore-scripts/, 'consumers no longer npm ci the dev dependencies');
   const selfTest = await readFile(join(root, '.github', 'workflows', 'self-test.yml'), 'utf8');
   assert.match(selfTest, /runtime: source/);
+});
+
+test('release workflow: tests run before the commit is stamped, and publish does not re-run them', async () => {
+  const yml = await readFile(join(root, '.github', 'workflows', 'release.yml'), 'utf8');
+  const testAt = yml.indexOf('- run: npm test');
+  const stampAt = yml.indexOf('node scripts/stamp-release.mjs');
+  const packAt = yml.indexOf('npm pack');
+  assert.ok(testAt > 0 && stampAt > testAt, 'npm test must run before the release commit is stamped');
+  assert.ok(packAt > stampAt, 'the package must be packed after it is stamped and rebuilt');
+  assert.match(yml, /npm publish [^\n]*--ignore-scripts/, 'publish must not run prepublishOnly on the stamped tree');
 });

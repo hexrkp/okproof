@@ -36,20 +36,26 @@ jobs:
             echo "::error::Release tag v$tag does not match package.json version $version"
             exit 1
           fi
-      # Writes this commit into src/release-info.ts (before the build), so the published
-      # package can print `uses: okproof/okproof@<this sha> # vX.Y.Z` from `okproof init --workflow`.
+      - run: npm ci --ignore-scripts
+      # The tests run on the unstamped source, exactly as CI ran them.
+      - run: npm test
+      # Then this commit is written into src/release-info.ts and the package is rebuilt, so the
+      # published package can print `uses: okproof/okproof@<this sha> # vX.Y.Z` from
+      # `okproof init --workflow`. Nothing runs the tests again on the stamped tree.
       - name: Stamp the release commit into the build
         env:
           RELEASE_SHA: ${{ github.sha }}
-        run: node scripts/stamp-release.mjs
-      - run: npm ci --ignore-scripts
-      - run: npm test
-      - run: npm pack
+        run: |
+          node scripts/stamp-release.mjs
+          npm run build
+          grep -q "$RELEASE_SHA" dist/src/release-info.js || { echo "::error::the build does not carry the release commit"; exit 1; }
+      - run: npm pack --ignore-scripts
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         id: attest
         with:
           subject-path: okproof-*.tgz
-      - run: npm publish --provenance --access public
+      # --ignore-scripts: the prepublishOnly test run must not execute on the stamped tree.
+      - run: npm publish --provenance --access public --ignore-scripts
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       # Hand the tarball and its attestation bundle to the release-assets job,
