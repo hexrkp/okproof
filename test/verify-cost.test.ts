@@ -158,13 +158,13 @@ test('the default budget is 20000 tokens per criterion and the run stops cleanly
   const r = await verifyCriterion({ page: asPage(page), model, criterion: { id: '1.1', text: 'x' }, baseUrl: 'http://app.test/', maxSteps: 10 });
   assert.equal(r.budgetTokens, 20000);
   assert.equal(r.outcome, 'budget');
-  assert.equal(r.steps, 3);
-  assert.deepEqual(r.usage, { input: 27000, output: 1500 });
-  assert.match(r.summary!, /used 28500 tokens, over the budget of 20000.*inconclusive/);
+  assert.equal(r.steps, 2);
+  assert.deepEqual(r.usage, { input: 18000, output: 1000 });
+  assert.match(r.summary!, /before the next model call.*19000 tokens used.*budget of 20000.*inconclusive/);
   assert.equal(r.holds, undefined, 'a run that was cut off never concludes that the criterion holds');
-  // The third response was not acted on: goto plus two clicks, nothing more.
+  // The third call is never issued (19000 used plus 9500 per call would pass 20000): goto plus two clicks, nothing more.
   assert.deepEqual(r.actions.map((a) => a.type), ['goto', 'click', 'click']);
-  assert.equal(model.requests.length, 3);
+  assert.equal(model.requests.length, 2, 'the budget is checked before paying for another call');
 });
 
 test('budgetTokens overrides the default; 0 means no limit', async () => {

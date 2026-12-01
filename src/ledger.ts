@@ -154,22 +154,45 @@ export function verdictLabel(verdict: Verdict): string {
   return MARK[verdict] ?? String(verdict);
 }
 
-// Escape backslashes first, then pipes, so a trailing "\" can't un-escape a
-// table separator (CodeQL js/incomplete-sanitization).
-const pipes = (s: string): string => s.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
+/**
+ * Makes untrusted text (criterion text, test titles, evidence) safe inside one markdown table cell of a
+ * comment the bot authors: line breaks and tabs become spaces, other control characters are dropped,
+ * and anything that could start HTML, a mention, code, a link or an image, or a new column is escaped.
+ * Backslashes go first so the escape added for a pipe is not undone by a backslash already there
+ * (CodeQL js/incomplete-sanitization).
+ */
+export function safeCell(s: string): string {
+  let out = '';
+  const chars = [...String(s)];
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i] as string;
+    const c = ch.codePointAt(0) as number;
+    if (c === 10 || c === 13 || c === 9 || c === 0x2028 || c === 0x2029 || c === 0x85) out += ' ';
+    else if (c < 32 || (c >= 127 && c <= 159)) continue;
+    else if (ch === '\\') out += '\\\\';
+    else if (ch === '|') out += '\\|';
+    else if (ch === '&') out += '&amp;';
+    else if (ch === '<') out += '&lt;';
+    else if (ch === '>') out += '&gt;';
+    else if (ch === '@') out += '&#64;';
+    else if (ch === '`') out += '&#96;';
+    // A link needs "](" and an image needs "![": break only those, so a plain tag such as [okproof:7.1] stays readable.
+    else if (ch === '[' && chars[i - 1] === '!') out += '&#91;';
+    else if (ch === ']' && chars[i + 1] === '(') out += '&#93;';
+    else out += ch;
+  }
+  return out;
+}
 
 export interface RenderLedgerOptions {
   /** Evidence cells link to this URL (the CI run). Must already be a validated https URL. */
   evidenceUrl?: string;
 }
 
-// Evidence text comes from test output: keep it from closing a link or starting a new row.
-const linkText = (s: string): string => [...s].map((c) => (c === '\n' || c === '\r' ? ' ' : c === '[' ? '(' : c === ']' ? ')' : c)).join('');
-
 export function renderLedgerMarkdown(ledger: Ledger, options: RenderLedgerOptions = {}): string {
   const met = ledger.entries.filter((e) => e.verdict === 'met').length;
   const lines = [
-    `### okproof · #${ledger.issue} ${ledger.title}`,
+    `### okproof · #${safeCell(String(ledger.issue))} ${safeCell(ledger.title)}`,
     '',
     ...renderDecision(ledger),
     `${ledger.proven ? 'Proven' : 'Not proven'}: ${met} of ${ledger.entries.length} criteria met.`,
@@ -184,9 +207,10 @@ export function renderLedgerMarkdown(ledger: Ledger, options: RenderLedgerOption
       if ((e.verdict === 'partial' || e.verdict === 'wrong-build') && e.reason) evidence = e.reason;
       if (e.verdict === 'insufficient' && e.gaps?.[0]) evidence = `needs E${e.required}: ${e.gaps.slice(0, Math.max(1, (e.required ?? 0) - (e.level ?? 0))).join('; then ')}`;
       if (e.verdict === 'flaky') evidence = `passed only on retry: ${e.tests.filter((t) => t.status === 'flaky').map((t) => t.title).join(', ')}`;
-      if (options.evidenceUrl && evidence !== '—') evidence = `[${linkText(evidence)}](${options.evidenceUrl})`;
+      if (options.evidenceUrl && evidence !== '—') evidence = `[${safeCell(evidence)}](${options.evidenceUrl})`;
+      else evidence = safeCell(evidence);
       const level = e.level === undefined || e.required === undefined ? '—' : formatLevel(e.level, e.required);
-      return `| ${pipes(`${e.id} ${e.text}`)} | ${MARK[e.verdict]} | ${level} | ${pipes(evidence)} |`;
+      return `| ${safeCell(`${e.id} ${e.text}`)} | ${MARK[e.verdict]} | ${level} | ${evidence} |`;
     }),
     '',
     'Levels: E0 claimed · E1 a tagged test passed · E2 solid test · E3 survived adversarial verification · E4 proven in CI.',

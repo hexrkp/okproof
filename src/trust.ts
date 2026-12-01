@@ -57,6 +57,8 @@ export interface FromResultsOptions {
   /** Called with the outcomes after tag scope, lint and quarantine. */
   onOutcomes?: (outcomes: TestOutcome[]) => void;
   run?: RunIdentity;
+  /** Treat `results` as exact file paths: no splitting on newlines, no globs (the MCP tools confine the path first). */
+  literal?: boolean;
 }
 
 /**
@@ -64,7 +66,7 @@ export interface FromResultsOptions {
  * list, or globs), in memory. Nothing is read from, or written to, a committed ledger.
  */
 export async function ledgersFromResults(dir: string, results: string | string[], opts: FromResultsOptions = {}): Promise<Ledger[]> {
-  const loaded = opts.loaded ?? (await loadResults(splitResultsSpec(Array.isArray(results) ? results : [results]), { format: opts.format }));
+  const loaded = opts.loaded ?? (await loadResults(opts.literal ? (Array.isArray(results) ? results : [results]) : splitResultsSpec(Array.isArray(results) ? results : [results]), { format: opts.format, literal: opts.literal }));
   for (const w of loaded.warnings ?? []) opts.report?.(w);
   const prepared = await prepareOutcomes(loaded.outcomes, { dir, tagScope: opts.tagScope, lint: opts.lint, allowQuarantined: opts.allowQuarantined, report: opts.report });
   if (prepared.lint) opts.onLint?.(prepared.lint);

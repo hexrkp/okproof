@@ -107,7 +107,7 @@ test('emitAttestation writes statement and predicate and lists the ledger files 
 test('verify: needs a valid signature, a listed digest and result "proven"; says a signature is not a pass', async () => {
   const d = await mkdtemp(join(tmpdir(), 'okproof-ver-'));
   const f = join(d, 'ledger-7.json');
-  const bytes = files()[0]!.bytes;
+  const bytes = JSON.stringify({ ...JSON.parse(files()[0]!.bytes), proven: true }); // a ledger that agrees with its signed result
   await writeFile(f, bytes);
   const answer = (result: string, digest = sha256(bytes)) => () => ({
     status: 0,
@@ -155,4 +155,39 @@ test('action.yml: attest is off by default, signs with a pinned action, uploads 
   assert.ok(yml.indexOf('- name: Gate') < yml.indexOf('- name: Upload ledgers'));
   assert.match(yml, /Upload ledgers\n {6}if: \$\{\{ !cancelled\(\)/);
   assert.match(yml, /Upload ledgers[\s\S]*?continue-on-error: true/);
+});
+
+test('verify: pins reach gh, the file goes after "--", the attestation for THIS file is read, and a ledger that disagrees with its signed predicate fails', async () => {
+  const d = await mkdtemp(join(tmpdir(), 'okproof-ver2-'));
+  const f = join(d, 'ledger-7.json');
+  const bytes = JSON.stringify({ ...JSON.parse(files()[0]!.bytes), proven: true });
+  await writeFile(f, bytes);
+  const digest = sha256(bytes);
+  const att = (subjectDigest: string, result: string, listed = digest) => ({
+    verificationResult: { statement: { subject: [{ digest: { sha256: subjectDigest } }], predicate: { result, commit: COMMIT, runUrl: 'https://x/run', ledgers: [{ file: 'ledger-7.json', sha256: listed }] } } },
+  });
+  const calls: string[][] = [];
+  const two = (cmd: string, args: string[]) => {
+    calls.push([cmd, ...args]);
+    // the first attestation is for another file and says not-proven; the second is for this file
+    return { status: 0, stderr: '', stdout: JSON.stringify([att('a'.repeat(64), 'not-proven'), att(digest, 'proven')]) };
+  };
+  const r = await verifyLedger(f, 'o/r', two, { signerWorkflow: 'o/r/.github/workflows/ci.yml', sourceRef: 'refs/heads/main' });
+  assert.equal(r.ok, true, r.lines.join('\n'));
+  const args = calls[0]!;
+  assert.ok(args.includes('--signer-workflow') && args.includes('o/r/.github/workflows/ci.yml'));
+  assert.ok(args.includes('--source-ref') && args.includes('refs/heads/main'));
+  assert.equal(args[args.length - 2], '--');
+  assert.equal(args[args.length - 1], f);
+  assert.equal((await verifyLedger(f, 'o/r', two, { signerWorkflow: '--evil' })).ok, false, 'a pin that looks like a flag is refused');
+  assert.equal(calls.length, 1, 'the refused pin never reached gh');
+  // the ledger claims proven=false but the signed predicate says proven
+  const falseLedger = JSON.stringify({ ...JSON.parse(bytes), proven: false });
+  const g = join(d, 'ledger-8.json');
+  await writeFile(g, falseLedger);
+  const d2 = sha256(falseLedger);
+  const lying = () => ({ status: 0, stderr: '', stdout: JSON.stringify([att(d2, 'proven', d2)]) });
+  const bad = await verifyLedger(g, 'o/r', lying);
+  assert.equal(bad.ok, false);
+  assert.match(bad.lines.join('\n'), /they disagree/);
 });

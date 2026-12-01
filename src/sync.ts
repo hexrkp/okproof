@@ -356,7 +356,38 @@ export async function fetchIssue(opts: FetchIssueOptions): Promise<FetchedIssue>
   return { title: data.title, body: typeof data.body === 'string' ? data.body : '', ...(typeof data.updated_at === 'string' ? { updatedAt: data.updated_at } : {}) };
 }
 
-const CLOSING = /(?<![\w/#-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d{1,9})(?!\d)/gi;
+/** Closing keyword at a word start; what follows it is checked by hand so no two quantifiers can share a whitespace run. */
+const CLOSING_KEYWORD = /(?<![\w/#-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?=[\s:])/gi;
+const WS = /\s/;
+/** Longest pull request body scanned for closing keywords (characters). */
+const MAX_LINKED_BODY = 65_536;
+
+/** Drops HTML comments in one pass. An unterminated comment runs to the end; openers inside a comment are text. */
+function stripHtmlComments(s: string): string {
+  const out: string[] = [];
+  let inComment = false;
+  let dashes = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (inComment) {
+      if (c === '-') dashes++;
+      else {
+        if (c === '>' && dashes >= 2) inComment = false;
+        dashes = 0;
+      }
+      continue;
+    }
+    out.push(c);
+    // A removed comment can join the text on either side into a new "<!--", so test the kept text, not the input.
+    const n = out.length;
+    if (c === '-' && n >= 4 && out[n - 2] === '-' && out[n - 3] === '!' && out[n - 4] === '<') {
+      out.length = n - 4;
+      inComment = true;
+      dashes = 0;
+    }
+  }
+  return out.join('');
+}
 
 /**
  * Issue numbers a pull request body closes in the same repository
@@ -365,16 +396,23 @@ const CLOSING = /(?<![\w/#-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(
  * references like "Closes other/repo#5". Full issue URLs are not recognised.
  */
 export function linkedIssues(prBody: string): number[] {
-  // Strip HTML comments until none are left, so nested or overlapping markers
-  // can't leave a comment behind (CodeQL js/incomplete-multi-character-sanitization).
-  let text = [...outsideFences(prBody ?? '')].join('\n');
-  for (let prev = ''; prev !== text; ) {
-    prev = text;
-    text = text.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
-  }
+  const text = stripHtmlComments([...outsideFences((prBody ?? '').slice(0, MAX_LINKED_BODY))].join('\n'));
   const out: number[] = [];
-  for (const m of text.matchAll(CLOSING)) {
-    const n = Number(m[1]);
+  for (const m of text.matchAll(CLOSING_KEYWORD)) {
+    const start = m.index + m[0].length;
+    let j = start;
+    while (j < text.length && WS.test(text[j])) j++;
+    let k = j;
+    if (text[j] === ':') {
+      k = j + 1;
+      while (k < text.length && WS.test(text[k])) k++;
+      if (k === j + 1) continue;
+    } else if (j === start) continue;
+    if (text[k] !== '#') continue;
+    let e = k + 1;
+    while (e < text.length && text.charCodeAt(e) >= 48 && text.charCodeAt(e) <= 57) e++;
+    if (e === k + 1 || e - k - 1 > 9) continue;
+    const n = Number(text.slice(k + 1, e));
     if (n > 0 && !out.includes(n)) out.push(n);
   }
   return out;

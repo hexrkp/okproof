@@ -13,6 +13,7 @@ import { matchProbes, probeById, runProbe, type ProbeId, type ProbeResult } from
 import { verifyOne, type VerifyOptions, type VerifyRun } from './run.js';
 import { hasActors, matchSequences, runTwoActors, sequenceById, wantsIsolation } from './sequences.js';
 import { attachVariants } from './variants.js';
+import { sanitizeBaseUrl } from './safety.js';
 import type { ReproFile, ResultFinding, VerifyFile, VerifyResult } from './types.js';
 
 export interface ProbeVerifyOptions extends Omit<VerifyOptions, 'model'> {
@@ -204,7 +205,7 @@ export async function verifyWithProbes(o: ProbeVerifyOptions): Promise<ProbeVeri
       }
     });
     const file = join(dir, `verify-${proof.issue}.json`);
-    const body: VerifyFile = { issue: proof.issue, title: proof.title, baseUrl: o.baseUrl, criteriaHash: criteriaHash(proof), results };
+    const body: VerifyFile = { issue: proof.issue, title: proof.title, baseUrl: sanitizeBaseUrl(o.baseUrl).stored, criteriaHash: criteriaHash(proof), results };
     await writeFile(file, JSON.stringify(body, null, 2));
     runs.push({ issue: proof.issue, file: slash(file), results });
   }
@@ -245,7 +246,7 @@ async function refutedResult(c: Criterion, refuting: ProbeResult[], dir: string,
     const file: ReproFile = {
       version: 1,
       criterionId: c.id,
-      baseUrl,
+      baseUrl: sanitizeBaseUrl(baseUrl).stored,
       actions: p.actions,
       violations: p.violations.filter((v) => titles.has(v.title)).map(({ title, expected, actual, assertIndex }) => ({ title, expected, actual, assertIndex })),
       detectors: hits.filter((f) => f.kind !== 'violation').map((f) => ({ kind: f.kind, title: f.title })),

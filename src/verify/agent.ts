@@ -6,6 +6,7 @@ import { execute, isAssertion, normalizeUrl, parseSnapshotRefs, type Action } fr
 import { Detectors, type Finding } from './detectors.js';
 import type { ModelClient, Msg, ToolCall, ToolDef, ToolResultPart } from './model.js';
 import { diffSnapshots, FULL_EVERY } from './snapshot-diff.js';
+import { budgetWouldBeExceeded } from './safety.js';
 
 /** Input plus output tokens one criterion may use before the run stops as inconclusive. 0 means no limit. */
 export const DEFAULT_BUDGET_TOKENS = 20000;
@@ -251,7 +252,14 @@ export async function verifyCriterion(opts: VerifyCriterionOptions): Promise<Age
   };
 
   let idleTurns = 0;
+  let lastCallTokens = 0;
   for (let turn = 0; turn < maxSteps; turn++) {
+    // Check before paying for the next call: the context only grows, so it costs at least what the last one did.
+    if (budgetWouldBeExceeded(result.usage.input + result.usage.output, lastCallTokens, budget)) {
+      result.outcome = 'budget';
+      result.summary = `Stopped before the next model call: ${result.usage.input + result.usage.output} tokens used and the last call cost ${lastCallTokens}, which would pass the budget of ${budget}. The verdict is inconclusive.`;
+      break;
+    }
     result.steps = turn + 1;
     let res;
     try {
@@ -263,6 +271,7 @@ export async function verifyCriterion(opts: VerifyCriterionOptions): Promise<Age
     }
     result.usage.input += res.usage?.input ?? 0;
     result.usage.output += res.usage?.output ?? 0;
+    lastCallTokens = (res.usage?.input ?? 0) + (res.usage?.output ?? 0);
     if (res.stop === 'refusal' || res.stop === 'max_tokens') {
       result.outcome = res.stop === 'refusal' ? 'refusal' : 'max-tokens';
       break;

@@ -12,6 +12,25 @@ import { linkedIssues } from '../dist/src/sync.js';
 
 const MAX_PAGES = 30;
 
+/**
+ * Text for a workflow command message: file names come from the pull request author, so "%", CR and LF are
+ * encoded the way GitHub decodes them (a raw newline could start a second command such as ::add-mask::), and any
+ * other control character is replaced.
+ */
+export function escapeWorkflowData(value) {
+  let out = '';
+  for (const ch of String(value)) {
+    const c = ch.codePointAt(0);
+    if (ch === '%') out += '%25';
+    else if (c === 13) out += '%0D';
+    else if (c === 10) out += '%0A';
+    else if (c < 32 || (c >= 127 && c <= 159) || c === 0x2028 || c === 0x2029) out += '?';
+    else out += ch;
+  }
+  return out;
+}
+
+
 /** Proof folder as a repo-relative prefix with no "./" and no trailing slash. */
 export function normalizeDir(dir) {
   let d = String(dir || '.okproof').replace(/\\/g, '/');
@@ -69,7 +88,7 @@ export async function listPullFiles({ repo, number, token, apiUrl = 'https://api
 export function judgeProofLinks({ files, dir, linked, require }) {
   const offenders = unlinkedProofFiles(files, dir, linked);
   const messages = offenders.map(
-    (f) => `${f} is added or changed by this pull request, but its issue is not linked in the PR body ("Closes #N"). A proof file nobody linked can make the gate pass without proving the work. Link the issue, or drop the file.`,
+    (f) => `${escapeWorkflowData(f)} is added or changed by this pull request, but its issue is not linked in the PR body ("Closes #N"). A proof file nobody linked can make the gate pass without proving the work. Link the issue, or drop the file.`,
   );
   return { offenders, failed: require && offenders.length > 0, messages };
 }

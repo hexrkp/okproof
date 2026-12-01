@@ -1,6 +1,7 @@
 // okproof init: one-step adoption. Scaffolds .okproof/, and optionally a CI workflow and
 // the files that teach coding agents the okproof loop. Never overwrites existing files.
-import { mkdir, readFile, writeFile, access } from 'node:fs/promises';
+import { mkdir, readFile, lstat } from 'node:fs/promises';
+import { assertNoSymlinkDirs, assertWritableLeaf, safeWriteFile } from './safe-write.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { okproofActionRef, packageVersion, pinnedNpx, type ActionRef } from './release-info.js';
@@ -63,9 +64,10 @@ export const HOOK_PROTECT_SCRIPT = '.claude/hooks/okproof-protect.mjs';
 const CHECKOUT = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1';
 const SETUP_NODE = 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0';
 
+/** True when something (a file, or a symbolic link even if dangling) is at `path`. */
 async function exists(path: string): Promise<boolean> {
   try {
-    await access(path);
+    await lstat(path);
     return true;
   } catch {
     return false;
@@ -80,20 +82,34 @@ class Tracker {
   /** Write a new file; skip when it exists. */
   async create(rel: string, content: string, why = 'already exists'): Promise<boolean> {
     const abs = join(this.cwd, rel);
+    await assertNoSymlinkDirs(this.cwd, abs);
+    await assertWritableLeaf(abs); // a planted symbolic link is an error, not "already exists"
     if (await exists(abs)) {
       this.skipped.push(`${rel} (${why})`);
       return false;
     }
     await mkdir(dirname(abs), { recursive: true });
-    await writeFile(abs, content);
+    await assertNoSymlinkDirs(this.cwd, abs);
+    await safeWriteFile(abs, content, { root: this.cwd, exclusive: true });
     this.created.push(rel);
     return true;
   }
 }
 
+/** A title as one heading line: control characters (CR, LF, NUL, DEL, NEL, LS, PS) become spaces, ends trimmed. */
+function oneLine(text: string | undefined): string {
+  if (text === undefined) return '';
+  let out = '';
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!;
+    out += c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029 ? ' ' : ch;
+  }
+  return out.trim();
+}
+
 export function exampleProof(issue?: string, title?: string): { name: string; content: string } {
   if (issue !== undefined) {
-    const t = title?.trim() || `Issue #${issue}`;
+    const t = oneLine(title) || `Issue #${issue}`;
     return {
       name: `${issue}.md`,
       content: `## #${issue} ${t} {placeholder}\n- [ ] Replace this with the first acceptance criterion (or run: npx okproof sync --issue ${issue})\n`,
@@ -219,8 +235,10 @@ ${ref.comments.map((c) => `      ${c}\n`).join('')}      - id: okproof
 
 async function appendSection(t: Tracker, cwd: string, rel: string): Promise<void> {
   const abs = join(cwd, rel);
+  await assertNoSymlinkDirs(cwd, abs);
+  await assertWritableLeaf(abs);
   if (!(await exists(abs))) {
-    await writeFile(abs, AGENT_SNIPPET);
+    await safeWriteFile(abs, AGENT_SNIPPET, { root: cwd });
     t.created.push(rel);
     return;
   }
@@ -230,7 +248,7 @@ async function appendSection(t: Tracker, cwd: string, rel: string): Promise<void
     return;
   }
   const sep = current.length === 0 || current.endsWith('\n\n') ? '' : current.endsWith('\n') ? '\n' : '\n\n';
-  await writeFile(abs, current + sep + AGENT_SNIPPET);
+  await safeWriteFile(abs, current + sep + AGENT_SNIPPET, { root: cwd });
   t.updated.push(`${rel} (okproof section appended)`);
 }
 
@@ -239,8 +257,10 @@ async function mergeMcp(t: Tracker, cwd: string): Promise<void> {
   const abs = join(cwd, rel);
   // An exact version: the agent starts this server on every session, so it must not float.
   const server = { command: 'npx', args: ['-y', `okproof@${packageVersion()}`, 'mcp'] };
+  await assertNoSymlinkDirs(cwd, abs);
+  await assertWritableLeaf(abs);
   if (!(await exists(abs))) {
-    await writeFile(abs, JSON.stringify({ mcpServers: { okproof: server } }, null, 2) + '\n');
+    await safeWriteFile(abs, JSON.stringify({ mcpServers: { okproof: server } }, null, 2) + '\n', { root: cwd });
     t.created.push(rel);
     return;
   }
@@ -264,7 +284,7 @@ async function mergeMcp(t: Tracker, cwd: string): Promise<void> {
     return;
   }
   json.mcpServers = { ...map, okproof: server };
-  await writeFile(abs, JSON.stringify(json, null, 2) + '\n');
+  await safeWriteFile(abs, JSON.stringify(json, null, 2) + '\n', { root: cwd });
   t.updated.push(`${rel} (okproof server added)`);
 }
 
@@ -334,8 +354,9 @@ async function applyHooks(t: Tracker, cwd: string, plan: HookPlan, yes: boolean)
     return;
   } else {
     const abs = join(cwd, HOOK_SETTINGS);
+    await assertNoSymlinkDirs(cwd, abs);
     await mkdir(dirname(abs), { recursive: true });
-    await writeFile(abs, JSON.stringify(plan.json, null, 2) + '\n');
+    await safeWriteFile(abs, JSON.stringify(plan.json, null, 2) + '\n', { root: cwd });
     if (plan.settingsExists) t.updated.push(`${HOOK_SETTINGS} (added ${plan.additions.join(' | ')})`);
     else t.created.push(`${HOOK_SETTINGS} (${plan.additions.join(' | ')})`);
   }

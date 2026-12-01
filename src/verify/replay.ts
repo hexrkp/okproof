@@ -4,6 +4,7 @@
 import type { Page } from '../driver/index.js';
 import { execute, isAssertion, type Action } from './actions.js';
 import { Detectors, type Finding } from './detectors.js';
+import { validateBaseUrl } from './safety.js';
 
 export interface StepResult {
   index: number;
@@ -35,6 +36,7 @@ export interface ReplayOptions {
 }
 
 export async function replay(actions: Action[], page: Page, opts: ReplayOptions): Promise<ReplayResult> {
+  validateBaseUrl(opts.baseUrl); // http(s) only; the loopback rule for repro-sourced URLs is applied in replayOnly
   const detectors = new Detectors(page, { baseUrl: opts.baseUrl, checkLinks: opts.checkLinks });
   const result: ReplayResult = { steps: [], findings: [], assertionFailed: new Map() };
   const appOrigin = new URL(opts.baseUrl).origin;
@@ -62,6 +64,7 @@ export async function replay(actions: Action[], page: Page, opts: ReplayOptions)
     if (!r.ran) {
       result.abortedAt = i;
       result.abortReason = r.error;
+      if (r.refusedOrigin) result.refusedOrigin = true;
       break;
     }
     if (action.type === 'offline') detectors.offline = action.on;

@@ -22,6 +22,8 @@ export interface Protocol {
   handleLine(line: string): Promise<void>;
   /** Answer a line that was dropped before it reached handleLine (too long). */
   rejectLine(message: string): Promise<void>;
+  /** Answer a line the server had no room to queue: JSON-RPC -32000 "server busy" for its id; nothing for a notification or an unparseable line. */
+  rejectBusy(line: string): Promise<void>;
 }
 
 export function createProtocol(options: ProtocolOptions): Protocol {
@@ -69,6 +71,15 @@ export function createProtocol(options: ProtocolOptions): Protocol {
 
   return {
     rejectLine: (message) => fail(null, -32600, `Invalid Request: ${message}`),
+    async rejectBusy(line) {
+      let id: unknown;
+      try {
+        id = (JSON.parse(line) as { id?: unknown } | null)?.id;
+      } catch {
+        return;
+      }
+      if (typeof id === 'string' || typeof id === 'number') await fail(id, -32000, 'server busy');
+    },
     async handleLine(line) {
       const text = line.trim();
       if (text === '') return;

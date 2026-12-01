@@ -5,8 +5,9 @@
 // interpolated value goes through esc(). With several ledgers (for example the artifacts of
 // earlier runs, given oldest first) the report shows a history per issue; with one it shows
 // that run.
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { lstat, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { MAX_RESULTS_BYTES } from './junit.js';
 import type { Ledger, LedgerEntry } from './ledger.js';
 
 export interface ReportRun {
@@ -114,6 +115,8 @@ export async function readRuns(inputs: string[]): Promise<ReportRun[]> {
   const runs: ReportRun[] = [];
   for (const f of files) {
     let doc: unknown;
+    const size = (await stat(f)).size;
+    if (size > MAX_RESULTS_BYTES) throw new Error(`${f} is larger than ${MAX_RESULTS_BYTES} bytes; refusing to read it.`);
     try {
       doc = JSON.parse(await readFile(f, 'utf8'));
     } catch (e) {
@@ -146,6 +149,14 @@ export async function runReportCommand(argv: string[]): Promise<number> {
   if (runs.length === 0) {
     console.error('No ledger files found.');
     return 2;
+  }
+  try {
+    if ((await lstat(out)).isSymbolicLink()) {
+      console.error(`Refusing to write ${out}: it is a symbolic link.`);
+      return 2;
+    }
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
   }
   await writeFile(out, buildReportHtml(runs));
   console.log(`Wrote ${out} (${runs.length} ledger${runs.length === 1 ? '' : 's'}).`);

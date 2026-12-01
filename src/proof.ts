@@ -12,6 +12,23 @@
 //   #id a stable id · E0..E4 the evidence level this criterion requires · pre reserved: it already held before the change
 // A test claims a criterion by putting "[okproof:142.1]" or "[okproof:142.login]" in its title.
 
+import { lstat, readFile } from 'node:fs/promises';
+
+/** Largest proof file read from a folder (bytes). A real proof file is a few KB. */
+export const MAX_PROOF_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Reads a proof file from a folder listing: only a regular file (not a symlink, so a pull request cannot point one at
+ * a file outside the folder) no larger than MAX_PROOF_BYTES. Anything else gives `skipped` with the reason.
+ */
+export async function readProofFileSafe(path: string): Promise<{ text: string } | { skipped: string }> {
+  const st = await lstat(path);
+  if (st.isSymbolicLink()) return { skipped: 'is a symlink' };
+  if (!st.isFile()) return { skipped: 'is not a regular file' };
+  if (st.size > MAX_PROOF_BYTES) return { skipped: `is larger than ${MAX_PROOF_BYTES} bytes` };
+  return { text: await readFile(path, 'utf8') };
+}
+
 export interface Criterion {
   id: string;
   issue: string;

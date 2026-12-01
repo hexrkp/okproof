@@ -1,6 +1,7 @@
 // Runner-neutral core: turn test outcomes into ledgers, write them, and
 // publish them. Every adapter (Playwright, JUnit, ...) ends here.
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
+import { safeWriteFile } from './safe-write.js';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { parseProof } from './proof.js';
@@ -81,8 +82,8 @@ export async function finalize(outcomes: TestOutcome[], options: FinalizeOptions
     else if (verified) lines.push(`okproof #${ledger.issue}: verifier results are stale; re-run okproof verify or delete verify-${ledger.issue}.json (okproof gate will fail until then)`);
     ledger = await applyTechniques(ledger, dir, proof);
     ledgers.push(ledger);
-    await writeFile(join(dir, `ledger-${ledger.issue}.json`), JSON.stringify(ledger, null, 2));
-    await writeFile(join(dir, `ledger-${ledger.issue}.md`), renderLedgerMarkdown(ledger));
+    await safeWriteFile(join(dir, `ledger-${ledger.issue}.json`), JSON.stringify(ledger, null, 2));
+    await safeWriteFile(join(dir, `ledger-${ledger.issue}.md`), renderLedgerMarkdown(ledger));
     const met = ledger.entries.filter((e) => e.verdict === 'met').length;
     const unproven = ledger.entries.filter((e) => e.verdict === 'unproven').length;
     const weakNote = unproven > 0 ? `, ${unproven} unproven (no assertions)` : '';

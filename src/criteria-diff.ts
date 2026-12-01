@@ -6,10 +6,10 @@
 // the proof files at the base with the ones now, criterion by criterion, and says which
 // changes weaken the proof. Pure comparison plus a small git reader; no model, no network.
 import { spawnSync } from 'node:child_process';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { DEFAULT_MIN_LEVEL } from './evidence.js';
-import { parseProof, type Criterion, type ProofFile } from './proof.js';
+import { parseProof, readProofFileSafe, type Criterion, type ProofFile } from './proof.js';
 import { realOrResolved } from './worktree.js';
 
 export type ChangeKind = 'added' | 'removed' | 'edited' | 'level-lowered' | 'level-raised' | 'pre-added' | 'pre-removed' | 'verify-dropped' | 'renumbered' | 'file-removed';
@@ -176,7 +176,8 @@ function readBaseProofs(root: string, dirRel: string, baseSha: string): Map<stri
   return out;
 }
 
-async function readHeadProofs(dir: string): Promise<Map<string, ProofFile>> {
+/** Reads the proof files in a folder. Symlinks, non-regular and oversize files are skipped, each with a line in `notes`. */
+export async function readHeadProofs(dir: string, notes: string[] = []): Promise<Map<string, ProofFile>> {
   const out = new Map<string, ProofFile>();
   let names: string[];
   try {
@@ -186,7 +187,12 @@ async function readHeadProofs(dir: string): Promise<Map<string, ProofFile>> {
   }
   for (const n of names) {
     try {
-      const p = parseProof(await readFile(join(dir, n), 'utf8'));
+      const r = await readProofFileSafe(join(dir, n));
+      if ('skipped' in r) {
+        notes.push(`skipped ${n}: it ${r.skipped}.`);
+        continue;
+      }
+      const p = parseProof(r.text);
       out.set(p.issue, p);
     } catch {
       /* the gate reports an unreadable proof file itself */

@@ -4,6 +4,7 @@
 
 import type { Page } from '../driver/index.js';
 import { runCheck, type CheckSpec } from './checks.js';
+import { isSameOriginNavigation, viewportInRange } from './safety.js';
 
 export interface Target {
   role: string;
@@ -84,10 +85,12 @@ export interface ExecResult {
   passed?: boolean;
   /** Set for failed assertions: what was observed. */
   message?: string;
+  /** True when the action was refused because it would leave (or has left) the app origin. */
+  refusedOrigin?: boolean;
 }
 
 /** Words that name a control whose click changes or destroys real data. Matched as whole words, case-insensitively. */
-const DESTRUCTIVE_WORDS = new Set(['delete', 'remove', 'destroy', 'drop', 'pay', 'purchase', 'transfer', 'erase', 'terminate', 'wipe']);
+const DESTRUCTIVE_WORDS = new Set(['delete', 'remove', 'destroy', 'drop', 'pay', 'purchase', 'transfer', 'erase', 'terminate', 'wipe', 'confirm', 'yes', 'ok', 'checkout', 'submit']);
 const CANCEL_OBJECTS = new Set(['subscription', 'plan', 'membership', 'account', 'order']);
 
 /** True when a control's accessible name says it deletes, pays, transfers or cancels something. Heuristic, linear, no regex from input. */
@@ -101,12 +104,22 @@ export function isDestructiveName(name: string): boolean {
   if (cur) words.push(cur);
   for (let i = 0; i < words.length; i++) {
     if (DESTRUCTIVE_WORDS.has(words[i]!)) return true;
+    if (words[i] === 'place' && words[i + 1] === 'order') return true;
     if (words[i] === 'cancel' && words.slice(i + 1, i + 3).some((w) => CANCEL_OBJECTS.has(w))) return true;
   }
   return false;
 }
 
 let readOnlyDefault = false;
+let allowExternalDefault = false;
+/** Whether read-only mode is the default for `execute` and the link checker. */
+export function isReadOnlyDefault(): boolean {
+  return readOnlyDefault;
+}
+/** Lets clicks and redirects leave the app origin (--allow-external-navigation). Off by default. */
+export function setAllowExternalNavigationDefault(on: boolean): void {
+  allowExternalDefault = on;
+}
 /** Sets whether `execute` refuses destructive clicks when the context does not say. The CLI turns it on in CI. */
 export function setReadOnlyDefault(on: boolean): void {
   readOnlyDefault = on;
@@ -115,6 +128,8 @@ export function setReadOnlyDefault(on: boolean): void {
 export interface ExecContext {
   /** Refuse clicks on controls named like delete, remove, pay, transfer or cancel subscription. Default: setReadOnlyDefault(). */
   readOnly?: boolean;
+  /** Permit actions to leave the app origin. Default: setAllowExternalNavigationDefault(). */
+  allowExternalNavigation?: boolean;
   baseUrl: string;
   /** Live mode trusts action.ref from the latest snapshot; replay resolves by role+name. */
   resolveByLabel: boolean;
@@ -151,6 +166,49 @@ function resolveRef(entries: RefEntry[], t: Target): string | undefined {
 
 /** Runs one action. Never throws for ordinary failures: they come back in the result. */
 export async function execute(page: Page, action: Action, ctx: ExecContext): Promise<ExecResult> {
+  const guardOrigin = !(ctx.allowExternalNavigation ?? allowExternalDefault);
+  const appOrigin = guardOrigin ? originOf(ctx.baseUrl) : undefined;
+  const leavesBeforeAction = ACTS_ON_PAGE.has(action.type);
+  try {
+    if (appOrigin !== undefined && leavesBeforeAction) {
+      const here = await page.url().catch(() => '');
+      if (here !== '' && here !== 'about:blank' && !isSameOriginNavigation(appOrigin, here)) return offOrigin(here, appOrigin);
+    }
+    const r = await run(page, action, ctx);
+    if (appOrigin !== undefined && r.ran && NAVIGATES.has(action.type)) {
+      const here = await page.url().catch(() => '');
+      if (here !== '' && here !== 'about:blank' && !isSameOriginNavigation(appOrigin, here)) return offOrigin(here, appOrigin);
+    }
+    return r;
+  } catch (e) {
+    return { ran: false, error: (e as Error).message };
+  }
+}
+
+const ACTS_ON_PAGE = new Set<Action['type']>(['click', 'dblclick', 'type', 'press', 'reload']);
+const NAVIGATES = new Set<Action['type']>(['click', 'dblclick', 'type', 'press', 'reload', 'back', 'forward']);
+
+function originOf(url: string): string | undefined {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+function offOrigin(here: string, appOrigin: string): ExecResult {
+  let shown = here;
+  try { const u = new URL(here); shown = u.origin; } catch { /* keep as is */ }
+  return { ran: false, refusedOrigin: true, error: `the page is on ${shown}, which is outside the app origin ${appOrigin}. Pass --allow-external-navigation to permit it.` };
+}
+
+/** Form-submitting keystrokes in read-only mode: Enter with focus inside a form, or text with a newline. */
+async function enterInForm(page: Page): Promise<boolean> {
+  return page.evaluate<boolean>("!!(document.activeElement && document.activeElement.closest && document.activeElement.closest('form'))").catch(() => true);
+}
+
+async function run(page: Page, action: Action, ctx: ExecContext): Promise<ExecResult> {
+  const readOnly = ctx.readOnly ?? readOnlyDefault;
   try {
     switch (action.type) {
       case 'goto':
@@ -160,8 +218,11 @@ export async function execute(page: Page, action: Action, ctx: ExecContext): Pro
       case 'click':
       case 'dblclick':
       case 'type': {
-        if (action.type !== 'type' && (ctx.readOnly ?? readOnlyDefault) && isDestructiveName(action.name)) {
+        if (action.type !== 'type' && readOnly && isDestructiveName(action.name)) {
           return { ran: false, error: `read-only mode: refusing to click ${describeTarget(action)}, which looks destructive. Pass --allow-destructive to permit it (use a disposable environment).` };
+        }
+        if (action.type === 'type' && readOnly && (action.text.includes(String.fromCharCode(10)) || action.text.includes(String.fromCharCode(13)))) {
+          return { ran: false, error: 'read-only mode: refusing to type a newline, which can submit a form. Pass --allow-destructive to permit it (use a disposable environment).' };
         }
         let ref = ctx.resolveByLabel ? undefined : action.ref;
         if (!ref) {
@@ -176,10 +237,16 @@ export async function execute(page: Page, action: Action, ctx: ExecContext): Pro
         return { ran: true };
       }
       case 'press':
+        if (readOnly && action.key === 'Enter' && (await enterInForm(page))) {
+          return { ran: false, error: 'read-only mode: refusing to press Enter inside a form, which submits it. Pass --allow-destructive to permit it (use a disposable environment).' };
+        }
         await page.press(action.key);
         await settle(page);
         return { ran: true };
       case 'setViewport':
+        if (!viewportInRange(action.width, action.height)) {
+          return { ran: false, error: `setViewport ${JSON.stringify(action.width)}x${JSON.stringify(action.height)} is outside the allowed range 200..4000` };
+        }
         await page.setViewport(action.width, action.height);
         await settle(page);
         return { ran: true };

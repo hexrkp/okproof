@@ -14,8 +14,9 @@
 // A repro command is only run with allowCommands (--allow-commands): a findings file is
 // untrusted input and must not be able to run code by default.
 import { readFile } from 'node:fs/promises';
+import { lstatSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { Action } from './verify/actions.js';
 
 export type Severity = 'low' | 'medium' | 'high' | 'critical';
@@ -40,6 +41,8 @@ export interface ReviewFinding {
   /** The revision the review was written against (a commit-ish). Default: the history of the file. */
   rev?: string;
   repro?: ReproCommand | ReproActions;
+  /** Set when a field could not be used (for example a NUL byte). The finding is then reported unverified with this reason. */
+  problem?: string;
 }
 
 export interface FindingResult {
@@ -67,19 +70,30 @@ export interface VerifyFindingsOptions {
   /** Severity at or above which a confirmed finding blocks. Default high. */
   blockingSeverity?: Severity;
   /** Test hooks. */
-  runCommand?: (command: string, cwd: string) => { status: number | null; output: string };
+  runCommand?: (command: string, cwd: string, timeoutMs?: number) => { status: number | null; output: string };
+  /** Total wall-clock budget for all repro commands in one run, in ms. Default 30 minutes. */
+  commandBudgetMs?: number;
+  /** Test hook: the clock used for the budget. */
+  now?: () => number;
   replayActions?: (actions: Action[], baseUrl: string) => Promise<{ assertions: number; failed: number }>;
 }
 
 export const DEFAULT_BLOCKING: Severity = 'high';
 const MAX_QUOTE = 4000;
 const MAX_FINDINGS = 500;
+export const DEFAULT_COMMAND_BUDGET_MS = 30 * 60 * 1000;
+const COMMAND_TIMEOUT_MS = 5 * 60 * 1000;
 
 export const isSeverityName = (v: string): v is Severity => (SEVERITIES as readonly string[]).includes(v);
 const isSeverity = (v: unknown): v is Severity => typeof v === 'string' && (SEVERITIES as readonly string[]).includes(v);
 const rank = (s: Severity): number => SEVERITIES.indexOf(s);
 
 // ------------------------------------------------------------------ parsing
+
+/** A revision goes into git: refuse empty, option-looking, or NUL/CR/LF-carrying names. */
+export function isSafeRev(rev: string): boolean {
+  return rev !== '' && !rev.startsWith('-') && !/[\0\r\n]/.test(rev);
+}
 
 function str(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim() !== '' ? v : undefined;
@@ -95,21 +109,30 @@ function toFinding(raw: unknown, index: number): ReviewFinding {
   if (!title || !claim) throw new Error(`finding ${id} needs a "title" and a "claim".`);
   const f: ReviewFinding = { id, title, claim };
   const file = str(o.file);
-  if (file) f.file = file;
+  if (file) {
+    if (file.includes('\0')) f.problem = 'the file path contains a NUL byte.';
+    else f.file = file;
+  }
   if (o.line !== undefined) {
     const n = typeof o.line === 'string' && /^\d{1,7}$/.test(o.line) ? Number(o.line) : o.line;
     if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) throw new Error(`finding ${id}: "line" must be a positive whole number.`);
     f.line = n;
   }
   const quote = str(o.quote);
-  if (quote) f.quote = quote.length > MAX_QUOTE ? quote.slice(0, MAX_QUOTE) : quote;
+  if (quote) {
+    if (quote.includes('\0')) f.problem ??= 'the quote contains a NUL byte.';
+    else f.quote = quote.length > MAX_QUOTE ? quote.slice(0, MAX_QUOTE) : quote;
+  }
   if (o.severity !== undefined) {
     const s = typeof o.severity === 'string' ? o.severity.toLowerCase() : o.severity;
     if (!isSeverity(s)) throw new Error(`finding ${id}: "severity" must be one of ${SEVERITIES.join(', ')}.`);
     f.severity = s;
   }
-  const rev = str(o.rev);
-  if (rev) f.rev = rev;
+  const rev = o.rev === undefined ? undefined : typeof o.rev === 'string' ? o.rev : '';
+  if (rev !== undefined && rev.trim() !== '') {
+    if (!isSafeRev(rev)) f.problem ??= 'the revision is not a plain branch, tag or commit name.';
+    else f.rev = rev;
+  }
   const repro = o.repro ?? (str(o.test) ? { command: o.test } : undefined);
   if (repro !== undefined) {
     if (typeof repro === 'string') f.repro = { command: repro };
@@ -119,6 +142,10 @@ function toFinding(raw: unknown, index: number): ReviewFinding {
       else if (str(r.command)) f.repro = { command: str(r.command)! };
       else throw new Error(`finding ${id}: "repro" needs "actions" (recorded actions) or "command".`);
     } else throw new Error(`finding ${id}: "repro" must be an object or a command string.`);
+  }
+  if (f.repro && 'command' in f.repro && f.repro.command.includes('\0')) {
+    delete f.repro;
+    f.problem ??= 'the repro command contains a NUL byte.';
   }
   return f;
 }
@@ -174,8 +201,12 @@ export function parseFindings(text: string, file = ''): ReviewFinding[] {
 
 /** Runs git with an argument array (never a shell). */
 function git(cwd: string, args: string[]): { ok: boolean; out: string } {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  return { ok: r.status === 0, out: r.stdout ?? '' };
+  try {
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    return { ok: r.status === 0, out: r.stdout ?? '' };
+  } catch {
+    return { ok: false, out: '' };
+  }
 }
 
 const collapse = (s: string): string => s.trim().split(/\s+/).join(' ');
@@ -211,17 +242,78 @@ export function findQuote(content: string, quote: string, line?: number, fuzz = 
   return { at: starts[0], nearLine: false };
 }
 
+const escapes = (rel: string): boolean => rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+
 function insideRepo(cwd: string, file: string): string | undefined {
   const abs = resolve(cwd, file);
-  const rel = relative(resolve(cwd), abs);
-  return rel === '' || rel.startsWith('..') || isAbsolute(rel) ? undefined : abs;
+  return escapes(relative(resolve(cwd), abs)) ? undefined : abs;
+}
+
+/**
+ * Lexical and real-path confinement. A symlink leaf is refused, and so is any path whose real location is outside the
+ * repository. A missing target is confined through its nearest existing parent (readFile then simply finds nothing).
+ */
+function confine(cwd: string, file: string): { abs?: string; reason?: string } {
+  const abs = insideRepo(cwd, file);
+  if (!abs) return { reason: `${file} is outside the repository.` };
+  try {
+    const root = realpathSync(resolve(cwd));
+    let probe = abs;
+    for (;;) {
+      let st;
+      try {
+        st = lstatSync(probe);
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') throw e;
+        const up = dirname(probe);
+        if (up === probe) return { reason: `${file} is outside the repository.` };
+        probe = up;
+        continue;
+      }
+      if (probe === abs && st.isSymbolicLink()) return { reason: `${file} is a symbolic link, which is treated as outside the repository.` };
+      const real = realpathSync(probe);
+      if (real !== root && escapes(relative(root, real))) return { reason: `${file} resolves to a location outside the repository.` };
+      return { abs };
+    }
+  } catch {
+    return { reason: `${file} could not be checked and is treated as outside the repository.` };
+  }
+}
+
+/** Environment variables whose names look like secrets are removed before a repro command runs. */
+const SECRET_PARTS = ['TOKEN', 'SECRET', 'PASSWORD', 'PASSWD', 'CREDENTIAL', 'PRIVATE_KEY', 'API_KEY', 'APIKEY', 'ACCESS_KEY', 'AUTH', 'COOKIE', 'SESSION'];
+const SECRET_PREFIXES = ['GITHUB_TOKEN', 'NPM_', 'AWS_', 'AZURE_', 'GOOGLE_', 'ANTHROPIC', 'OPENAI', 'OKPROOF_ANTHROPIC'];
+export function scrubEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(env)) {
+    const name = k.toUpperCase();
+    if (SECRET_PARTS.some((p) => name.includes(p)) || SECRET_PREFIXES.some((p) => name.startsWith(p))) continue;
+    out[k] = v;
+  }
+  return out;
 }
 
 const toPosix = (p: string): string => p.replace(/\\/g, '/');
 
-function defaultRunCommand(command: string, cwd: string): { status: number | null; output: string } {
-  const r = spawnSync(command, { cwd, shell: true, encoding: 'utf8', timeout: 5 * 60 * 1000, maxBuffer: 16 * 1024 * 1024 });
-  return { status: r.status, output: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim().slice(-600) };
+function defaultRunCommand(command: string, cwd: string, timeoutMs = COMMAND_TIMEOUT_MS): { status: number | null; output: string } {
+  try {
+    const r = spawnSync(command, { cwd, shell: true, encoding: 'utf8', timeout: Math.min(COMMAND_TIMEOUT_MS, Math.max(1, timeoutMs)), maxBuffer: 16 * 1024 * 1024, env: scrubEnv(process.env) });
+    return { status: r.status, output: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim().slice(-600) };
+  } catch {
+    return { status: null, output: '' };
+  }
+}
+
+/** The commit a revision names, as a full hex id; undefined when it is unsafe or does not resolve. */
+function resolveRev(cwd: string, rev: string): string | undefined {
+  if (!isSafeRev(rev)) return undefined;
+  const spec = `${rev}^{commit}`;
+  // --end-of-options needs git 2.24; an older git rejects it, and then the (non-dash) spec is passed without it.
+  let r = git(cwd, ['rev-parse', '--verify', '--quiet', '--end-of-options', spec]);
+  if (!r.ok) r = git(cwd, ['rev-parse', '--verify', '--quiet', spec]);
+  const id = r.out.trim();
+  return r.ok && /^[0-9a-f]{40,64}$/.test(id) ? id : undefined;
 }
 
 /** Did the quoted text ever exist in `file`, at `rev` when given, else anywhere in its history? undefined: git cannot say. */
@@ -229,7 +321,9 @@ function existedBefore(cwd: string, file: string, quote: string, rev?: string): 
   if (git(cwd, ['rev-parse', '--git-dir']).ok === false) return undefined;
   const path = toPosix(file);
   if (rev) {
-    const shown = git(cwd, ['show', `${rev}:${path}`]);
+    const id = resolveRev(cwd, rev);
+    if (!id) return undefined;
+    const shown = git(cwd, ['show', `${id}:${path}`]);
     return shown.ok ? findQuote(shown.out, quote).at !== undefined : false;
   }
   const lines = quoteLines(quote);
@@ -240,12 +334,21 @@ function existedBefore(cwd: string, file: string, quote: string, rev?: string): 
   return log.out.trim() !== '';
 }
 
-async function reproVerdict(f: ReviewFinding, o: VerifyFindingsOptions, cwd: string): Promise<{ reproduced?: boolean; note: string }> {
+interface Budget {
+  spent: number;
+  total: number;
+}
+
+async function reproVerdict(f: ReviewFinding, o: VerifyFindingsOptions, cwd: string, budget: Budget): Promise<{ reproduced?: boolean; note: string }> {
   const r = f.repro;
   if (!r) return { note: '' };
   if ('command' in r) {
     if (!o.allowCommands) return { note: `its repro command was not run (pass --allow-commands to run commands from a findings file)` };
-    const run = (o.runCommand ?? defaultRunCommand)(r.command, cwd);
+    if (budget.spent >= budget.total) return { note: 'the time budget for repro commands in this run was spent, so this command was not run' };
+    const now = o.now ?? Date.now;
+    const t0 = now();
+    const run = (o.runCommand ?? defaultRunCommand)(r.command, cwd, budget.total - budget.spent);
+    budget.spent += Math.max(0, now() - t0);
     if (run.status === null) return { note: `its repro command could not run or timed out` };
     return run.status !== 0 ? { reproduced: true, note: `the repro command still fails (exit ${run.status})` } : { reproduced: false, note: 'the repro command passes now' };
   }
@@ -279,10 +382,24 @@ export async function verifyFindings(findings: ReviewFinding[], o: VerifyFinding
   if (o.base !== undefined) assertSafeBase(o.base);
   const cwd = resolve(o.cwd ?? '.');
   const fuzz = o.fuzz ?? 5;
+  const budget: Budget = { spent: 0, total: o.commandBudgetMs ?? DEFAULT_COMMAND_BUDGET_MS };
   const out: FindingResult[] = [];
   for (const f of findings) {
     const base = { id: f.id, title: f.title, severity: f.severity ?? ('medium' as Severity), ...(f.file ? { file: f.file } : {}), ...(f.line ? { line: f.line } : {}) };
     const done = (verdict: FindingVerdict, reason: string): void => void out.push({ ...base, verdict, reason });
+
+    if (f.problem) {
+      done('unverified', `${f.problem[0]!.toUpperCase()}${f.problem.slice(1)} The finding was not checked.`);
+      continue;
+    }
+    if (f.rev !== undefined && !isSafeRev(f.rev)) {
+      done('unverified', 'the revision is not a plain branch, tag or commit name, so it was not used.');
+      continue;
+    }
+    if ((f.file !== undefined && f.file.includes('\0')) || (f.quote !== undefined && f.quote.includes('\0'))) {
+      done('unverified', 'the file or quote contains a NUL byte, so the finding was not checked.');
+      continue;
+    }
 
     // Scope first: a finding about code the pull request did not touch is not this PR's to fix.
     if (o.base && f.file) {
@@ -300,9 +417,9 @@ export async function verifyFindings(findings: ReviewFinding[], o: VerifyFinding
         done('unverified', 'the finding quotes code but names no file.');
         continue;
       }
-      const abs = insideRepo(cwd, f.file);
+      const { abs, reason: outside } = confine(cwd, f.file);
       if (!abs) {
-        done('unverified', `${f.file} is outside the repository.`);
+        done('unverified', outside ?? `${f.file} is outside the repository.`);
         continue;
       }
       let content: string | undefined;
@@ -315,9 +432,16 @@ export async function verifyFindings(findings: ReviewFinding[], o: VerifyFinding
       if (hit?.at !== undefined) {
         quoteState = hit.nearLine || f.line === undefined ? 'present' : 'moved';
         // A quote that exists now but was not in the revision the review names was not what the reviewer saw.
-        if (f.rev && existedBefore(cwd, f.file, f.quote, f.rev) === false) {
-          done('false-positive-suspect', `the quoted code is in ${f.file} now but was not there at ${f.rev}, the revision the review names.`);
-          continue;
+        if (f.rev) {
+          const was = existedBefore(cwd, f.file, f.quote, f.rev);
+          if (was === false) {
+            done('false-positive-suspect', `the quoted code is in ${f.file} now but was not there at ${f.rev}, the revision the review names.`);
+            continue;
+          }
+          if (was === undefined) {
+            done('unverified', `the revision ${f.rev} could not be resolved to a commit, so the quote could not be checked against it.`);
+            continue;
+          }
         }
         where = ` at ${f.file}:${hit.at}${quoteState === 'moved' ? ` (the finding said line ${f.line})` : ''}`;
       } else {
@@ -340,7 +464,7 @@ export async function verifyFindings(findings: ReviewFinding[], o: VerifyFinding
     }
 
     if (f.repro) {
-      const r = await reproVerdict(f, o, cwd);
+      const r = await reproVerdict(f, o, cwd, budget);
       if (r.reproduced === true) done('confirmed', `${quoteState === 'none' ? '' : `the quoted code is present${where}, and `}${r.note}.`);
       else if (r.reproduced === false) done('fixed', `${r.note}${quoteState === 'none' ? '' : ` (the quoted code is still present${where})`}.`);
       else done('unverified', `${quoteState === 'none' ? '' : `the quoted code is present${where}, but `}${r.note}.`);
@@ -361,7 +485,32 @@ export function renderFindingsJson(results: FindingResult[], threshold: Severity
   return JSON.stringify({ version: 1, blockingSeverity: threshold, blocking: results.filter((r) => isBlocking(r, threshold)).map((r) => r.id), results }, null, 2);
 }
 
-const cell = (s: string): string => s.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+/** Makes untrusted text safe inside a markdown table cell or line: no HTML, links, images, mentions, code spans or control characters. */
+export function mdSafe(s: string): string {
+  let out = '';
+  for (const ch of s) {
+    const c = ch.codePointAt(0)!;
+    // C0 (newline and tab become a space), DEL, C1, line/paragraph separators, bidi controls and zero-width characters.
+    if (c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029 || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) || (c >= 0x200b && c <= 0x200f) || c === 0xfeff) {
+      out += c === 0x09 || c === 0x0a || c === 0x0d || c === 0x2028 || c === 0x2029 ? ' ' : '';
+      continue;
+    }
+    switch (ch) {
+      case '\\': out += '\\\\'; break;
+      case '|': out += '\\|'; break;
+      case '&': out += '&amp;'; break;
+      case '<': out += '&lt;'; break;
+      case '>': out += '&gt;'; break;
+      case '[': out += '\\['; break;
+      case ']': out += '\\]'; break;
+      case '`': out += '\\`'; break;
+      case '@': out += '&#64;'; break;
+      default: out += ch;
+    }
+  }
+  return out;
+}
+const cell = mdSafe;
 
 export function renderFindingsMarkdown(results: FindingResult[], threshold: Severity = DEFAULT_BLOCKING): string {
   const counts = new Map<FindingVerdict, number>();
@@ -370,11 +519,11 @@ export function renderFindingsMarkdown(results: FindingResult[], threshold: Seve
   const lines = [
     '### okproof · review findings',
     '',
-    `${results.length} finding${results.length === 1 ? '' : 's'}: ${[...counts].map(([v, n]) => `${n} ${v}`).join(' · ') || 'none'}. ${blocking.length > 0 ? `**${blocking.length} blocking** (confirmed, ${threshold} or above): ${blocking.map((r) => r.id).join(', ')}.` : `No confirmed finding at ${threshold} or above.`}`,
+    `${results.length} finding${results.length === 1 ? '' : 's'}: ${[...counts].map(([v, n]) => `${n} ${v}`).join(' · ') || 'none'}. ${blocking.length > 0 ? `**${blocking.length} blocking** (confirmed, ${threshold} or above): ${blocking.map((r) => mdSafe(r.id)).join(', ')}.` : `No confirmed finding at ${threshold} or above.`}`,
     '',
     '| Finding | Severity | Verdict | Why |',
     '| --- | --- | --- | --- |',
-    ...results.map((r) => `| ${cell(`${r.id} ${r.title}`)} | ${r.severity} | ${r.verdict} | ${cell(r.reason)} |`),
+    ...results.map((r) => `| ${cell(`${r.id} ${r.title}`)} | ${cell(r.severity)} | ${cell(r.verdict)} | ${cell(r.reason)} |`),
     '',
     'Verdicts are deterministic, with no model: confirmed (code still matches, repro still fails) · fixed · false-positive-suspect (quote never existed) · outside-scope (not in the PR diff) · unverified.',
   ];

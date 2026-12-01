@@ -13,6 +13,7 @@ import { findingKey, REFUTE_SEVERITY } from './detectors.js';
 import { criteriaHash } from './ledger.js';
 import type { ModelClient } from './model.js';
 import { replay, type ReplayResult } from './replay.js';
+import { sanitizeBaseUrl, validateBaseUrl } from './safety.js';
 import { matchProbes } from './probes.js';
 import { attachVariants, narrowFix, runVariants, variantSummary } from './variants.js';
 import { replayWithActors, hasActors } from './sequences.js';
@@ -179,7 +180,7 @@ export async function verifyOne(criterion: Criterion, o: VerifyOptions & { dir: 
       const file: ReproFile = {
         version: 1,
         criterionId: criterion.id,
-        baseUrl: o.baseUrl,
+        baseUrl: sanitizeBaseUrl(o.baseUrl).stored,
         ...(o.checkLinks ? { checkLinks: true } : {}),
         actions: agent.actions,
         violations: agent.violations.filter((v) => confirmedTitles.has(v.title)).map(({ title, expected, actual, assertIndex }) => ({ title, expected, actual, assertIndex })),
@@ -226,7 +227,7 @@ export async function verify(o: VerifyOptions): Promise<VerifyRun[]> {
       return r;
     });
     const file = join(dir, `verify-${proof.issue}.json`);
-    const body: VerifyFile = { issue: proof.issue, title: proof.title, baseUrl: o.baseUrl, criteriaHash: criteriaHash(proof), results };
+    const body: VerifyFile = { issue: proof.issue, title: proof.title, baseUrl: sanitizeBaseUrl(o.baseUrl).stored, criteriaHash: criteriaHash(proof), results };
     await writeFile(file, JSON.stringify(body, null, 2));
     runs.push({ issue: proof.issue, file: slash(file), results });
   }
@@ -267,6 +268,9 @@ export async function replayOnly(o: { dir?: string; issue?: string; baseUrl?: st
     const repro = JSON.parse(text) as ReproFile;
     repros.set(name, repro);
     hashes.set(name, createHash('sha256').update(text).digest('hex'));
+    // The base URL must be http(s); one that comes from the repro file (not --url) may not be a loopback or private host.
+    if (o.baseUrl !== undefined) validateBaseUrl(o.baseUrl, { label: '--url' });
+    else validateBaseUrl(String(repro.baseUrl), { fromRepro: true, label: `repro/${name}: baseUrl` });
     if (auth.active) {
       if (o.baseUrl === undefined) {
         throw new Error('--replay-only with --header, --storage-state, --cookie or --login needs --url <baseUrl>: without it the host comes from the repro file, and your credentials would be sent there.');

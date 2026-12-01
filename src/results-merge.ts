@@ -172,9 +172,10 @@ function looksLikePlaywrightJUnit(text: string): boolean {
   return text.includes('[[ATTACHMENT|') && text.includes('<testsuite');
 }
 
-export async function loadResults(specs: string[], opts: { format?: string; cwd?: string } = {}): Promise<LoadedResults> {
+export async function loadResults(specs: string[], opts: { format?: string; cwd?: string; literal?: boolean } = {}): Promise<LoadedResults> {
   const cwd = opts.cwd ?? process.cwd();
-  const paths = await expandResults(specs, cwd);
+  // literal: every spec is exactly one file path; no globbing (the caller already confined it).
+  const paths = opts.literal ? [...new Set(specs.map((s) => resolve(cwd, s)))].sort() : await expandResults(specs, cwd);
   if (paths.length === 0) throw new Error('No test results given.');
   const parts: TestOutcome[][] = [];
   const metas: ResultsMeta[] = [];

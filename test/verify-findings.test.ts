@@ -2,12 +2,12 @@
 import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findQuote, parseFindings, parseFindingsMarkdown, verifyFindings, isBlocking, renderFindingsMarkdown, renderFindingsJson } from '../src/verify-findings.js';
+import { findQuote, parseFindings, parseFindingsMarkdown, verifyFindings, isBlocking, renderFindingsMarkdown, renderFindingsJson, scrubEnv } from '../src/verify-findings.js';
 import { tools, runTool } from '../src/mcp/tools.js';
 
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
@@ -217,4 +217,143 @@ test('a base ref that git would read as an option is refused, and nothing is wri
   assert.equal(r.isError, true);
   assert.match(r.content[0]!.text, /Invalid base ref/);
   assert.equal((await readFile(target, 'utf8').catch(() => 'absent')), 'absent');
+});
+
+test('hardening: a rev that git would read as an option never reaches git, and the run does not fail', async () => {
+  const root = await repo();
+  const before = await readdir(process.cwd());
+  const r = await verifyFindings(
+    [
+      f({ id: 'opt', file: 'src/b.ts', quote: 'export const b = 2;', rev: '--output=PWN' }),
+      f({ id: 'ok', file: 'src/b.ts', quote: 'export const b = 2;', rev: 'HEAD' }),
+    ],
+    { cwd: root },
+  );
+  assert.equal(r[0]!.verdict, 'unverified');
+  assert.equal(r[1]!.verdict, 'confirmed', 'a good rev still works, resolved to a commit id');
+  const names = await readdir(root);
+  assert.ok(!names.some((n) => n.startsWith('PWN')), 'no PWN file in the repository');
+  assert.deepEqual((await readdir(process.cwd())).filter((n) => n.startsWith('PWN')), before.filter((n) => n.startsWith('PWN')));
+  // the same, with the unsafe rev given straight to verifyFindings (not through the parser)
+  const direct = await verifyFindings([f({ file: 'src/b.ts', quote: 'export const b = 2;', rev: '--output=PWN' })], { cwd: root });
+  assert.equal(direct[0]!.verdict, 'unverified');
+  // parsing turns an unsafe rev into a problem instead of passing it on
+  for (const rev of ['--output=PWN', '-x', 'a\nb', 'a\rb']) {
+    const [p] = parseFindings(JSON.stringify([f({ file: 'src/b.ts', quote: 'x', rev })]));
+    assert.equal(p!.rev, undefined);
+    assert.ok(p!.problem);
+  }
+  const unresolved = await verifyFindings([f({ file: 'src/b.ts', quote: 'export const b = 2;', rev: 'no-such-rev' })], { cwd: root });
+  assert.equal(unresolved[0]!.verdict, 'unverified');
+});
+
+test('hardening: a file outside the repository, by path or by symlink, is unverified; an in-repo file still confirms', async (t) => {
+  const root = await repo();
+  const outside = await mkdtemp(join(tmpdir(), 'okproof-outside-'));
+  await writeFile(join(outside, 'secret.ts'), 'export const secret = 1;\n');
+  const lexical = await verifyFindings([f({ id: 'lex', file: join(outside, 'secret.ts'), quote: 'export const secret = 1;' })], { cwd: root });
+  assert.equal(lexical[0]!.verdict, 'unverified');
+  assert.match(lexical[0]!.reason, /outside the repository/);
+  const ok = await verifyFindings([f({ id: 'in', file: 'src/b.ts', quote: 'export const b = 2;' })], { cwd: root });
+  assert.equal(ok[0]!.verdict, 'confirmed');
+  try {
+    await symlink(join(outside, 'secret.ts'), join(root, 'link.ts'), 'file');
+    await symlink(outside, join(root, 'linkdir'), 'junction');
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'EPERM' || code === 'EACCES') return t.skip('cannot create symlinks here (EPERM)');
+    throw e;
+  }
+  const r = await verifyFindings(
+    [
+      f({ id: 'leaf', file: 'link.ts', quote: 'export const secret = 1;' }),
+      f({ id: 'dir', file: 'linkdir/secret.ts', quote: 'export const secret = 1;' }),
+    ],
+    { cwd: root },
+  );
+  for (const x of r) {
+    assert.equal(x.verdict, 'unverified');
+    assert.match(x.reason, /outside the repository/);
+  }
+});
+
+test('hardening: markdown output neutralises HTML, links, mentions, code spans and control characters', () => {
+  const md = renderFindingsMarkdown([
+    { id: 'A\n| x | y | z | w |', title: '<img src=x onerror=1> [l](http://e.com) ![i](http://e.com/i.png) `c` @someone \u001b[31mred', severity: 'high', verdict: 'confirmed', reason: 'see <b>this</b> @team\u0000\u0007' },
+  ]);
+  assert.doesNotMatch(md, /[\u0000-\u0009\u000b-\u001f\u007f]/);
+  assert.doesNotMatch(md, /<img|<b>/);
+  assert.doesNotMatch(md, /(^|[^\\])\[l\]\(/);
+  assert.doesNotMatch(md, /@someone|@team/);
+  assert.doesNotMatch(md, /[^\\]`c`/);
+  const rows = md.split('\n').filter((l) => l.startsWith('| ') && !l.startsWith('| Finding') && !l.startsWith('| ---'));
+  assert.equal(rows.length, 1, 'a newline in an id cannot start a new table row');
+  assert.match(md, /1 blocking/);
+  // ordinary text is unchanged
+  const plain = renderFindingsMarkdown([{ id: 'F1', title: 'Plain title', severity: 'low', verdict: 'unverified', reason: 'nothing to check' }]);
+  assert.match(plain, /\| F1 Plain title \| low \| unverified \| nothing to check \|/);
+});
+
+test('hardening: NUL in rev, file, quote or command marks only that finding unverified', async () => {
+  const root = await repo();
+  const list = parseFindings(
+    JSON.stringify([
+      f({ id: 'n1', file: 'src/b.ts', quote: 'export const b = 2;', rev: 'HEAD\u0000x' }),
+      f({ id: 'n2', file: 'src/b.ts\u0000x', quote: 'export const b = 2;' }),
+      f({ id: 'n3', file: 'src/b.ts', quote: 'export\u0000 const b = 2;' }),
+      f({ id: 'n4', file: 'src/b.ts', quote: 'export const b = 2;', repro: { command: 'exit 1\u0000' } }),
+      f({ id: 'good', file: 'src/b.ts', quote: 'export const b = 2;' }),
+    ]),
+  );
+  const r = await verifyFindings(list, { cwd: root, allowCommands: true });
+  assert.deepEqual(r.map((x) => x.verdict), ['unverified', 'unverified', 'unverified', 'unverified', 'confirmed']);
+  // a finding built by hand with a NUL does not throw either
+  const hand = await verifyFindings([f({ id: 'h', file: 'src/b.ts', quote: 'export const b = 2;', rev: 'a\u0000b' }), f({ id: 'h2', file: 'src/\u0000b.ts', quote: 'x' })], { cwd: root });
+  assert.deepEqual(hand.map((x) => x.verdict), ['unverified', 'unverified']);
+});
+
+test('scrubEnv removes secret-looking names and keeps ordinary ones', () => {
+  const out = scrubEnv({
+    PATH: '/bin', HOME: '/h', SystemRoot: 'C:\\Windows', LANG: 'C',
+    GITHUB_TOKEN: 'a', gh_token: 'a', NPM_CONFIG_USERCONFIG: 'a', AWS_REGION: 'a', AZURE_X: 'a', GOOGLE_APPLICATION_CREDENTIALS: 'a',
+    ANTHROPIC_API_KEY: 'a', OPENAI_BASE_URL: 'a', OKPROOF_ANTHROPIC_MODEL: 'a', MY_SECRET: 'a', DB_PASSWORD: 'a', DB_PASSWD: 'a', SSH_AUTH_SOCK: 'a',
+    SESSION_ID: 'a', Cookie_Jar: 'a', STRIPE_PRIVATE_KEY: 'a', X_APIKEY: 'a', S3_ACCESS_KEY: 'a', MY_CREDENTIALS: 'a',
+  });
+  assert.deepEqual(Object.keys(out).sort(), ['HOME', 'LANG', 'PATH', 'SystemRoot']);
+});
+
+test('hardening: a repro command does not see secret-looking variables', async () => {
+  const root = await repo();
+  process.env.OKPROOF_TEST_API_KEY = 'leak-me';
+  try {
+    const cmd = 'node -e "process.exit(process.env.OKPROOF_TEST_API_KEY ? 1 : 3)"';
+    const r = await verifyFindings([f({ id: 'env', file: 'src/b.ts', quote: 'export const b = 2;', repro: { command: cmd } })], { cwd: root, allowCommands: true });
+    assert.match(r[0]!.reason, /exit 3/);
+  } finally {
+    delete process.env.OKPROOF_TEST_API_KEY;
+  }
+});
+
+test('hardening: a total time budget stops repro commands; later findings are unverified', async () => {
+  const root = await repo();
+  let clock = 0;
+  const ran: string[] = [];
+  const findings = [1, 2, 3].map((n) => f({ id: `c${n}`, file: 'src/b.ts', quote: 'export const b = 2;', repro: { command: `cmd${n}` } }));
+  const r = await verifyFindings(findings, {
+    cwd: root,
+    allowCommands: true,
+    commandBudgetMs: 1500,
+    now: () => clock,
+    runCommand: (c) => {
+      ran.push(c);
+      clock += 2000; // the stub "takes" two seconds without sleeping
+      return { status: 1, output: '' };
+    },
+  });
+  assert.deepEqual(ran, ['cmd1']);
+  assert.equal(r[0]!.verdict, 'confirmed');
+  for (const x of r.slice(1)) {
+    assert.equal(x.verdict, 'unverified');
+    assert.match(x.reason, /time budget/);
+  }
 });
