@@ -1,0 +1,1 @@
+- Repository scripts: `pages.yml` uses the same pinned checkout as the other workflows without keeping the token; `timestamp-release.ps1` pins the signing workflow when it verifies the tarball; `pack-smoke.mjs` runs the packed CLI with an allowlisted environment; the site build skips symbolic links under `docs/` and `site/`.

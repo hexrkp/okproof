@@ -11,5 +11,5 @@
 - [ ] Every commit is signed off (`git commit -s`)
 - [ ] First PR only: I have commented "I have read the okproof CLA and I agree to it."
 - [ ] No new runtime dependency, no `RegExp` built from input, no secrets in code, tests or logs
-- [ ] Docs updated, with an entry under "Unreleased" in CHANGELOG.md
+- [ ] Docs updated, with a fragment in changelog.d/ (see changelog.d/README.md; do not edit CHANGELOG.md)
 - [ ] Untested, flaky or assertion-less results still never count as proven

@@ -1,0 +1,1 @@
+- `diff`, `revert-check` and `mutate` skip a file that is, or sits under, a symbolic link committed in the pull request (it would have been read or written outside the worktree), and their `git diff` calls no longer run a configured external diff or textconv filter. The Action drops symbolic links from the proof folder before it uploads ledgers.

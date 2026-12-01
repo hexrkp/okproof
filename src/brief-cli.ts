@@ -1,8 +1,11 @@
 // `okproof brief-check <brief.md> [dir] [--strict] [--json]`: see brief-check.ts.
-import { readFile } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
+import { readRegularFileCapped } from './proof.js';
 import { parseArgs } from './argv.js';
 import { briefExit, checkBrief, parseBrief, readCriteria, renderBriefCheck } from './brief-check.js';
 
+/** Largest brief file read (bytes). */
+const MAX_BRIEF_BYTES = 2 * 1024 * 1024;
 const USAGE = 'Usage: okproof brief-check <brief.md> [dir] [--strict] [--json]';
 
 export async function runBriefCheckCli(list: string[], log: (l: string) => void = (l) => console.log(l)): Promise<number> {
@@ -21,7 +24,12 @@ export async function runBriefCheckCli(list: string[], log: (l: string) => void 
   let brief;
   let criteria;
   try {
-    brief = parseBrief(await readFile(briefFile, 'utf8'));
+    const r = await readRegularFileCapped(await realpath(briefFile), MAX_BRIEF_BYTES);
+    if ('skipped' in r) {
+      console.error(`${briefFile} was not read: it ${r.skipped}.`);
+      return 2;
+    }
+    brief = parseBrief(r.text);
     criteria = await readCriteria(dir);
   } catch (e) {
     console.error((e as NodeJS.ErrnoException).code === 'ENOENT' ? `Cannot read ${(e as NodeJS.ErrnoException).path ?? 'a file'}.` : (e as Error).message);

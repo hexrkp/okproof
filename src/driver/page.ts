@@ -37,6 +37,16 @@ const KEYS: Record<string, { key: string; code: string; vk: number; text?: strin
   ArrowRight: { key: 'ArrowRight', code: 'ArrowRight', vk: 39 },
 };
 
+/** Most entries kept per problem log; later ones are counted, not stored (detector cursors index into the arrays). */
+export const MAX_PROBLEM_ENTRIES = 500;
+
+/** Appends `item` unless the log is full. Returns false when it was dropped. */
+export function pushCapped(log: string[], item: string, max = MAX_PROBLEM_ENTRIES): boolean {
+  if (log.length >= max) return false;
+  log.push(item);
+  return true;
+}
+
 export class Browser {
   private readonly pages = new Set<Page>();
 
@@ -76,6 +86,10 @@ export class Browser {
 export class Page {
   private refs = new Map<string, number>();
   private readonly problemLog: Problems = { console: [], network: [] };
+  private droppedProblems = 0;
+  private addProblem(kind: keyof Problems, entry: string): void {
+    if (!pushCapped(this.problemLog[kind], entry)) this.droppedProblems++;
+  }
   private readonly requestUrls = new Map<string, string>();
   private readonly inflight = new Set<string>();
   private lastNetworkAt = Date.now();
@@ -91,16 +105,16 @@ export class Page {
     this.cdp.on('Runtime.consoleAPICalled', (p, sid) => {
       if (sid !== s || (p.type !== 'error' && p.type !== 'warning')) return;
       const text = (p.args ?? []).map((a: any) => a.value !== undefined ? String(a.value) : a.description ?? a.type).join(' ');
-      this.problemLog.console.push(`${p.type}: ${text}`);
+      this.addProblem('console', `${p.type}: ${text}`);
     });
     this.cdp.on('Runtime.exceptionThrown', (p, sid) => {
       if (sid !== s) return;
       const d = p.exceptionDetails ?? {};
-      this.problemLog.console.push(`exception: ${d.exception?.description ?? d.text ?? 'unknown'}`);
+      this.addProblem('console', `exception: ${d.exception?.description ?? d.text ?? 'unknown'}`);
     });
     this.cdp.on('Log.entryAdded', (p, sid) => {
       if (sid !== s || p.entry?.level !== 'error') return;
-      this.problemLog.console.push(`log error: ${p.entry.text}${p.entry.url ? ` (${p.entry.url})` : ''}`);
+      this.addProblem('console', `log error: ${p.entry.text}${p.entry.url ? ` (${p.entry.url})` : ''}`);
     });
     this.cdp.on('Network.requestWillBeSent', (p, sid) => {
       if (sid !== s) return;
@@ -120,11 +134,11 @@ export class Page {
     this.cdp.on('Network.loadingFailed', settled);
     this.cdp.on('Network.loadingFailed', (p, sid) => {
       if (sid !== s || p.canceled) return;
-      this.problemLog.network.push(`${this.requestUrls.get(p.requestId) ?? p.requestId} ${p.errorText}`);
+      this.addProblem('network', `${this.requestUrls.get(p.requestId) ?? p.requestId} ${p.errorText}`);
     });
     this.cdp.on('Network.responseReceived', (p, sid) => {
       if (sid !== s || !(p.response?.status >= 400)) return;
-      this.problemLog.network.push(`${p.response.status} ${p.response.url}`);
+      this.addProblem('network', `${p.response.status} ${p.response.url}`);
     });
     await Promise.all([
       this.cdp.send('Runtime.enable', {}, s),
@@ -333,6 +347,11 @@ export class Page {
 
   title(): Promise<string> {
     return this.evaluate<string>('document.title');
+  }
+
+  /** How many problem entries were ignored because a log was full. */
+  problemsDropped(): number {
+    return this.droppedProblems;
   }
 
   problems(): Problems {

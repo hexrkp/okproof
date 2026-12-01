@@ -1,31 +1,47 @@
 // Thin VS Code wiring around core.ts. All decisions are made in core.ts.
 import * as vscode from 'vscode';
-import { claimCounts, diagnose, indexCriteria, lensTitle, parseCriteria, tagAt, type Claims, type CriterionLoc, type LedgerLike } from './core.js';
+import { claimCounts, diagnose, indexCriteria, lensTitle, parseCriteria, tagAt, type Claims, type CriterionLoc } from './core.js';
 
 const MAX_BYTES = 1_000_000;
 
 type Index = Map<string, CriterionLoc & { file: string }>;
 
+/** Text of a workspace file, or undefined when it is unreadable or larger than MAX_BYTES (never read whole). */
+async function readCapped(uri: vscode.Uri): Promise<string | undefined> {
+  try {
+    if ((await vscode.workspace.fs.stat(uri)).size > MAX_BYTES) return undefined;
+    const bytes = await vscode.workspace.fs.readFile(uri);
+    return bytes.byteLength > MAX_BYTES ? undefined : Buffer.from(bytes).toString('utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+/** fsPath -> the Uri findFiles returned, so definitions and openCriterion keep the real scheme and authority. */
+const uriByFile = new Map<string, vscode.Uri>();
+
 async function loadIndex(): Promise<Index> {
   const files = await vscode.workspace.findFiles('.okproof/*.md', undefined, 200);
   const proofs: { file: string; source: string }[] = [];
+  uriByFile.clear();
   for (const uri of files) {
     if (uri.path.split('/').pop()!.startsWith('ledger-')) continue;
-    try {
-      proofs.push({ file: uri.fsPath, source: Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8') });
-    } catch {
-      /* unreadable: skip */
-    }
+    const source = await readCapped(uri);
+    if (source === undefined) continue;
+    uriByFile.set(uri.fsPath, uri);
+    proofs.push({ file: uri.fsPath, source });
   }
   return indexCriteria(proofs);
 }
 
 async function loadClaims(): Promise<Map<string, Claims>> {
   const files = await vscode.workspace.findFiles('.okproof/ledger-*.json', undefined, 200);
-  const ledgers: LedgerLike[] = [];
+  const ledgers: unknown[] = [];
   for (const uri of files) {
+    const text = await readCapped(uri);
+    if (text === undefined) continue;
     try {
-      ledgers.push(JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8')) as LedgerLike);
+      ledgers.push(JSON.parse(text) as unknown);
     } catch {
       /* a half-written ledger: skip */
     }
@@ -52,11 +68,33 @@ export function activate(context: vscode.ExtensionContext): void {
     diagnostics.set(doc.uri, problems);
   };
 
+  // One bad file must never stop the others: each step is isolated, and nothing here can reject.
   const refresh = async (): Promise<void> => {
-    index = await loadIndex();
-    claims = await loadClaims();
-    lensChanged.fire();
-    for (const doc of vscode.workspace.textDocuments) check(doc);
+    try {
+      index = await loadIndex();
+    } catch {
+      index = new Map();
+    }
+    try {
+      claims = await loadClaims();
+    } catch {
+      claims = new Map();
+    }
+    try {
+      lensChanged.fire();
+    } catch {
+      /* a listener failed: ignore */
+    }
+    for (const doc of vscode.workspace.textDocuments) {
+      try {
+        check(doc);
+      } catch {
+        /* one document failed: keep going */
+      }
+    }
+  };
+  const refreshSafe = (): void => {
+    refresh().catch(() => undefined);
   };
 
   context.subscriptions.push(
@@ -66,9 +104,9 @@ export function activate(context: vscode.ExtensionContext): void {
   );
   for (const glob of ['**/.okproof/*.md', '**/.okproof/ledger-*.json']) {
     const w = vscode.workspace.createFileSystemWatcher(glob);
-    w.onDidChange(() => void refresh());
-    w.onDidCreate(() => void refresh());
-    w.onDidDelete(() => void refresh());
+    w.onDidChange(refreshSafe);
+    w.onDidCreate(refreshSafe);
+    w.onDidDelete(refreshSafe);
     context.subscriptions.push(w);
   }
 
@@ -89,7 +127,7 @@ export function activate(context: vscode.ExtensionContext): void {
         provideDefinition(doc, pos) {
           const hit = tagAt(doc.lineAt(pos.line).text, 0, pos.character);
           const c = hit ? index.get(hit.id) : undefined;
-          return c ? new vscode.Location(vscode.Uri.file(c.file), new vscode.Position(c.line, 0)) : undefined;
+          return c ? new vscode.Location((uriByFile.get(c.file) ?? vscode.Uri.file(c.file)), new vscode.Position(c.line, 0)) : undefined;
         },
       },
     ),
@@ -102,7 +140,7 @@ export function activate(context: vscode.ExtensionContext): void {
         void vscode.window.showInformationMessage('No okproof tag with a known criterion at the cursor.');
         return;
       }
-      const doc = await vscode.workspace.openTextDocument(c.file);
+      const doc = await vscode.workspace.openTextDocument(uriByFile.get(c.file) ?? vscode.Uri.file(c.file));
       const shown = await vscode.window.showTextDocument(doc);
       const p = new vscode.Position(c.line, 0);
       shown.selection = new vscode.Selection(p, p);
@@ -110,7 +148,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
   );
 
-  void refresh();
+  refreshSafe();
 }
 
 export function deactivate(): void {}

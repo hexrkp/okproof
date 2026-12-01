@@ -103,6 +103,8 @@ async function launchChromeOnce(opts: LaunchOptions = {}): Promise<LaunchedChrom
   let exited = false;
   let killing: Promise<void> | undefined;
   child.once('exit', () => { exited = true; });
+  // A binary that cannot be spawned never emits 'exit'; treat it as gone so kill() does not wait forever.
+  child.once('error', () => { exited = true; });
 
   const cleanup = (): void => {
     for (let i = 0; i < 5; i++) {

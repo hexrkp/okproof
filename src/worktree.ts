@@ -12,6 +12,7 @@ import { basename, dirname, isAbsolute, join, normalize, relative, resolve } fro
 import { parseCTRF } from './ctrf.js';
 import { parseJUnit } from './junit.js';
 import type { TestOutcome } from './ledger.js';
+import { scrubEnv } from './scrub-env.js';
 
 /** Runs git with an argument array (never a shell). Throws with git's own message on failure. */
 export function git(args: string[], cwd: string): string {
@@ -115,7 +116,7 @@ export interface Change {
 
 /** Files that differ between two commits, with no rename detection. */
 export function changedFiles(root: string, from: string, to: string): Change[] {
-  const parts = git(['diff', '-z', '--name-status', '--no-renames', from, to], root).split('\0');
+  const parts = git(['diff', '--no-ext-diff', '--no-textconv', '-z', '--name-status', '--no-renames', from, to, '--'], root).split('\0');
   const out: Change[] = [];
   for (let i = 0; i + 1 < parts.length; i += 2) {
     const s = parts[i]!;
@@ -128,14 +129,14 @@ export function changedFiles(root: string, from: string, to: string): Change[] {
 
 /** Test files that differ from the base in the working tree (committed, staged, unstaged or untracked). */
 export function currentTestFiles(root: string, baseSha: string): string[] {
-  const changed = git(['diff', '-z', '--name-only', '--no-renames', baseSha], root).split('\0');
+  const changed = git(['diff', '--no-ext-diff', '--no-textconv', '-z', '--name-only', '--no-renames', baseSha], root).split('\0');
   const untracked = git(['ls-files', '-z', '--others', '--exclude-standard'], root).split('\0');
   return [...new Set([...changed, ...untracked].filter((p) => p !== '' && isTestFile(p)))].sort();
 }
 
 /** Tracked source files with uncommitted changes (they are not part of what HEAD proves). */
 export function uncommittedSourceFiles(root: string): string[] {
-  return git(['diff', '-z', '--name-only', 'HEAD'], root).split('\0').filter((p) => p !== '' && isSourceFile(p));
+  return git(['diff', '--no-ext-diff', '--no-textconv', '-z', '--name-only', 'HEAD', '--'], root).split('\0').filter((p) => p !== '' && isSourceFile(p));
 }
 
 // ----------------------------------------------------------------- worktrees
@@ -193,11 +194,31 @@ export async function withWorktree<T>(root: string, sha: string, fn: (tree: stri
   }
 }
 
+/**
+ * True when no existing component of `rel` under `tree` is a symbolic link. A pull request can commit a symlink (a file or
+ * a folder) that points outside the worktree; reading or writing through it would touch files outside it. A component that
+ * does not exist yet is fine: nothing below it exists either.
+ */
+export async function noSymlinkPath(tree: string, rel: string): Promise<boolean> {
+  let cur = tree;
+  for (const part of rel.split('/').flatMap((p) => p.split('\\'))) {
+    if (part === '' || part === '.') continue;
+    cur = join(cur, part);
+    try {
+      if ((await lstat(cur)).isSymbolicLink()) return false;
+    } catch {
+      return true;
+    }
+  }
+  return true;
+}
+
 /** Puts the current proof folder and test files into a worktree, so only the code differs between sides. */
 export async function overlay(root: string, tree: string, proofDirRel: string, tests: string[]): Promise<void> {
   if (proofDirRel !== '' && proofDirRel !== '.') {
     const src = join(root, proofDirRel);
     const dst = join(tree, proofDirRel);
+    if (!(await noSymlinkPath(tree, proofDirRel))) return;
     await rm(dst, { recursive: true, force: true });
     try {
       await readdir(src);
@@ -208,6 +229,7 @@ export async function overlay(root: string, tree: string, proofDirRel: string, t
     }
   }
   for (const rel of tests) {
+    if (!(await noSymlinkPath(tree, rel))) continue;
     try {
       await mkdir(dirname(join(tree, rel)), { recursive: true });
       await copyFile(join(root, rel), join(tree, rel));
@@ -257,7 +279,9 @@ export function runShell(command: string, cwd: string, side: string, timeoutMs: 
     const child = spawn(command, {
       shell: true,
       cwd,
-      env: { ...process.env, OKPROOF_SIDE: side },
+      // The test command runs code from the pull request: variables that look like secrets are not passed to it, unless
+      // the operator opted out (--inherit-env sets OKPROOF_INHERIT_ENV=1 for the project's tests that need them).
+      env: { ...(process.env.OKPROOF_INHERIT_ENV === '1' ? process.env : scrubEnv(process.env)), OKPROOF_SIDE: side },
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       windowsHide: true,

@@ -16,6 +16,30 @@ function packageVersion(): string {
 /** Longest input line accepted (characters). A longer one is dropped with an error instead of being buffered. */
 export const MAX_LINE_CHARS = 1024 * 1024;
 
+/** Most requests waiting to run at once. Past this a request is answered "server busy" instead of being queued. */
+export const MAX_PENDING = 64;
+
+/** Runs tasks one at a time, at most `max` waiting or running; `submit` returns false (and runs nothing) when full. */
+export function createQueue(max: number, log: (message: string) => void): { submit(task: () => Promise<void>): boolean; idle(): Promise<void>; depth(): number } {
+  let chain: Promise<void> = Promise.resolve();
+  let pending = 0;
+  return {
+    submit(task) {
+      if (pending >= max) return false;
+      pending++;
+      chain = chain
+        .then(task)
+        .catch((e) => log(`unhandled: ${(e as Error).message}`))
+        .then(() => {
+          pending--;
+        });
+      return true;
+    },
+    idle: () => chain,
+    depth: () => pending,
+  };
+}
+
 export interface McpServerOptions {
   cwd?: string;
   log?: (message: string) => void;
@@ -34,9 +58,13 @@ export function startMcpServer(input: Readable, output: Writable, options: McpSe
     write: (line) => new Promise<void>((resolve) => output.write(line + '\n', () => resolve())),
   });
   // Lines are split here, not by readline, so one endless line cannot grow a buffer without limit.
-  let chain: Promise<void> = Promise.resolve();
+  const queue = createQueue(MAX_PENDING, log);
   const then = (f: () => Promise<void>): void => {
-    chain = chain.then(f).catch((e) => log(`unhandled: ${(e as Error).message}`));
+    queue.submit(f);
+  };
+  let busy: Promise<void> = Promise.resolve();
+  const handle = (line: string): void => {
+    if (!queue.submit(() => protocol.handleLine(line))) busy = busy.then(() => protocol.rejectBusy(line)).catch((e) => log(`unhandled: ${(e as Error).message}`));
   };
   const tooLong = (): void => then(() => protocol.rejectLine(`Input line is longer than ${MAX_LINE_CHARS} characters and was dropped.`));
   let buf = '';
@@ -62,7 +90,7 @@ export function startMcpServer(input: Readable, output: Writable, options: McpSe
         const line = buf + chunk.slice(start, nl);
         buf = '';
         if (line.length > MAX_LINE_CHARS) tooLong();
-        else then(() => protocol.handleLine(line));
+        else handle(line);
       }
       start = nl + 1;
     }
@@ -71,9 +99,9 @@ export function startMcpServer(input: Readable, output: Writable, options: McpSe
     input.on('end', () => {
       if (!dropping && buf !== '') {
         const line = buf;
-        then(() => protocol.handleLine(line));
+        handle(line);
       }
-      void chain.then(resolve);
+      void Promise.all([queue.idle(), busy]).then(() => resolve());
     });
   });
 }

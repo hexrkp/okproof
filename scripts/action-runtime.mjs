@@ -103,10 +103,26 @@ export function installFromSource({ actionPath, exec = run, log = console.log })
   log('Built okproof from source (runtime: source).');
 }
 
+/**
+ * `runtime: source` runs `npm run build` on the action folder, which is the pull request's own code when a workflow uses
+ * `uses: ./` on a pull request. Those events run with a write token or secrets (`pull_request_target`, `workflow_run`), so
+ * building and running that code there hands them to the pull request's author. Refuse it; OKPROOF_ALLOW_SOURCE_RUNTIME=1
+ * is the explicit opt-out for a repository that has checked the ref out from a trusted branch.
+ */
+export function assertSourceRuntimeAllowed(env = process.env) {
+  const event = (env.GITHUB_EVENT_NAME || '').trim();
+  if ((event === 'pull_request_target' || event === 'workflow_run') && env.OKPROOF_ALLOW_SOURCE_RUNTIME !== '1') {
+    throw new Error(`runtime: source is not allowed on a ${event} event: it would build and run the checked-out code with that event's write token and secrets. Use the default published runtime, or set OKPROOF_ALLOW_SOURCE_RUNTIME=1 if the action folder comes from a branch you trust.`);
+  }
+}
+
 export function main(env = process.env) {
   const runtime = (env.RUNTIME || 'published').trim();
   const actionPath = resolve(env.GITHUB_ACTION_PATH || fileURLToPath(new URL('..', import.meta.url)));
-  if (runtime === 'source') return installFromSource({ actionPath });
+  if (runtime === 'source') {
+    assertSourceRuntimeAllowed(env);
+    return installFromSource({ actionPath });
+  }
   if (runtime !== 'published') throw new Error(`runtime must be "published" or "source", got "${runtime}".`);
   const version = exactVersion(readFileSync(join(actionPath, 'package.json'), 'utf8'));
   const base = env.RUNNER_TEMP || tmpdir();

@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import type { ProofFile } from '../proof.js';
 import type { Ledger } from '../ledger.js';
 import { REFUTE_SEVERITY } from './detectors.js';
+import { oneLine } from './safety.js';
 import type { VerifyFile } from './types.js';
 
 /** Hash of a proof file's criteria (id and text), so verifier results can be tied to them. */
@@ -28,14 +29,19 @@ export async function readVerifyFile(dir: string, issue: string): Promise<Verify
   }
 }
 
+const MAX_TITLE = 300;
+
 export function applyVerifyFile(ledger: Ledger, file: VerifyFile): Ledger {
   for (const result of file.results) {
     if (result.verdict !== 'refuted') continue;
     const entry = ledger.entries.find((e) => e.id === result.criterionId);
     if (!entry) continue;
     const finding = result.findings.find((f) => f.confirmed && f.severity >= REFUTE_SEVERITY);
-    const title = (finding?.title ?? 'confirmed bug').replace(/\|/g, '/').replace(/\s+/g, ' ');
-    const repro = result.repro ?? `.okproof/repro/${result.criterionId}.json`;
+    // Finding titles come from the page under test (console messages, element names) or from the model: keep them to one
+    // short line here. Markdown, mentions and links are neutralised once, where the ledger is rendered (renderLedgerMarkdown
+    // and the HTML report), so the text is not escaped twice.
+    const title = oneLine(finding?.title ?? 'confirmed bug', MAX_TITLE);
+    const repro = oneLine(result.repro ?? `.okproof/repro/${result.criterionId}.json`, MAX_TITLE);
     entry.verdict = 'failed';
     entry.level = 0; // a confirmed refutation contradicts the criterion
     entry.tests.push({ title: `verifier [okproof:${entry.id}]`, status: 'failed', evidence: `refuted by verifier: ${title} (repro: ${repro})` });

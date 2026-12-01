@@ -1,7 +1,7 @@
 import { cleanEnv } from './helpers/clean-env.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -242,4 +242,90 @@ test('a different command that merely mentions the script path is not taken for 
   const commands = merged.hooks.Stop.flatMap((g: { hooks: { command: string }[] }) => g.hooks.map((h) => h.command));
   assert.equal(commands.length, 2, 'the foreign entry stays and okproof adds its own');
   assert.ok(commands.some((c: string) => c.startsWith('node "$CLAUDE_PROJECT_DIR/')));
+});
+
+// ---- hardening: path tricks, NotebookEdit, custom proof folders, foreign hook files.
+
+test('protect script blocks path tricks: case, trailing dots and spaces, .., stream suffixes', async () => {
+  const { cwd, protect } = await installed();
+  for (const file of ['.okproof/1.md', '.OKPROOF/1.md', '.okproof./1.md', '.okproof /1.md', 'sub/../.okproof/1.md', '.okproof/1.md::$DATA', '.okproof::$INDEX_ALLOCATION/1.md', '.okproof/sub/../1.md.']) {
+    const r = runScript(protect, cwd, edit('Edit', file));
+    assert.equal(r.status, 2, `${file}: ${r.stderr}`);
+  }
+});
+
+test('protect script covers NotebookEdit (notebook_path) and the path field', async () => {
+  const { cwd, protect } = await installed();
+  const nb = JSON.stringify({ tool_name: 'NotebookEdit', tool_input: { notebook_path: join(cwd, '.okproof', 'a.ipynb'), new_source: 'x' } });
+  assert.equal(runScript(protect, cwd, nb).status, 2);
+  const viaPath = JSON.stringify({ tool_name: 'Write', tool_input: { path: '.okproof/1.md' } });
+  assert.equal(runScript(protect, cwd, viaPath).status, 2);
+  const other = JSON.stringify({ tool_name: 'NotebookEdit', tool_input: { notebook_path: join(cwd, 'notes', 'a.ipynb') } });
+  assert.equal(runScript(protect, cwd, other).status, 0);
+});
+
+test('protect script honours OKPROOF_PROOF_DIRS and still allows unrelated paths', async () => {
+  const { cwd, protect } = await installed();
+  const env = { OKPROOF_PROOF_DIRS: 'proofs, docs/criteria' };
+  for (const file of ['proofs/1.md', 'PROOFS/sub/2.md', 'docs/criteria/3.md', join(cwd, 'proofs', '4.md')]) {
+    assert.equal(runScript(protect, cwd, edit('Edit', file), env).status, 2, file);
+  }
+  for (const file of ['proofs-notes/1.md', 'docs/other.md', 'src/proofs/1.md', 'proofs']) {
+    assert.equal(runScript(protect, cwd, edit('Edit', file), env).status, 0, file);
+  }
+  // Without the variable the folder is not special; entries that escape the root are ignored.
+  assert.equal(runScript(protect, cwd, edit('Edit', 'proofs/1.md')).status, 0);
+  assert.equal(runScript(protect, cwd, edit('Edit', '../x/1.md'), { OKPROOF_PROOF_DIRS: '../x,/abs' }).status, 0);
+});
+
+test('protect script catches a symbolic link into .okproof (skipped where links cannot be created)', async (t) => {
+  const { cwd, protect } = await installed();
+  try {
+    await symlink(join(cwd, '.okproof'), join(cwd, 'innocent'), 'junction');
+  } catch (e) {
+    t.skip(`cannot create a link here: ${(e as Error).message}`);
+    return;
+  }
+  assert.equal(runScript(protect, cwd, edit('Edit', 'innocent/1.md')).status, 2);
+});
+
+test('an existing hook script with other content is kept, not reused: no settings entry, reported', async () => {
+  const cwd = await tmp();
+  await mkdir(join(cwd, '.claude', 'hooks'), { recursive: true });
+  const mine = '// my own script\nprocess.exit(0);\n';
+  await writeFile(join(cwd, HOOK_PROTECT_SCRIPT), mine);
+  const r = await runInit({ cwd, hooks: true });
+  assert.equal(await read(cwd, HOOK_PROTECT_SCRIPT), mine, 'kept');
+  assert.ok(r.skipped.some((x) => x.startsWith(HOOK_PROTECT_SCRIPT) && x.includes('different content')));
+  assert.ok(r.lines.some((l) => l.includes('WARNING') && l.includes(HOOK_PROTECT_SCRIPT)));
+  const s = await readJson(cwd, HOOK_SETTINGS);
+  assert.equal(s.hooks.PreToolUse, undefined, 'no entry runs the unknown script');
+  assert.equal(s.hooks.Stop.length, 1, 'the other hook is still installed');
+  assert.ok(r.created.includes(HOOK_STOP_SCRIPT));
+});
+
+test('a hook script from an older okproof release (other version pin) is still recognised as okproof\'s', async () => {
+  const cwd = await tmp();
+  await runInit({ cwd, hooks: true });
+  const stop = join(cwd, HOOK_STOP_SCRIPT);
+  await writeFile(stop, (await readFile(stop, 'utf8')).replace(`okproof@${packageVersion()}`, 'okproof@0.0.1'));
+  const r = await runInit({ cwd, hooks: true, yes: true });
+  assert.ok(!r.skipped.some((x) => x.includes('different content')));
+  assert.ok(r.skipped.some((x) => x.includes('already present')));
+});
+
+test('init prints the CODEOWNERS tip naming quarantine.json', async () => {
+  const cwd = await tmp();
+  const r = await runInit({ cwd, hooks: true });
+  assert.ok(r.lines.some((l) => l.includes('CODEOWNERS') && l.includes('quarantine.json')));
+});
+
+test('stop script runs the gate from a neutral folder: a project .npmrc or local install is not consulted', async () => {
+  const cwd = await proofProject(true);
+  const stop = await readFile(join(cwd, HOOK_STOP_SCRIPT), 'utf8');
+  assert.match(stop, /mkdtempSync/);
+  assert.match(stop, /cwd: winRisky \? root : neutral/);
+  // The local-CLI path still gets the proof folder as an absolute argument and blocks as before.
+  const r = runScript(join(cwd, HOOK_STOP_SCRIPT), cwd, JSON.stringify({ hook_event_name: 'Stop' }), { OKPROOF_CLI: cli });
+  assert.equal(r.status, 2, r.stderr);
 });

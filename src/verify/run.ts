@@ -13,6 +13,8 @@ import { findingKey, REFUTE_SEVERITY } from './detectors.js';
 import { criteriaHash } from './ledger.js';
 import type { ModelClient } from './model.js';
 import { replay, type ReplayResult } from './replay.js';
+import { deadlineExceeded, sameIdentityWarning, sanitizeBaseUrl, validateBaseUrl } from './safety.js';
+import { parseRepro } from './schema.js';
 import { matchProbes } from './probes.js';
 import { attachVariants, narrowFix, runVariants, variantSummary } from './variants.js';
 import { replayWithActors, hasActors } from './sequences.js';
@@ -44,6 +46,12 @@ export interface VerifyOptions extends AuthOptions {
   sequences?: boolean;
   /** Set by verify() so every criterion shares one validated auth setup. */
   prepared?: PreparedAuth;
+  /** A separate identity for the second actor of the two-actors check (default: the same as the first). */
+  authB?: AuthOptions;
+  /** Stop starting new criteria after this many seconds in all (0 or absent: no limit). Criteria not started are inconclusive. */
+  timeoutSeconds?: number;
+  /** Clock for the overall timeout, in milliseconds (tests inject one). */
+  now?: () => number;
   /** Progress lines. */
   log?: (line: string) => void;
 }
@@ -179,7 +187,7 @@ export async function verifyOne(criterion: Criterion, o: VerifyOptions & { dir: 
       const file: ReproFile = {
         version: 1,
         criterionId: criterion.id,
-        baseUrl: o.baseUrl,
+        baseUrl: sanitizeBaseUrl(o.baseUrl).stored,
         ...(o.checkLinks ? { checkLinks: true } : {}),
         actions: agent.actions,
         violations: agent.violations.filter((v) => confirmedTitles.has(v.title)).map(({ title, expected, actual, assertIndex }) => ({ title, expected, actual, assertIndex })),
@@ -213,20 +221,43 @@ export async function verifyOne(criterion: Criterion, o: VerifyOptions & { dir: 
   };
 }
 
+/** The result for a criterion that was never started because the overall --timeout had passed. */
+export function timedOutResult(c: Criterion, seconds: number): VerifyResult {
+  return {
+    criterionId: c.id,
+    criterion: c.text,
+    verdict: 'inconclusive',
+    outcome: 'timeout',
+    summary: `Not tried: the overall --timeout of ${seconds} seconds had passed before this criterion started, so its verdict is inconclusive.`,
+    error: `overall timeout of ${seconds}s reached before this criterion started`,
+    findings: [],
+    actions: [],
+    screenshots: [],
+    steps: 0,
+    usage: { input: 0, output: 0 },
+  };
+}
+
 export async function verify(o: VerifyOptions): Promise<VerifyRun[]> {
   const dir = o.dir ?? '.okproof';
   const runs: VerifyRun[] = [];
   const prepared = await prepareAuth(o);
+  const clock = o.now ?? Date.now;
+  const started = clock();
   for (const f of await proofFiles(dir, o.issue)) {
     const proof = parseProof(await readFile(join(dir, f), 'utf8'));
     const results = await mapLimit(proof.criteria, o.concurrency ?? 1, async (c) => {
+      if (deadlineExceeded(started, clock(), o.timeoutSeconds)) {
+        o.log?.(`  ${c.id}: not started (overall timeout of ${o.timeoutSeconds}s reached)`);
+        return timedOutResult(c, o.timeoutSeconds!);
+      }
       o.log?.(`verifying ${c.id} ${c.text}`);
       const r = await verifyOne(c, { ...o, dir, prepared });
       o.log?.(`  ${c.id}: ${r.verdict}${r.findings.length ? ` (${r.findings.filter((x) => x.confirmed).length} confirmed, ${r.findings.filter((x) => !x.confirmed).length} unconfirmed)` : ''}`);
       return r;
     });
     const file = join(dir, `verify-${proof.issue}.json`);
-    const body: VerifyFile = { issue: proof.issue, title: proof.title, baseUrl: o.baseUrl, criteriaHash: criteriaHash(proof), results };
+    const body: VerifyFile = { issue: proof.issue, title: proof.title, baseUrl: sanitizeBaseUrl(o.baseUrl).stored, criteriaHash: criteriaHash(proof), results };
     await writeFile(file, JSON.stringify(body, null, 2));
     runs.push({ issue: proof.issue, file: slash(file), results });
   }
@@ -249,9 +280,11 @@ export interface ReplayOnlyResult {
 }
 
 /** Re-runs saved repro scripts with no model. Free, so it is safe in CI. */
-export async function replayOnly(o: { dir?: string; issue?: string; baseUrl?: string; chrome?: string; waitUntil?: WaitUntil; confirm?: Confirm; variants?: boolean } & AuthOptions): Promise<ReplayOnlyResult[]> {
+export async function replayOnly(o: { dir?: string; issue?: string; baseUrl?: string; chrome?: string; waitUntil?: WaitUntil; confirm?: Confirm; variants?: boolean; authB?: AuthOptions; warn?: (line: string) => void } & AuthOptions): Promise<ReplayOnlyResult[]> {
   const dir = o.dir ?? '.okproof';
   const auth = await prepareAuth(o);
+  const authB = o.authB ? await prepareAuth(o.authB) : undefined;
+  let warnedIdentity = false;
   let names: string[];
   try {
     names = (await readdir(join(dir, 'repro'))).filter((n) => n.endsWith('.json') && (!o.issue || n.startsWith(`${o.issue}.`)));
@@ -264,12 +297,15 @@ export async function replayOnly(o: { dir?: string; issue?: string; baseUrl?: st
   const hashes = new Map<string, string>();
   for (const name of names) {
     const text = await readFile(join(dir, 'repro', name), 'utf8');
-    const repro = JSON.parse(text) as ReproFile;
+    const repro = parseRepro(text, `repro/${name}`);
     repros.set(name, repro);
     hashes.set(name, createHash('sha256').update(text).digest('hex'));
+    // The base URL must be http(s); one that comes from the repro file (not --url) may not be a loopback or private host.
+    if (o.baseUrl !== undefined) validateBaseUrl(o.baseUrl, { label: '--url' });
+    else validateBaseUrl(String(repro.baseUrl), { fromRepro: true, label: `repro/${name}: baseUrl` });
     if (auth.active) {
       if (o.baseUrl === undefined) {
-        throw new Error('--replay-only with --header, --storage-state, --cookie or --login needs --url <baseUrl>: without it the host comes from the repro file, and your credentials would be sent there.');
+        throw new Error('--replay-only with --header, --storage-state or --login needs --url <baseUrl>: without it the host comes from the repro file, and your credentials would be sent there.');
       }
       let want: string;
       let have: string;
@@ -290,13 +326,18 @@ export async function replayOnly(o: { dir?: string; issue?: string; baseUrl?: st
     const baseUrl = o.baseUrl ?? repro.baseUrl;
     const actors = hasActors(repro.actions);
     const lines: string[] = [];
+    if (actors && !warnedIdentity) {
+      const w = sameIdentityWarning(o, o.authB);
+      if (w) (o.warn ?? ((l: string) => console.error(l)))(w);
+      warnedIdentity = true;
+    }
     let hits = 0;
     let result!: ReplayResult;
     let refusedAny = false;
     for (let round = 0; round < confirm.of; round++) {
       // A repro with actor tags (two-actors) needs one browser context per actor.
       result = actors
-        ? await replayWithActors(repro.actions, { baseUrl, chrome: o.chrome, waitUntil: o.waitUntil, auth })
+        ? await replayWithActors(repro.actions, { baseUrl, chrome: o.chrome, waitUntil: o.waitUntil, auth, authB })
         : (await freshReplay(repro.actions, { baseUrl, chrome: o.chrome, waitUntil: o.waitUntil, checkLinks: repro.checkLinks, auth })).result;
       refusedAny ||= result.refusedOrigin === true;
       const replayed = new Set(result.findings.map(findingKey));

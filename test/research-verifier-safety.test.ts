@@ -18,10 +18,10 @@ import { skip, startApp } from './verify-fixture.js';
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 
 test('isDestructiveName: delete, remove, destroy, drop, pay, purchase, transfer, cancel subscription', () => {
-  for (const n of ['Delete', 'Delete account', 'remove item', 'Destroy', 'Drop table', 'Pay now', 'Purchase', 'Transfer funds', 'Cancel subscription', 'cancel your plan', 'DELETE-ALL', 'Remove']) {
+  for (const n of ['Delete', 'Delete account', 'remove item', 'Destroy', 'Drop table', 'Pay now', 'Purchase', 'Transfer funds', 'Cancel subscription', 'cancel your plan', 'DELETE-ALL', 'Remove', 'Submit', 'Confirm', 'OK', 'Place order']) {
     assert.equal(isDestructiveName(n), true, n);
   }
-  for (const n of ['Save', 'Cancel', 'Cancel editing', 'Payment history', 'Delivery', 'Dropdown menu', 'Transferable', 'Undelete', 'Submit', '']) {
+  for (const n of ['Save', 'Cancel', 'Cancel editing', 'Payment history', 'Delivery', 'Dropdown menu', 'Transferable', 'Undelete', 'Submission history', '']) {
     assert.equal(isDestructiveName(n), false, n);
   }
 });
@@ -79,7 +79,7 @@ test('N-of-M: a bug that shows up once in three replays is not confirmed by 2of3
     // /flaky says "loading" on the first request only, so only the first replay sees the "bug".
     const repro: ReproFile = { version: 1, criterionId: '1.1', baseUrl: app.url, actions: [{ type: 'goto', url: '/flaky' }, { type: 'assertText', text: 'ready', present: true }], violations: [{ title: 'not ready', expected: 'ready', actual: 'loading', assertIndex: 1 }], detectors: [] };
     await writeFile(join(dir, 'repro', '1.1.json'), JSON.stringify(repro));
-    const r = await replayOnly({ dir, confirm: { need: 2, of: 3 } });
+    const r = await replayOnly({ dir, baseUrl: app.url, confirm: { need: 2, of: 3 } });
     assert.equal(r[0]!.reproduced, false);
     assert.ok(r[0]!.lines.some((l) => /reproduced in 1 of 3 replays \(needs 2\)/.test(l)), r[0]!.lines.join('|'));
   } finally {

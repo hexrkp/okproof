@@ -11,7 +11,7 @@ import { applyMutant, langOf, mutantsFor, addedLineNumbers, selectMutants, type 
 import { proofsIn, restoreFile, revertFile } from './revert.js';
 import type { SideState } from './techniques.js';
 import type { TestOutcome } from './ledger.js';
-import { changedFiles, currentTestFiles, git, isSourceFile, lastLines, overlay, realOrResolved, repoRoot, resolveRevisions, resultsRelative, runTests, withWorktree, type Change } from './worktree.js';
+import { changedFiles, currentTestFiles, git, isSourceFile, lastLines, noSymlinkPath, overlay, realOrResolved, repoRoot, resolveRevisions, resultsRelative, runTests, withWorktree, type Change } from './worktree.js';
 
 export interface MutateOptions {
   test: string;
@@ -100,7 +100,7 @@ export async function runMutate(opts: MutateOptions): Promise<MutateResult> {
   // Candidate mutants from the added or changed lines of each file at HEAD.
   const found: Mutant[] = [];
   for (const c of supported) {
-    const diff = git(['--literal-pathspecs', 'diff', '-U0', '--no-renames', rev.baseSha, rev.headSha, '--', c.path], root);
+    const diff = git(['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '-U0', '--no-renames', rev.baseSha, rev.headSha, '--', c.path], root);
     const text = git(['show', `${rev.headSha}:${c.path}`], root);
     found.push(...mutantsFor(c.path, text, addedLineNumbers(diff), langOf(c.path)!));
   }
@@ -150,6 +150,11 @@ export async function runMutate(opts: MutateOptions): Promise<MutateResult> {
 
     for (const m of chosen) {
       const path = join(tree, m.file);
+      // a symlink committed in the pull request would make the read and the write below land outside the worktree
+      if (!(await noSymlinkPath(tree, m.file))) {
+        say(`  skipped ${m.file}: it is, or sits under, a symbolic link`);
+        continue;
+      }
       const original = await readFile(path, 'utf8');
       let r;
       try {

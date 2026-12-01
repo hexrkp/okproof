@@ -2,7 +2,8 @@
 // never ask a model anything, so what they report is reproducible.
 
 import type { Page, Problems } from '../driver/index.js';
-import { parseSnapshotRefs } from './actions.js';
+import { isReadOnlyDefault, parseSnapshotRefs } from './actions.js';
+import { isSameOriginUrl, isStateChangingPath } from './safety.js';
 
 export type FindingKind =
   | 'console-error'
@@ -96,11 +97,48 @@ export function overflowFinding(
   };
 }
 
-export type FetchLike = (url: string, init: { method: string; signal: AbortSignal }) => Promise<{ status: number }>;
+export interface FetchResponseLike {
+  status: number;
+  headers?: { get(name: string): string | null };
+}
+
+export type FetchLike = (url: string, init: { method: string; signal: AbortSignal; redirect?: 'manual' | 'follow' }) => Promise<FetchResponseLike>;
 
 export interface BrokenLinkOptions {
   cap?: number;
   fetch?: FetchLike;
+  /** Read-only mode: HEAD only (never GET) and skip links whose path looks state-changing. Default: the read-only default. */
+  readOnly?: boolean;
+}
+
+const MAX_REDIRECT_HOPS = 3;
+
+/** Status of `link`, or undefined when it was skipped (a redirect left the origin or went on too long). Redirects are never followed blindly. */
+async function linkStatus(doFetch: FetchLike, link: string, origin: string, readOnly: boolean): Promise<number | undefined> {
+  let current = link;
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+    let res = await doFetch(current, { method: 'HEAD', signal: AbortSignal.timeout(5000), redirect: 'manual' });
+    if (!readOnly && (res.status === 405 || res.status === 501)) {
+      res = await doFetch(current, { method: 'GET', signal: AbortSignal.timeout(5000), redirect: 'manual' });
+    }
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers?.get('location');
+      if (!location) return res.status;
+      let next: string;
+      try {
+        next = new URL(location, current).href;
+      } catch {
+        return undefined;
+      }
+      if (!isSameOriginUrl(next, origin)) return undefined;
+      if (readOnly && isStateChangingPath(new URL(next).pathname)) return undefined;
+      current = next;
+      continue;
+    }
+    if (readOnly && (res.status === 405 || res.status === 501)) return undefined; // HEAD unsupported and GET is not allowed here
+    return res.status;
+  }
+  return undefined;
 }
 
 /** Checks up to `cap` same-origin links. Sends no cookies, so authenticated links may report 401/403. */
@@ -111,18 +149,22 @@ export async function brokenLinkFindings(
   opts: BrokenLinkOptions = {},
 ): Promise<Finding[]> {
   const doFetch: FetchLike = opts.fetch ?? ((url, init) => fetch(url, init));
+  const readOnly = opts.readOnly ?? isReadOnlyDefault();
   const unique = [...new Set(links.map((l) => l.split('#')[0]!))]
-    .filter((l) => l && l.startsWith(origin) && l !== ctx.url.split('#')[0])
+    .filter((l) => {
+      if (!l || l === ctx.url.split('#')[0] || !isSameOriginUrl(l, origin)) return false;
+      return !(readOnly && isStateChangingPath(new URL(l).pathname));
+    })
     .slice(0, opts.cap ?? 20);
   const out: Finding[] = [];
   for (const link of unique) {
-    let status = 0;
+    let status: number | undefined;
     try {
-      status = (await doFetch(link, { method: 'HEAD', signal: AbortSignal.timeout(5000) })).status;
-      if (status === 405 || status === 501) status = (await doFetch(link, { method: 'GET', signal: AbortSignal.timeout(5000) })).status;
+      status = await linkStatus(doFetch, link, origin, readOnly);
     } catch {
       status = 0;
     }
+    if (status === undefined) continue;
     if (status >= 400 || status === 0) {
       out.push({
         kind: 'broken-link',
@@ -141,6 +183,8 @@ export interface DetectorOptions {
   /** Opt in to link checking (extra HTTP requests). Default false. */
   checkLinks?: boolean;
   fetch?: FetchLike;
+  /** Read-only link checks (HEAD only). Default: the read-only default. */
+  readOnly?: boolean;
 }
 
 /** Stateful runner: remembers how much of the problem log it has seen and dedupes by kind+title. */
@@ -174,7 +218,7 @@ export class Detectors {
       const links = await this.page
         .evaluate<string[]>("Array.from(document.querySelectorAll('a[href]')).map(function(a){return a.href})")
         .catch(() => [] as string[]);
-      found.push(...(await brokenLinkFindings(links, new URL(this.opts.baseUrl).origin, ctx, { fetch: this.opts.fetch })));
+      found.push(...(await brokenLinkFindings(links, new URL(this.opts.baseUrl).origin, ctx, { fetch: this.opts.fetch, readOnly: this.opts.readOnly })));
     }
 
     return found.filter((f) => {

@@ -5,8 +5,11 @@
 // interpolated value goes through esc(). With several ledgers (for example the artifacts of
 // earlier runs, given oldest first) the report shows a history per issue; with one it shows
 // that run.
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
+import { readFileCapped } from './proof.js';
+import { safeWriteFile } from './safe-write.js';
 import { join } from 'node:path';
+import { MAX_RESULTS_BYTES } from './junit.js';
 import type { Ledger, LedgerEntry } from './ledger.js';
 
 export interface ReportRun {
@@ -42,7 +45,7 @@ export function countEntries(entries: LedgerEntry[]): Counts {
   return { total: entries.length, flaky, verdicts };
 }
 
-const CSS = `
+export const CSS = `
 :root{color-scheme:light dark;--bg:#fff;--fg:#1c1f23;--mute:#5b636d;--line:#d6dae0;--ok:#116329;--bad:#b3261e;--warn:#8a5a00}
 @media (prefers-color-scheme:dark){:root{--bg:#14171a;--fg:#e6e8eb;--mute:#9aa3ad;--line:#2d333b;--ok:#56d364;--bad:#ff7b72;--warn:#e3b341}}
 body{margin:0 auto;max-width:64rem;padding:1.5rem 1rem;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
@@ -114,8 +117,10 @@ export async function readRuns(inputs: string[]): Promise<ReportRun[]> {
   const runs: ReportRun[] = [];
   for (const f of files) {
     let doc: unknown;
+    const read = await readFileCapped(f, MAX_RESULTS_BYTES);
+    if ('skipped' in read) throw new Error(`${f} ${read.skipped}; refusing to read it.`);
     try {
-      doc = JSON.parse(await readFile(f, 'utf8'));
+      doc = JSON.parse(read.text);
     } catch (e) {
       throw new Error(`${f} is not valid JSON: ${(e as Error).message}`);
     }
@@ -147,7 +152,14 @@ export async function runReportCommand(argv: string[]): Promise<number> {
     console.error('No ledger files found.');
     return 2;
   }
-  await writeFile(out, buildReportHtml(runs));
+  try {
+    await safeWriteFile(out, buildReportHtml(runs));
+  } catch (e) {
+    const message = (e as Error).message;
+    if (!message.startsWith('Refusing to write')) throw e;
+    console.error(message);
+    return 2;
+  }
   console.log(`Wrote ${out} (${runs.length} ledger${runs.length === 1 ? '' : 's'}).`);
   return 0;
 }

@@ -1,0 +1,1 @@
+Criterion text, test titles and evidence in the ledger comment are flattened to one line and escaped (HTML, mentions, backticks, link and image brackets), with or without an evidence link, and the linked-proof Action step encodes file names in workflow command messages so a pull request cannot inject commands.

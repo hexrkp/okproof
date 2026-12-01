@@ -1,0 +1,1 @@
+Parser inputs are now bounded: JUnit entity decoding probes at most 10 characters per ampersand, closing-keyword detection in pull request bodies scans at most 64 KiB with a linear scanner and a single-pass HTML comment strip, proof folders skip symlinks and files over 2 MB, and `okproof report` refuses a symlinked output and ledger files over 50 MB.

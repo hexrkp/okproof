@@ -296,7 +296,8 @@ A committed ledger is only a claim, so in CI gate from the job's own results:
 `npx okproof gate --results junit.xml --require-issues 142,143` rebuilds the
 ledgers in memory and ignores committed ones (the Action does this when its
 `results` input is set). Do not commit `.okproof/ledger-*`. See
-[docs/trust.md](docs/trust.md).
+[docs/trust.md](docs/trust.md). What one source-only security pass found, fixed and left alone is in
+[docs/security-audit-notes.md](docs/security-audit-notes.md).
 
 ### Protect `.okproof/` with CODEOWNERS
 
@@ -664,6 +665,11 @@ something to read. None of them runs your tests.
   changed in it, its result and evidence level, the tests that claim it (file and line, and whether that test
   file changed in this pull request) and any weak or quarantined tests. `--json` is available.
 
+- **`okproof matrix --results <junit.xml|ctrf.json> [--dir d]...`** answers a repository-wide question: which criteria, across every issue
+  and every proof folder, have no linked passing test right now? It prints a summary line, then each issue with its unmet
+  criteria first and the met ones after. Exit 1 when any criterion is not met, so a criterion nobody tests cannot slip by;
+  `--report-only` always exits 0 (for dashboards), `--json` prints one document, `--html <file>` writes a static page.
+
 In the Action this is on by default: `criteria-guard` fails the gate on a weakening change, and a reviewer
 approves one by adding the **`okproof-criteria-change`** label to the pull request. The label is read from the
 event, so the workflow must also run when labels change: `on: pull_request: types: [opened, synchronize, reopened, labeled, unlabeled]`
@@ -685,6 +691,8 @@ not known to be open. `--skip-tamper-check` and `--skip-criteria-check` turn eit
 An issue that keeps its cases in a table (ID, case, expected) works too:
 `okproof sync --issue 142 --table "Test cases" --id-col ID --text-col Expected` makes each row a criterion whose stable
 id is the case id, so a test tagged `[okproof:142.s1]` keeps pointing at case S1 whatever happens to the row order.
+
+A spec file works the same way: `okproof sync --issue 142 --from ears --body-file requirements.md` (formats `ears`, `openspec`, `speckit`, `spec`) turns its acceptance criteria, scenarios or requirements into criteria with ids taken from the spec's structure, and `--check` fails when the spec changes. See [docs/spec-adapters.md](docs/spec-adapters.md) for each format and what it does not read.
 
 ## Keep criteria in sync with the issue
 
@@ -927,20 +935,34 @@ reproduces, so a fixed bug becomes a free regression check in CI. A replay never
 leaves the app origin: a `goto` to another host is refused (exit 1, `REFUSED`), and
 `--header`, `--storage-state` and `--login` credentials are sent to the app origin only.
 With any of them, `--replay-only` needs `--url` and refuses a repro recorded against
-another origin. `--json [file]` writes the results for `okproof gate --replays`.
+another origin. Without `--url`, the base URL comes from the repro file: it must be `http` or `https`,
+and a loopback, link-local or private host recorded in a repro is refused unless you pass `--url`
+yourself (a repro committed to a repository is data from whoever committed it). `--url` must be
+`http` or `https` for every `verify` run. The base URL stored in `repro/*.json` and `verify-*.json`
+keeps only the origin and path (no query string, fragment or credentials; a `--url` that has any prints
+a warning). `--json [file]` writes the results for `okproof gate --replays`.
 
 **Cost and safety flags for `verify`.**
 
 - `--dry-run` prints the planned criteria, which probes would go first, and a rough
   token ceiling. It starts no browser and no model and needs no key.
 - `--read-only` refuses clicks on controls named like delete, remove, destroy, drop,
-  pay, purchase, transfer or cancel subscription. It is on by default when `CI=true`;
-  `--allow-destructive` turns it off (use a disposable environment). The check reads
+  pay, purchase, transfer, cancel subscription, confirm, yes, ok, checkout, submit or place order,
+  and refuses pressing Enter inside a form or typing text that contains a newline. It is on by default
+  when `CI=true`; `--allow-destructive` turns it off (use a disposable environment). The check reads
   the control's name, so it is a guard rail, not a sandbox.
+- `--allow-external-navigation` lets the run keep acting after a click, redirect or history step has taken the
+  page off the app origin. By default the next action is refused and the run reports `REFUSED`. The request that
+  caused the navigation is still sent; see [docs/trust.md](docs/trust.md).
+- `--max-steps n` must be an integer from 1 to 200 and `--budget-tokens n` a non-negative integer; both are
+  checked before anything starts, also with `--dry-run`. The token budget is checked before each model call
+  (the previous call's cost is counted) as well as after.
 - `--confirm 2of3` replays each finding three times and counts it only when two
   replays show it (default `1of1`). Also applies to `--replay-only`.
 - `--concurrency n` tries up to n criteria at once with `--no-probes` (default 1).
-- `--check-links` turns on the broken-link detector (same origin, at most 20 links).
+- `--check-links` turns on the broken-link detector (same origin by parsed URL, at most 20 links; redirects to
+  another origin are not followed; with `--read-only` only `HEAD` is sent and links that look state-changing, such as
+  `/logout`, `/delete` or `/unsubscribe`, are skipped).
 - On Linux as root, Chrome starts with `--no-sandbox` (containers need it) and okproof
   prints a warning: point it only at apps you trust, or run it as a non-root user.
 

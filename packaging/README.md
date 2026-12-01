@@ -18,7 +18,7 @@ of that is stored in this repository.
 
 - **PyPI:** `cd packaging/pypi`, delete any old `dist`, `build` and `*.egg-info` folders, copy the repository's `LICENSE` next to `pyproject.toml`, then `python -m build && twine check dist/* && twine upload dist/*`. Uploading from a stale `dist` would publish old files, and a PyPI version can never be re-uploaded.
 - **crates.io:** `cd packaging/crates && cargo build --release && cargo publish`
-- **Docker:** `docker build -t okproof/okproof:<version> --build-arg OKPROOF_VERSION=<version> packaging/docker`,
+- **Docker:** `docker build -t okproof/okproof:<version> --build-arg OKPROOF_VERSION=<version> --build-arg OKPROOF_SHA512=<hex sha512 of okproof-<version>.tgz> packaging/docker` (the build checks the tarball against that hash; the Dockerfile header shows how to get it),
   then `docker push okproof/okproof:<version>` (or tag it `ghcr.io/okproof/okproof:<version>`).
 
 Registries remove packages that only hold a name. Keep these launchers working, and keep their descriptions pointing

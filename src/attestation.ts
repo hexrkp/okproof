@@ -5,8 +5,9 @@
 //     bare predicate. The attestation action builds and signs its own Statement from the ledger
 //     files and the predicate file; the Statement written here is the same content for people
 //     and tools to read, and is uploaded next to the ledgers.
-//   - `okproof attestation verify`: runs `gh attestation verify` (which checks the signature and
-//     the signing workflow identity) and then reads the predicate.
+//   - `okproof attestation verify`: runs `gh attestation verify` (which checks the signature and that the
+//     signing certificate belongs to the given repository; pass --signer-workflow and --source-ref to pin the
+//     workflow file and the ref as well) and then reads the predicate.
 //
 // What a valid attestation proves: this workflow, on this repository, produced these ledger
 // bytes. It does NOT prove the criteria were met. Read predicate.result; a signed "not-proven"
@@ -112,16 +113,34 @@ export interface VerifyResult {
  * must list this file's digest, and its result is reported. ok only when the signature verifies,
  * the digest is listed, and the result is "proven".
  */
-export async function verifyLedger(file: string, repo: string, exec: Exec = realExec): Promise<VerifyResult> {
+export interface VerifyPins {
+  /** owner/repo/.github/workflows/file.yml: the workflow that must have signed. */
+  signerWorkflow?: string;
+  /** refs/heads/main or refs/tags/vX: the ref the signing run must have been on. */
+  sourceRef?: string;
+}
+
+/** A workflow path or ref is passed to gh as a flag value: keep it to plain path characters and never a flag. */
+const SAFE_PIN = /^[A-Za-z0-9][A-Za-z0-9._/@-]{0,200}$/;
+
+export async function verifyLedger(file: string, repo: string, exec: Exec = realExec, pins: VerifyPins = {}): Promise<VerifyResult> {
   if (!/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(repo)) return { ok: false, lines: ['--repo must look like owner/name.'] };
+  for (const [name, v] of [['--signer-workflow', pins.signerWorkflow], ['--source-ref', pins.sourceRef]] as const) {
+    if (v !== undefined && !SAFE_PIN.test(v)) return { ok: false, lines: [`${name} has characters that are not allowed.`] };
+  }
   const bytes = await readFile(file, 'utf8');
   const digest = sha256(bytes);
-  const r = exec('gh', ['attestation', 'verify', file, '--repo', repo, '--predicate-type', LEDGER_PREDICATE_TYPE, '--format', 'json']);
+  const pinArgs = [...(pins.signerWorkflow ? ['--signer-workflow', pins.signerWorkflow] : []), ...(pins.sourceRef ? ['--source-ref', pins.sourceRef] : [])];
+  // `--` ends the options, so a file name that starts with a dash cannot be read by gh as a flag.
+  const r = exec('gh', ['attestation', 'verify', '--repo', repo, '--predicate-type', LEDGER_PREDICATE_TYPE, '--format', 'json', ...pinArgs, '--', file]);
   if (r.status !== 0) return { ok: false, lines: [`gh attestation verify failed for ${basename(file)}:`, (r.stderr || r.stdout).trim()] };
   let predicate: { result?: unknown; commit?: unknown; runUrl?: unknown; ledgers?: Array<{ file?: unknown; sha256?: unknown }> } | undefined;
   try {
-    const parsed = JSON.parse(r.stdout) as Array<{ verificationResult?: { statement?: { predicate?: typeof predicate } } }>;
-    predicate = parsed.map((p) => p.verificationResult?.statement?.predicate).find((p) => p !== undefined);
+    type Att = { verificationResult?: { statement?: { subject?: Array<{ digest?: { sha256?: unknown } }>; predicate?: typeof predicate } } };
+    const parsed = JSON.parse(r.stdout) as Att[];
+    // Several attestations can match; read the predicate of the one whose subject is this file, not just the first.
+    const forThisFile = parsed.find((p) => (p.verificationResult?.statement?.subject ?? []).some((s) => s.digest?.sha256 === digest));
+    predicate = (forThisFile ?? parsed.find((p) => p.verificationResult?.statement?.predicate !== undefined))?.verificationResult?.statement?.predicate;
   } catch {
     return { ok: false, lines: ['gh attestation verify printed output that is not JSON.'] };
   }
@@ -130,22 +149,38 @@ export async function verifyLedger(file: string, repo: string, exec: Exec = real
   const lines = [`signature verified for ${basename(file)} (sha256 ${digest})`, `predicate result: ${String(predicate.result)}`, `commit: ${String(predicate.commit)}`];
   if (typeof predicate.runUrl === 'string') lines.push(`run: ${predicate.runUrl}`);
   if (!listed) lines.push('But the predicate does not list this file digest: the attestation is for different ledger bytes.');
+  // The predicate's result is whatever the signing workflow wrote; the ledger's own verdict must agree with it.
+  let agrees = true;
+  try {
+    const ledgerProven = (JSON.parse(bytes) as { proven?: unknown }).proven;
+    if (typeof ledgerProven === 'boolean' && ledgerProven !== (predicate.result === 'proven')) {
+      agrees = false;
+      lines.push(`But the ledger says proven=${String(ledgerProven)} while the signed predicate says ${String(predicate.result)}: they disagree.`);
+    }
+  } catch {
+    // not JSON: the digest check above already ties these bytes to the signature
+  }
   lines.push('A valid signature says which workflow produced these bytes. It does not say the criteria were met: that is the result above.');
-  return { ok: listed && predicate.result === 'proven', lines };
+  return { ok: listed && agrees && predicate.result === 'proven', lines };
 }
 
 /** okproof attestation verify <ledger.json> --repo owner/name */
 export async function runAttestationCommand(argv: string[]): Promise<number> {
-  const usage = 'Usage: okproof attestation verify <ledger.json> --repo owner/name (needs the GitHub CLI, gh, logged in)';
+  const usage = 'Usage: okproof attestation verify <ledger.json> --repo owner/name [--signer-workflow owner/repo/.github/workflows/file.yml] [--source-ref refs/heads/main] (needs the GitHub CLI, gh, logged in)';
   if (argv[0] !== 'verify') {
     console.error(usage);
     return 2;
   }
   let repo: string | undefined;
+  const pins: VerifyPins = {};
   const files: string[] = [];
   for (let i = 1; i < argv.length; i++) {
     if (argv[i] === '--repo') repo = argv[++i];
     else if (argv[i]!.startsWith('--repo=')) repo = argv[i]!.slice('--repo='.length);
+    else if (argv[i] === '--signer-workflow') pins.signerWorkflow = argv[++i];
+    else if (argv[i]!.startsWith('--signer-workflow=')) pins.signerWorkflow = argv[i]!.slice('--signer-workflow='.length);
+    else if (argv[i] === '--source-ref') pins.sourceRef = argv[++i];
+    else if (argv[i]!.startsWith('--source-ref=')) pins.sourceRef = argv[i]!.slice('--source-ref='.length);
     else files.push(argv[i]!);
   }
   if (!repo || files.length === 0) {
@@ -154,7 +189,7 @@ export async function runAttestationCommand(argv: string[]): Promise<number> {
   }
   let ok = true;
   for (const f of files) {
-    const r = await verifyLedger(f, repo);
+    const r = await verifyLedger(f, repo, undefined, pins);
     for (const l of r.lines) console.log(l);
     ok = ok && r.ok;
   }

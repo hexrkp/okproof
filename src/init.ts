@@ -1,6 +1,8 @@
 // okproof init: one-step adoption. Scaffolds .okproof/, and optionally a CI workflow and
 // the files that teach coding agents the okproof loop. Never overwrites existing files.
-import { mkdir, readFile, writeFile, access } from 'node:fs/promises';
+import { mkdir, readFile, lstat } from 'node:fs/promises';
+import { assertNoSymlinkDirs, assertWritableLeaf, safeWriteFile } from './safe-write.js';
+import { readRegularFileCapped } from './proof.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { okproofActionRef, packageVersion, pinnedNpx, type ActionRef } from './release-info.js';
@@ -63,9 +65,10 @@ export const HOOK_PROTECT_SCRIPT = '.claude/hooks/okproof-protect.mjs';
 const CHECKOUT = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1';
 const SETUP_NODE = 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0';
 
+/** True when something (a file, or a symbolic link even if dangling) is at `path`. */
 async function exists(path: string): Promise<boolean> {
   try {
-    await access(path);
+    await lstat(path);
     return true;
   } catch {
     return false;
@@ -80,20 +83,34 @@ class Tracker {
   /** Write a new file; skip when it exists. */
   async create(rel: string, content: string, why = 'already exists'): Promise<boolean> {
     const abs = join(this.cwd, rel);
+    await assertNoSymlinkDirs(this.cwd, abs);
+    await assertWritableLeaf(abs); // a planted symbolic link is an error, not "already exists"
     if (await exists(abs)) {
       this.skipped.push(`${rel} (${why})`);
       return false;
     }
     await mkdir(dirname(abs), { recursive: true });
-    await writeFile(abs, content);
+    await assertNoSymlinkDirs(this.cwd, abs);
+    await safeWriteFile(abs, content, { root: this.cwd, exclusive: true });
     this.created.push(rel);
     return true;
   }
 }
 
+/** A title as one heading line: control characters (CR, LF, NUL, DEL, NEL, LS, PS) become spaces, ends trimmed. */
+function oneLine(text: string | undefined): string {
+  if (text === undefined) return '';
+  let out = '';
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!;
+    out += c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029 ? ' ' : ch;
+  }
+  return out.trim();
+}
+
 export function exampleProof(issue?: string, title?: string): { name: string; content: string } {
   if (issue !== undefined) {
-    const t = title?.trim() || `Issue #${issue}`;
+    const t = oneLine(title) || `Issue #${issue}`;
     return {
       name: `${issue}.md`,
       content: `## #${issue} ${t} {placeholder}\n- [ ] Replace this with the first acceptance criterion (or run: npx okproof sync --issue ${issue})\n`,
@@ -219,8 +236,10 @@ ${ref.comments.map((c) => `      ${c}\n`).join('')}      - id: okproof
 
 async function appendSection(t: Tracker, cwd: string, rel: string): Promise<void> {
   const abs = join(cwd, rel);
+  await assertNoSymlinkDirs(cwd, abs);
+  await assertWritableLeaf(abs);
   if (!(await exists(abs))) {
-    await writeFile(abs, AGENT_SNIPPET);
+    await safeWriteFile(abs, AGENT_SNIPPET, { root: cwd });
     t.created.push(rel);
     return;
   }
@@ -230,7 +249,7 @@ async function appendSection(t: Tracker, cwd: string, rel: string): Promise<void
     return;
   }
   const sep = current.length === 0 || current.endsWith('\n\n') ? '' : current.endsWith('\n') ? '\n' : '\n\n';
-  await writeFile(abs, current + sep + AGENT_SNIPPET);
+  await safeWriteFile(abs, current + sep + AGENT_SNIPPET, { root: cwd });
   t.updated.push(`${rel} (okproof section appended)`);
 }
 
@@ -239,8 +258,10 @@ async function mergeMcp(t: Tracker, cwd: string): Promise<void> {
   const abs = join(cwd, rel);
   // An exact version: the agent starts this server on every session, so it must not float.
   const server = { command: 'npx', args: ['-y', `okproof@${packageVersion()}`, 'mcp'] };
+  await assertNoSymlinkDirs(cwd, abs);
+  await assertWritableLeaf(abs);
   if (!(await exists(abs))) {
-    await writeFile(abs, JSON.stringify({ mcpServers: { okproof: server } }, null, 2) + '\n');
+    await safeWriteFile(abs, JSON.stringify({ mcpServers: { okproof: server } }, null, 2) + '\n', { root: cwd });
     t.created.push(rel);
     return;
   }
@@ -264,7 +285,7 @@ async function mergeMcp(t: Tracker, cwd: string): Promise<void> {
     return;
   }
   json.mcpServers = { ...map, okproof: server };
-  await writeFile(abs, JSON.stringify(json, null, 2) + '\n');
+  await safeWriteFile(abs, JSON.stringify(json, null, 2) + '\n', { root: cwd });
   t.updated.push(`${rel} (okproof server added)`);
 }
 
@@ -277,6 +298,37 @@ interface HookPlan {
   json: Obj;
   /** One line per entry that will be added. Empty: the settings already hold both hooks. */
   additions: string[];
+  /** Hook scripts that already exist with content other than okproof's. Kept as they are, and no settings entry is added for them. */
+  foreign: string[];
+}
+
+/** The text of a bundled hook script, with the release version filled in. */
+async function bundledHook(name: string): Promise<string> {
+  const text = await readFile(fileURLToPath(new URL(`../../skills/okproof/hooks/${name}`, import.meta.url)), 'utf8');
+  return text.replace('__OKPROOF_VERSION__', packageVersion());
+}
+
+/** Drops the pinned okproof version (`const PACKAGE = 'okproof@x.y.z'`) so a script from an older okproof release still counts as okproof's own. */
+function withoutVersionPin(text: string): string {
+  const marker = "const PACKAGE = 'okproof@";
+  const at = text.indexOf(marker);
+  if (at === -1) return text;
+  const from = at + marker.length;
+  const to = text.indexOf("'", from);
+  return to === -1 ? text : text.slice(0, from) + text.slice(to);
+}
+
+/** True when a hook script exists, is a regular file, and is not okproof's (this or an older release). */
+async function isForeignHook(cwd: string, script: string, bundled: string): Promise<boolean> {
+  const abs = join(cwd, script);
+  try {
+    const read = await readRegularFileCapped(abs, 1024 * 1024);
+    if ('skipped' in read) return false; // a link, folder or oversize file: the write step reports it
+    const norm = (text: string): string => withoutVersionPin(text.replaceAll(String.fromCharCode(13), ''));
+    return norm(read.text) !== norm(bundled);
+  } catch {
+    return false;
+  }
 }
 
 /** The settings entries okproof adds. The command names the script; $CLAUDE_PROJECT_DIR is set by Claude Code. */
@@ -311,36 +363,43 @@ async function planHooks(cwd: string): Promise<HookPlan> {
   if (json.hooks !== undefined && !isObj(json.hooks)) throw new Error(`"hooks" in ${HOOK_SETTINGS} is not an object, so okproof left the file alone and wrote nothing. Add the hooks by hand: see https://github.com/okproof/okproof/blob/main/docs/agent-hooks.md.`);
   const hooks = (json.hooks ?? {}) as Obj;
   const additions: string[] = [];
+  const foreign: string[] = [];
   const next: Obj = { ...hooks };
   for (const { event, script, group } of hookEntries()) {
     const current = hooks[event];
     if (current !== undefined && !Array.isArray(current)) throw new Error(`"hooks.${event}" in ${HOOK_SETTINGS} is not a list, so okproof left the file alone and wrote nothing. Add the hooks by hand: see https://github.com/okproof/okproof/blob/main/docs/agent-hooks.md.`);
+    if (await isForeignHook(cwd, script, await bundledHook(script.slice(script.lastIndexOf('/') + 1)))) {
+      foreign.push(script);
+      continue;
+    }
     if (current !== undefined && runsCommand(current, (group.hooks as Obj[])[0]!.command as string)) continue;
     next[event] = [...(current ?? []), group];
     const matcher = typeof group.matcher === 'string' ? ` (matcher ${group.matcher})` : '';
     additions.push(`hooks.${event}${matcher}: ${(group.hooks as Obj[])[0]!.command as string}`);
   }
-  return { settingsExists, json: additions.length > 0 ? { ...json, hooks: next } : json, additions };
+  return { settingsExists, json: additions.length > 0 ? { ...json, hooks: next } : json, additions, foreign };
 }
 
 async function applyHooks(t: Tracker, cwd: string, plan: HookPlan, yes: boolean): Promise<void> {
-  const version = packageVersion();
-  const read = (name: string): Promise<string> => readFile(fileURLToPath(new URL(`../../skills/okproof/hooks/${name}`, import.meta.url)), 'utf8');
+  for (const script of plan.foreign) {
+    t.skipped.push(`${script} (exists with different content than okproof's script; kept as it is and no settings entry was added for it. Review it, or delete it and re-run to install okproof's)`);
+  }
   if (plan.additions.length === 0) {
-    t.skipped.push(`${HOOK_SETTINGS} (okproof hooks already present)`);
+    if (plan.foreign.length === 0) t.skipped.push(`${HOOK_SETTINGS} (okproof hooks already present)`);
   } else if (plan.settingsExists && !yes) {
     // Never change a settings file the user already has without being asked.
     t.skipped.push(`${HOOK_SETTINGS} (exists; not changed. Would add: ${plan.additions.join(' | ')}. Re-run with --yes to apply)`);
     return;
   } else {
     const abs = join(cwd, HOOK_SETTINGS);
+    await assertNoSymlinkDirs(cwd, abs);
     await mkdir(dirname(abs), { recursive: true });
-    await writeFile(abs, JSON.stringify(plan.json, null, 2) + '\n');
+    await safeWriteFile(abs, JSON.stringify(plan.json, null, 2) + '\n', { root: cwd });
     if (plan.settingsExists) t.updated.push(`${HOOK_SETTINGS} (added ${plan.additions.join(' | ')})`);
     else t.created.push(`${HOOK_SETTINGS} (${plan.additions.join(' | ')})`);
   }
-  await t.create(HOOK_STOP_SCRIPT, (await read('okproof-stop.mjs')).replace('__OKPROOF_VERSION__', version));
-  await t.create(HOOK_PROTECT_SCRIPT, await read('okproof-protect.mjs'));
+  if (!plan.foreign.includes(HOOK_STOP_SCRIPT)) await t.create(HOOK_STOP_SCRIPT, await bundledHook('okproof-stop.mjs'));
+  if (!plan.foreign.includes(HOOK_PROTECT_SCRIPT)) await t.create(HOOK_PROTECT_SCRIPT, await bundledHook('okproof-protect.mjs'));
 }
 
 export async function runInit(opts: InitOptions): Promise<InitResult> {
@@ -382,13 +441,16 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
   else lines.push('  5. Commit .github/workflows/okproof.yml and make the "prove" job a required check.');
   if (opts.hooks && hookPlan) {
     const installed = hookPlan.additions.length === 0 || !hookPlan.settingsExists || opts.yes === true;
-    if (installed) {
+    if (hookPlan.foreign.length > 0) {
+      lines.push(`  Hooks: WARNING ${hookPlan.foreign.join(' and ')} already exist with other content than okproof's, so okproof kept them and did not add a settings entry for them. Review or delete them, then re-run init --hooks.`);
+    }
+    if (installed && hookPlan.foreign.length < 2) {
       lines.push('  Hooks: the Stop hook blocks the agent from finishing while okproof gate fails; the PreToolUse hook blocks edits under .okproof/.');
       lines.push(`  To remove them: delete ${HOOK_STOP_SCRIPT} and ${HOOK_PROTECT_SCRIPT}, then delete the two entries in ${HOOK_SETTINGS} whose command names those scripts (hooks.Stop and hooks.PreToolUse). Limits: ${HOOKS_DOC}`);
     } else {
       lines.push(`  Hooks: not installed yet. Re-run with --yes to add them to the existing ${HOOK_SETTINGS}.`);
     }
   }
-  lines.push('  Tip: protect .okproof/ with CODEOWNERS (for example "/.okproof/ @your-team") so criteria cannot change without review.');
+  lines.push('  Tip: protect .okproof/ (the proof files and quarantine.json) with CODEOWNERS (for example "/.okproof/ @your-team") so criteria cannot change without review.');
   return { created: t.created, updated: t.updated, skipped: t.skipped, lines };
 }

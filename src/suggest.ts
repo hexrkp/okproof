@@ -2,8 +2,8 @@
 // tests whose names share the most key words with it. Advisory only: it prints
 // candidate tags and never edits a test. English-only stemming (see relevance.ts).
 import { join, resolve } from 'node:path';
-import { claimedCriteria, parseProof } from './proof.js';
-import { readdir, readFile } from 'node:fs/promises';
+import { claimedCriteria, parseProof, readProofFileSafe } from './proof.js';
+import { readdir } from 'node:fs/promises';
 import { bodyWords, criterionKeywords, missingKeywords, stripTags } from './relevance.js';
 import { discoverTestFiles, lintTests, readCapped } from './lint.js';
 import type { TestOutcome } from './ledger.js';
@@ -135,7 +135,9 @@ async function criteriaOf(dir: string): Promise<{ id: string; text: string }[]> 
   }
   for (const n of names) {
     try {
-      for (const c of parseProof(await readFile(join(dir, n), 'utf8')).criteria) out.push({ id: c.id, text: c.text });
+      const r = await readProofFileSafe(join(dir, n));
+      if ('skipped' in r) continue;
+      for (const c of parseProof(r.text).criteria) out.push({ id: c.id, text: c.text });
     } catch {
       /* okproof check reports it */
     }

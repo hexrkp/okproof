@@ -24,9 +24,13 @@ export function decodeEntities(s: string): string {
   const parts: string[] = [];
   let pos = 0;
   while (at !== -1) {
-    const semi = s.indexOf(';', at + 1);
+    // Probe at most 10 characters past the '&' so the cost stays linear.
+    let semi = -1;
+    for (let j = at + 1, end = Math.min(at + 10, s.length - 1); j <= end; j++) {
+      if (s.charCodeAt(j) === 59) { semi = j; break; }
+    }
     let rep: string | undefined;
-    if (semi !== -1 && semi - at <= 10) {
+    if (semi !== -1) {
       const name = s.slice(at + 1, semi);
       switch (name) {
         case 'lt': rep = '<'; break;

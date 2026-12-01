@@ -48,7 +48,8 @@ function common(p: Parsed, command: string, format: string | undefined) {
 /** okproof diff: returns the exit code (0 proven, 1 problems, 2 could not run). */
 export async function runDiffCommand(list: string[], format: string | undefined): Promise<number> {
   try {
-    const p = parse(list, ['base', 'test', 'results', 'format', 'issue', 'timeout'], ['allow-preexisting'], 'diff');
+    const p = parse(list, ['base', 'test', 'results', 'format', 'issue', 'timeout'], ['allow-preexisting', 'inherit-env'], 'diff');
+    if (p.switches.has('inherit-env')) process.env.OKPROOF_INHERIT_ENV = '1';
     const r = await runDifferential({ ...common(p, 'diff', format), allowPreexisting: p.switches.has('allow-preexisting'), log: (l) => console.log(l) });
     if (!r.ok) console.error('okproof diff: some criteria are not proven by this change (not-differential, regressed or failing).');
     return r.ok ? 0 : 1;
@@ -61,7 +62,8 @@ export async function runDiffCommand(list: string[], format: string | undefined)
 /** okproof revert-check: returns the exit code (0 covered, 1 uncovered, 2 could not run). */
 export async function runRevertCommand(list: string[], format: string | undefined): Promise<number> {
   try {
-    const p = parse(list, ['base', 'test', 'results', 'format', 'issue', 'timeout', 'max-runs', 'max-mutants'], ['allow-uncovered', 'mutate', 'allow-survivors'], 'revert-check');
+    const p = parse(list, ['base', 'test', 'results', 'format', 'issue', 'timeout', 'max-runs', 'max-mutants'], ['allow-uncovered', 'mutate', 'allow-survivors', 'inherit-env'], 'revert-check');
+    if (p.switches.has('inherit-env')) process.env.OKPROOF_INHERIT_ENV = '1';
     if (p.switches.has('mutate')) {
       const m = await runMutate({ ...common(p, 'revert-check --mutate', format), allowSurvivors: p.switches.has('allow-survivors'), maxMutants: positiveInt(p, 'max-mutants', 20, 1000), log: (l) => console.log(l) });
       if (!m.ok) console.error('okproof revert-check --mutate: some criteria are weakly covered: mutants of their code survived.');

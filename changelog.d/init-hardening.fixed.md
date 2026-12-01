@@ -1,0 +1,1 @@
+- `okproof init` refuses to write through a symbolic link (AGENTS.md, CLAUDE.md, .mcp.json, .github, .claude, the workflow and hook files) and strips line breaks and control characters from `--title`, so it stays one heading line.

@@ -11,9 +11,9 @@
 //
 // This file decides what the gate may ignore. Protect it with CODEOWNERS the same
 // way you protect the proof files, or a pull request can quarantine its own failures.
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { TestOutcome } from './ledger.js';
+import { readProofFileSafe } from './proof.js';
 
 export interface QuarantineEntry {
   test: string;
@@ -42,7 +42,12 @@ export async function readQuarantine(dir: string, now: Date = new Date()): Promi
   const state: QuarantineState = { active: [], expired: [], problems: [] };
   let raw: string;
   try {
-    raw = await readFile(join(dir, QUARANTINE_FILE), 'utf8');
+    const r = await readProofFileSafe(join(dir, QUARANTINE_FILE));
+    if ('skipped' in r) {
+      state.problems.push(`${dir}/${QUARANTINE_FILE} was not read, it ${r.skipped}; no test is quarantined.`);
+      return state;
+    }
+    raw = r.text;
   } catch {
     return state;
   }

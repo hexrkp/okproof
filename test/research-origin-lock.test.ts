@@ -119,7 +119,7 @@ test('B-01: replay-only with a repro that goes off-origin reports REFUSED and fa
   const app = await serve((_u, send) => send(200, '<!doctype html><h1>app</h1>'));
   const dir = await reproDir(app.url);
   try {
-    const repro: ReproFile = { version: 1, criterionId: '1.2', baseUrl: app.url, actions: [{ type: 'goto', url: `${other.url}/x` }], violations: [{ title: 't', expected: 'e', actual: 'a', assertIndex: 1 }], detectors: [] };
+    const repro: ReproFile = { version: 1, criterionId: '1.2', baseUrl: app.url, actions: [{ type: 'goto', url: `${other.url}/x` }, { type: 'assertNoProblems' }], violations: [{ title: 't', expected: 'e', actual: 'a', assertIndex: 1 }], detectors: [] };
     await writeFile(join(dir, 'repro', '1.2.json'), JSON.stringify(repro));
     const results = await replayOnly({ dir, baseUrl: app.url, headers: { Authorization: TOKEN } });
     const bad = results.find((r) => r.criterionId === '1.2')!;
@@ -129,5 +129,49 @@ test('B-01: replay-only with a repro that goes off-origin reports REFUSED and fa
     await app.close();
     await other.close();
     await rm(join(dir, '..'), { recursive: true, force: true });
+  }
+});
+
+// ---- verify hardening: the base URL of a replay is validated before any browser starts ----
+
+async function reproWith(baseUrl: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'okproof-baseurl-'));
+  await mkdir(join(dir, 'repro'));
+  const repro: ReproFile = { version: 1, criterionId: '1.1', baseUrl, actions: [], violations: [], detectors: [] };
+  await writeFile(join(dir, 'repro', '1.1.json'), JSON.stringify(repro));
+  return dir;
+}
+
+test('replayOnly rejects a repro baseUrl that is not http(s)', async () => {
+  const dir = await reproWith('file:///tmp/');
+  try {
+    await assert.rejects(replayOnly({ dir }), /http: or https:/);
+    await assert.rejects(replayOnly({ dir, baseUrl: 'file:///tmp/' }), /--url must use http: or https:/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('replayOnly refuses a loopback or metadata host named only by the repro, unless --url says so', async () => {
+  const dir = await reproWith('http://169.254.169.254/');
+  try {
+    await assert.rejects(replayOnly({ dir }), /comes from the repro file[\s\S]*--url/);
+    // Passing it explicitly gets past validation; with no repro action to run the replay then finishes or fails to launch Chrome, but never with the baseUrl error.
+    await replayOnly({ dir, baseUrl: 'http://169.254.169.254/', chrome: '/nonexistent/okproof-no-chrome' }).catch((e: Error) => {
+      assert.doesNotMatch(e.message, /comes from the repro file|http: or https:/);
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('replayOnly accepts a public https baseUrl from the repro past validation', async () => {
+  const dir = await reproWith('https://app.example.com/');
+  try {
+    await replayOnly({ dir, chrome: '/nonexistent/okproof-no-chrome' }).catch((e: Error) => {
+      assert.doesNotMatch(e.message, /comes from the repro file|http: or https:|not a valid URL/);
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

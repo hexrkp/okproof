@@ -8,6 +8,20 @@ export class CdpError extends Error {
   }
 }
 
+/** Rejects with a CdpError if `promise` has not settled within `ms`. The timer is cleared as soon as the promise settles. */
+export function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new CdpError(`${label}: no response within ${ms}ms`)), ms);
+    promise.then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      (e) => { clearTimeout(timer); reject(e); },
+    );
+  });
+}
+
+/** Default time a single protocol call may take before it is treated as a hung renderer. */
+export const DEFAULT_CALL_TIMEOUT_MS = 60000;
+
 type Listener = (params: any, sessionId?: string) => void;
 
 interface Pending {
@@ -21,11 +35,20 @@ export class Cdp {
   private readonly pending = new Map<number, Pending>();
   private readonly listeners = new Map<string, Set<Listener>>();
   private closed = false;
+  /** Per-call timeout for send(); 0 disables it. Injectable for tests. */
+  callTimeoutMs = DEFAULT_CALL_TIMEOUT_MS;
 
   private constructor(private readonly ws: WebSocket) {
     ws.addEventListener('message', (ev: MessageEvent) => this.onMessage(String(ev.data)));
     ws.addEventListener('close', () => this.onClose());
     ws.addEventListener('error', () => this.onClose());
+  }
+
+  /** Wraps an already-open socket (or a test double with the same shape). */
+  static fromWebSocket(ws: WebSocket, opts: { callTimeoutMs?: number } = {}): Cdp {
+    const c = new Cdp(ws);
+    if (opts.callTimeoutMs !== undefined) c.callTimeoutMs = opts.callTimeoutMs;
+    return c;
   }
 
   static connect(wsUrl: string, timeoutMs = 10000): Promise<Cdp> {
@@ -53,7 +76,17 @@ export class Cdp {
   send<T = any>(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<T> {
     if (this.closed) return Promise.reject(new CdpError(`${method}: connection closed`));
     const id = this.nextId++;
-    return new Promise<T>((resolve, reject) => {
+    return new Promise<T>((res, rej) => {
+      const limit = this.callTimeoutMs;
+      let timer: NodeJS.Timeout | undefined;
+      const resolve = (v: any): void => { if (timer) clearTimeout(timer); res(v); };
+      const reject = (e: Error): void => { if (timer) clearTimeout(timer); rej(e); };
+      if (limit > 0) {
+        timer = setTimeout(() => {
+          this.pending.delete(id);
+          rej(new CdpError(`${method}: no response within ${limit}ms (the browser may be hung)`));
+        }, limit);
+      }
       this.pending.set(id, { method, resolve, reject });
       const msg: Record<string, unknown> = { id, method, params };
       if (sessionId) msg.sessionId = sessionId;

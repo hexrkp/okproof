@@ -22,7 +22,7 @@ const requireLinked = (process.env.REQUIRE_LINKED || 'true') !== 'false';
 let linked = [];
 if (explicit) {
   if (!/^#?[1-9]\d{0,8}$/.test(explicit)) {
-    console.error(`issue input must be a positive issue number, got "${explicit}".`);
+    console.error(`issue input must be a positive issue number, got ${JSON.stringify(explicit.slice(0, 40)).replaceAll('%', '%25')}.`);
     process.exit(2);
   }
   linked = [Number(explicit.replace(/^#/, ''))];

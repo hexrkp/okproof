@@ -6,12 +6,18 @@
 // input says stop_hook_active is true the agent is already continuing because of a block, so it is let go.
 //
 // It allows the stop (exit 0) whenever it is unsure: unreadable input, no .okproof/ folder, the
-// gate could not run (no npx, no network, timeout) or exited with a usage error.
+// gate could not run (no npx, no network, timeout) or exited with a usage error. Fail-open cases an agent
+// can cause: a second stop attempt after one block, deleting .okproof/ through a shell, breaking npx.
+//
+// npx runs from an empty temporary folder, not the project, so a project .npmrc or a local node_modules/.bin
+// cannot change which okproof runs. The proof folder is passed to the gate as an absolute path (this gate run
+// uses no git, so it does not need the project as its working directory). A user-level ~/.npmrc still applies.
 //
 // To remove: delete this file and the okproof "Stop" entry in .claude/settings.json.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 
 // Exact version, so a session never runs whatever the registry serves that day.
 const PACKAGE = 'okproof@__OKPROOF_VERSION__';
@@ -39,9 +45,37 @@ if (!existsSync(join(root, '.okproof'))) allow();
 // --json makes the verdict unambiguous: only a parsed gate report with ok: false blocks. A node or npx
 // failure (which also exits 1) prints no such report, so it is treated as "could not run" and allows.
 const local = process.env.OKPROOF_CLI;
-const run = local
-  ? spawnSync(process.execPath, [local, 'gate', '--json'], { cwd: root, encoding: 'utf8', timeout: 100000 })
-  : spawnSync(process.platform === 'win32' ? 'npx.cmd' : 'npx', [PACKAGE, 'gate', '--json'], { cwd: root, encoding: 'utf8', timeout: 100000, shell: process.platform === 'win32' });
+const proofDir = resolve(root, '.okproof');
+// On Windows npx.cmd runs through cmd.exe: quote the path, and with characters cmd would act on, keep the old
+// behaviour (project as working directory, no path argument) rather than build a command line from them.
+const winRisky = process.platform === 'win32' && /["%^!&|<>()]/.test(proofDir);
+const dirArg = winRisky ? [] : [process.platform === 'win32' ? `"${proofDir}"` : proofDir];
+let run;
+if (local) {
+  run = spawnSync(process.execPath, [local, 'gate', '--json', proofDir], { cwd: root, encoding: 'utf8', timeout: 100000 });
+} else {
+  let neutral;
+  try {
+    neutral = mkdtempSync(join(tmpdir(), 'okproof-stop-'));
+  } catch {
+    allow();
+  }
+  try {
+    run = spawnSync(process.platform === 'win32' ? 'npx.cmd' : 'npx', [PACKAGE, 'gate', '--json', ...dirArg], {
+      cwd: winRisky ? root : neutral,
+      encoding: 'utf8',
+      timeout: 100000,
+      shell: process.platform === 'win32',
+      env: { ...process.env, npm_config_update_notifier: 'false' },
+    });
+  } finally {
+    try {
+      rmSync(neutral, { recursive: true, force: true });
+    } catch {
+      /* a leftover empty temp folder is harmless */
+    }
+  }
+}
 if (run.error || run.status !== 1) allow();
 
 let report;

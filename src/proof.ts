@@ -12,6 +12,83 @@
 //   #id a stable id · E0..E4 the evidence level this criterion requires · pre reserved: it already held before the change
 // A test claims a criterion by putting "[okproof:142.1]" or "[okproof:142.login]" in its title.
 
+import { constants } from 'node:fs';
+import { lstat, open, type FileHandle } from 'node:fs/promises';
+
+/** Largest proof file read from a folder (bytes). A real proof file is a few KB. */
+export const MAX_PROOF_BYTES = 2 * 1024 * 1024;
+/** Largest ledger or other JSON file read from a proof folder (bytes). */
+export const MAX_JSON_BYTES = 50 * 1024 * 1024;
+
+type FileRead = { text: string } | { skipped: string };
+
+/** Reads at most cap + 1 bytes from an open handle; the cap is enforced on bytes actually read, not on the reported size. */
+async function readHandleCapped(fh: FileHandle, cap: number): Promise<FileRead> {
+  const buf = Buffer.allocUnsafe(Math.min(cap, 1 << 20) + 1);
+  const chunks: Buffer[] = [];
+  let total = 0;
+  while (total <= cap) {
+    const want = Math.min(buf.length, cap + 1 - total);
+    const { bytesRead } = await fh.read(buf, 0, want, null);
+    if (bytesRead === 0) break;
+    chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
+    total += bytesRead;
+  }
+  if (total > cap) return { skipped: `is larger than ${cap} bytes` };
+  return { text: Buffer.concat(chunks, total).toString('utf8') };
+}
+
+/**
+ * Reads a file that must be a regular file (not a symlink, so a pull request cannot point one at a file outside the
+ * folder) of at most `cap` bytes. The file is opened once, without following a link where the platform allows it, and
+ * every check is made on the open handle, so nothing is decided about the path and then done to a different file. Where
+ * O_NOFOLLOW does not exist (Windows) the handle's identity is compared with what lstat reports for the path afterwards.
+ * Anything that is not a small regular file gives `skipped`.
+ */
+export async function readRegularFileCapped(path: string, cap: number): Promise<FileRead> {
+  let fh: FileHandle;
+  try {
+    fh = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ELOOP') return { skipped: 'is a symlink' };
+    throw e;
+  }
+  try {
+    const st = await fh.stat();
+    if (!st.isFile()) return { skipped: 'is not a regular file' };
+    if (st.size > cap) return { skipped: `is larger than ${cap} bytes` };
+    const named = await lstat(path);
+    if (named.isSymbolicLink()) return { skipped: 'is a symlink' };
+    if (named.ino !== 0 && st.ino !== 0 && (named.ino !== st.ino || named.dev !== st.dev)) return { skipped: 'changed while it was being opened' };
+    return await readHandleCapped(fh, cap);
+  } finally {
+    await fh.close();
+  }
+}
+
+/** Like readRegularFileCapped but follows a link the caller named on purpose (a report input the user passed). Still a regular file, still capped, checked on the open handle. */
+export async function readFileCapped(path: string, cap: number): Promise<FileRead> {
+  const fh = await open(path, constants.O_RDONLY);
+  try {
+    const st = await fh.stat();
+    if (!st.isFile()) return { skipped: 'is not a regular file' };
+    if (st.size > cap) return { skipped: `is larger than ${cap} bytes` };
+    return await readHandleCapped(fh, cap);
+  } finally {
+    await fh.close();
+  }
+}
+
+/** A proof file from a folder listing: regular file, no larger than MAX_PROOF_BYTES. Anything else gives `skipped` with the reason. */
+export function readProofFileSafe(path: string): Promise<{ text: string } | { skipped: string }> {
+  return readRegularFileCapped(path, MAX_PROOF_BYTES);
+}
+
+/** A ledger or other JSON file from a proof folder: regular file, no larger than MAX_JSON_BYTES. */
+export function readJsonFileSafe(path: string): Promise<{ text: string } | { skipped: string }> {
+  return readRegularFileCapped(path, MAX_JSON_BYTES);
+}
+
 export interface Criterion {
   id: string;
   issue: string;

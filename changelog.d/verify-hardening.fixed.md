@@ -1,0 +1,5 @@
+- `verify --check-links` compares parsed origins (look-alike hosts, userinfo and other ports are no longer fetched), never follows a cross-origin redirect, and in `--read-only` mode uses HEAD only and skips state-changing paths.
+- `verify --replay-only` requires an http(s) base URL, and refuses a loopback, link-local or private host that comes only from a repro file unless `--url` is passed.
+- `verify` stores only the origin and path of the base URL in `.okproof` files, warns when `--url` has a query or userinfo, validates `--max-steps` (1 to 200) and `--budget-tokens`, checks the token budget before the next model call, range-checks a replayed `setViewport`, and stops a click or redirect that leaves the app origin unless `--allow-external-navigation` is passed.
+- `--read-only` now also refuses Enter inside a form and buttons named Confirm, Yes, OK, Place order, Checkout or Submit.
+- The browser driver gives every DevTools call a 60 second timeout and caps each problem log at 500 entries.

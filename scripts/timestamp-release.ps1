@@ -55,7 +55,7 @@ try {
   if (-not (Test-Path $path)) { throw "the release has no asset named $tarball" }
 
   Write-Host "Checking that $tarball was built by $Repo's release workflow..."
-  gh attestation verify $path --repo $Repo
+  gh attestation verify $path --repo $Repo --signer-workflow "$Repo/.github/workflows/release.yml"
   if ($LASTEXITCODE -ne 0) { throw 'attestation check failed; not timestamping a file that is not the official build' }
 
   ots stamp $path

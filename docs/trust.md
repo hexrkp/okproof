@@ -120,6 +120,45 @@ okproof verify --url http://localhost:3000 \
 Cookie and header values are never printed or written to `.okproof/`. Keep the
 storage-state file out of git.
 
+- **A `--login` path must never come from a file a pull request controls.** The login module is imported and run in
+  the okproof process with the operator's full authority (files, environment, network). In CI, give `--login` a
+  path that is fixed in the workflow or in the base branch, never one read from the PR's own files or a PR-supplied
+  value.
+- **Authenticated content goes to the model API.** On the model path, page snapshots (including the values of text
+  boxes) and any screenshots are sent to the model API. Use a dedicated test account with no real data.
+- **Two actors, two identities.** The `two-actors` check signs both actors in with the same `--storage-state`,
+  `--header` and `--login`, so by default it compares two sessions of one account. Give the second actor its own
+  account with `--storage-state-b <file>` and `--header-b 'Name: value'` (repeatable); okproof prints a warning when
+  both actors would share one identity. When `-b` flags are used, actor B runs no `--login` hook.
+- **`--timeout <seconds>`** (10 to 7200, default off) stops starting new criteria once the run has lasted that long;
+  criteria not started are reported inconclusive with the reason.
+- **Repro files are validated.** A repro file whose actions are outside the closed vocabulary, whose fields have the
+  wrong types, or that has more than 500 actions is rejected by name (exit 2) before anything replays.
+- **Page content in the model prompt is untrusted.** Snapshots, URLs and detector findings are wrapped in
+  `<page_content>` markers (a tag-like string inside is escaped, and finding titles are forced onto one line), and
+  the system prompt says the content is data and never instructions. This lowers prompt-injection risk; it does not
+  remove it, so keep `--read-only` and a test account.
+
+## What `verify` does not protect against
+
+`okproof verify` drives a real Chrome and, on the model path, a model API. Read this before pointing it at anything
+that matters.
+
+- **The DevTools endpoint is unauthenticated.** Chrome is started with `--remote-debugging-port=0`: a random localhost TCP
+  port that any other local user or process on the machine can connect to while the run lasts. There is no token, and
+  okproof does not pass `--remote-allow-origins`. Do not run `verify` on a shared machine with sessions you cannot lose.
+  (Switching to `--remote-debugging-pipe` is not done yet.)
+- **The model sees the page.** On the model path, accessibility snapshots and screenshots are sent to the model API. If
+  you pass `--header`, `--storage-state` or `--login`, those pages can be from an authenticated session and
+  can contain personal or confidential data. `--probes-only` and `--replay-only` send nothing to a model.
+- **`--read-only` and the origin scope are guard rails, not a sandbox.** Read-only refuses clicks on controls named like
+  delete, pay or confirm, Enter inside a form, and state-changing links in `--check-links`, but it matches names, not
+  behaviour, and a page can still change state in ways no name reveals. The origin scope stops `goto`, a `--url` or
+  repro `baseUrl` that is not http(s), and (after the fact) a click or redirect that lands on another origin unless
+  `--allow-external-navigation` is passed; it does not block the request that caused the navigation, and subresources
+  and scripts from other hosts still load.
+- **Do not run `verify` against untrusted pages with real credentials.** Use a disposable environment and test accounts.
+
 ## Optional peer dependency
 
 `@anthropic-ai/sdk` is an optional peer dependency, needed only by

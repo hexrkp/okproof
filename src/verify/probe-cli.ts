@@ -11,6 +11,10 @@ export interface ProbesCliOptions {
   issue?: string;
   url: string;
   auth: AuthOptions;
+  /** A separate identity for the second actor of the two-actors check. */
+  authB?: AuthOptions;
+  /** Stop starting new criteria after this many seconds (0 or absent: no limit). */
+  timeoutSeconds?: number;
   waitUntil?: WaitUntil;
   /** 'only' never makes a model, so no key is read. */
   mode: 'first' | 'only';
@@ -61,6 +65,8 @@ export async function runProbesCli(o: ProbesCliOptions): Promise<number> {
     confirm: o.confirm,
     concurrency: o.concurrency,
     ...o.auth,
+    authB: o.authB,
+    timeoutSeconds: o.timeoutSeconds,
     ...(o.mode === 'first' ? { model: makeModel } : {}),
     log: out,
   });

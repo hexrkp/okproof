@@ -1,7 +1,7 @@
 // The okproof tools an agent can call over MCP. Handlers take a `cwd`
 // so tests (and embedders) never depend on process.cwd().
 import { runCommit, runTime } from '../run-identity.js';
-import { mkdir, open, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, stat } from 'node:fs/promises';
 import { lstatSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -14,6 +14,7 @@ import { explainCriterion } from '../explain.js';
 import type { Ledger, LedgerEntry, Verdict } from '../ledger.js';
 import { evaluateGate, parseIssueList, staleness } from '../gate.js';
 import { ledgersFromResults } from '../trust.js';
+import { assertWritableLeaf, safeWriteFile } from '../safe-write.js';
 import { FINDINGS_SCHEMA, runFindingsTool } from './findings-tool.js';
 import { DEFAULT_MIN_LEVEL, asLevel, formatLevel, requiredLevel, shortfall } from '../evidence.js';
 
@@ -72,6 +73,28 @@ function optString(args: Record<string, unknown>, key: string): string | undefin
   if (v === undefined || v === null) return undefined;
   if (typeof v !== 'string') throw new ToolFailure(`"${key}" must be a string.`);
   return v;
+}
+
+/** `format` is a closed set; anything else is refused before it can reach a parser or an error message. */
+function formatArg(args: Record<string, unknown>): 'junit' | 'ctrf' | undefined {
+  const f = optString(args, 'format');
+  if (f === undefined) return undefined;
+  if (f !== 'junit' && f !== 'ctrf') throw new ToolFailure('"format" must be "junit" or "ctrf".');
+  return f;
+}
+
+/**
+ * A results argument is exactly one file path inside the working directory. No line breaks (the CLI splits
+ * --results on them), no NUL, and no glob characters: the path validated here is the path that is read.
+ */
+function resultsPath(cwd: string, value: string, label: string): string {
+  for (const ch of value) {
+    const c = ch.codePointAt(0)!;
+    if (c < 0x20 || c === 0x7f) throw new ToolFailure(`"${label}" must be a single path (no line breaks or control characters).`);
+  }
+  if (value.includes('*') || value.includes('?')) throw new ToolFailure(`"${label}" must be a single path; globs are not supported here.`);
+  if (value.trim() === '') throw new ToolFailure(`"${label}" must be a non-empty path.`);
+  return resolveInside(cwd, value, label);
 }
 
 function reqString(args: Record<string, unknown>, key: string): string {
@@ -250,8 +273,8 @@ const okproof_status: ToolDefinition = {
     properties: {
       dir: { type: 'string', description: 'Folder holding proof files and ledgers, relative to the working directory. Default ".okproof".' },
       issue: { type: 'string', description: 'Only report this issue (matches /^[\\w-]+$/). Default: every proof file.' },
-      results: { type: 'string', description: 'A JUnit XML or CTRF JSON file from this working directory. When given, the ledgers are rebuilt in memory from it (as okproof gate --results does in CI) and committed ledgers are ignored.' },
-      format: { type: 'string', description: 'junit or ctrf. Default: guessed from the results file.' },
+      results: { type: 'string', description: 'ONE JUnit XML or CTRF JSON file path inside the working directory (a single path: no line breaks, no globs, no paths outside it). When given, the ledgers are rebuilt in memory from it (as okproof gate --results does in CI) and committed ledgers are ignored.' },
+      format: { type: 'string', enum: ['junit', 'ctrf'], description: 'junit or ctrf. Default: guessed from the results file.' },
     },
     additionalProperties: false,
   },
@@ -264,9 +287,10 @@ const okproof_status: ToolDefinition = {
 
     let rebuilt: Ledger[] | undefined;
     if (resultsArg !== undefined) {
-      const resultsAbs = resolveInside(ctx.cwd, resultsArg, 'results');
+      const resultsAbs = resultsPath(ctx.cwd, resultsArg, 'results');
+      const format = formatArg(args);
       try {
-        rebuilt = await ledgersFromResults(abs, resultsAbs, { format: optString(args, 'format'), strictAssertions: process.env.OKPROOF_STRICT_ASSERTIONS === '1' });
+        rebuilt = await ledgersFromResults(abs, resultsAbs, { literal: true, format, strictAssertions: process.env.OKPROOF_STRICT_ASSERTIONS === '1' });
       } catch (e) {
         throw new ToolFailure(`Cannot read test results from "${resultsArg}": ${(e as Error).message}`);
       }
@@ -441,6 +465,11 @@ const okproof_add_criterion: ToolDefinition = {
       throw new ToolFailure(`Not added: this session has already added ${MAX_ADDS_PER_SESSION} criteria, the limit. Ask the user to add more, or restart the server.`);
     }
 
+    try {
+      await assertWritableLeaf(path);
+    } catch (e) {
+      throw new ToolFailure(`Not added: ${(e as Error).message}`);
+    }
     let existing: string | undefined;
     try {
       existing = await readFile(path, 'utf8');
@@ -474,9 +503,13 @@ const okproof_add_criterion: ToolDefinition = {
     }
     if (existing === undefined) {
       await mkdir(abs, { recursive: true });
-      await writeFile(path, next, { flag: 'wx' });
+      await safeWriteFile(path, next, { root: ctx.cwd, exclusive: true });
     } else {
-      await writeFile(path, next);
+      try {
+        await safeWriteFile(path, next, { root: ctx.cwd });
+      } catch (e) {
+        throw new ToolFailure(`Not added: ${(e as Error).message}`);
+      }
     }
     if (ctx.state) ctx.state.adds++;
     const id = parsed.criteria[parsed.criteria.length - 1]!.id;
@@ -558,10 +591,10 @@ const okproof_explain: ToolDefinition = {
     properties: {
       id: { type: 'string', description: 'Criterion id, e.g. "142.3" (the part inside [okproof:...]).' },
       results: {
-        description: 'One results file, or an array of them (JUnit XML or CTRF JSON), relative to the working directory.',
+        description: 'One results file path, or an array of them (JUnit XML or CTRF JSON), each a single path inside the working directory (no line breaks, no globs).',
         anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
       },
-      format: { type: 'string', description: 'junit or ctrf. Default: guessed from the results file.' },
+      format: { type: 'string', enum: ['junit', 'ctrf'], description: 'junit or ctrf. Default: guessed from the results file.' },
       dir: { type: 'string', description: 'Folder holding proof files, relative to the working directory. Default ".okproof".' },
     },
     required: ['id'],
@@ -575,8 +608,8 @@ const okproof_explain: ToolDefinition = {
       throw new ToolFailure('"results" must be a string or an array of strings.');
     }
     const list = raw === undefined || raw === null ? [] : Array.isArray(raw) ? (raw as string[]) : [raw];
-    const results = list.map((r) => resolveInside(ctx.cwd, r, 'results'));
-    const out = await explainCriterion({ id, dirs: [abs], results, shownDirs: [shown] }, { format: optString(args, 'format'), strictAssertions: process.env.OKPROOF_STRICT_ASSERTIONS === '1' });
+    const results = list.map((r) => resultsPath(ctx.cwd, r, 'results'));
+    const out = await explainCriterion({ id, dirs: [abs], results, shownDirs: [shown] }, { format: formatArg(args), strictAssertions: process.env.OKPROOF_STRICT_ASSERTIONS === '1' });
     if (!out.ok) throw new ToolFailure(out.error);
     return [EXPLAIN_NOTE, '', ...out.lines].join('\n');
   },
