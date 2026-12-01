@@ -2064,6 +2064,13 @@ downloads the artifact as data, validates the identity against the API, checks o
 head commit with `persist-credentials: false` without running anything from it, and
 uses `okproof/okproof@<full commit sha>` with `runtime: published`.
 
+## Which commit the results belong to
+
+The gate runs in a different workflow from the tests, so `GITHUB_SHA` there (the default branch, on `workflow_run`) says
+nothing about them. When a results file does not record its own commit (`okproof.commit`), the generated gate passes the pull
+request head it already checked against GitHub's record of the run as `OKPROOF_RECORDED_COMMIT`, and `expect-commit` compares
+that. A results file that records its own commit still takes precedence.
+
 ---
 
 Source file: docs/good-first-issues.md

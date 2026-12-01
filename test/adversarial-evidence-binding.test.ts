@@ -140,12 +140,18 @@ async function repo(): Promise<{ root: string; base: string }> {
   return { root, base: git(root, 'rev-parse', 'HEAD').trim() };
 }
 const w = (root: string, rel: string, text: string) => writeFile(join(root, '.okproof', rel), text);
+/** What a pull request is: its changes, committed. The guard reads git objects, not the working tree. */
+const commit = (root: string): void => {
+  git(root, 'add', '-A');
+  git(root, 'commit', '-qm', 'pull request change');
+};
 
 test('guard: a pull request that adds verify-1.json or changes diff-1.json is flagged, naming the file and the fix', async () => {
   const { root, base } = await repo();
   await w(root, 'verify-1.json', '{"results":[]}');
   await w(root, 'diff-1.json', '{"new":true}');
   await w(root, 'revert-1.json', '{}');
+  commit(root);
   const changes = await diffCriteria(root, '.okproof', base);
   const files = weakening(changes).filter((c) => c.kind === 'artifact-committed').map((c) => c.file);
   assert.deepEqual(files, ['.okproof/diff-1.json', '.okproof/revert-1.json', '.okproof/verify-1.json']);
@@ -163,24 +169,43 @@ test('guard: an unchanged committed file is not flagged, and line endings alone 
   const { root, base } = await repo();
   assert.deepEqual(await diffCriteria(root, '.okproof', base), []);
   await w(root, 'diff-1.json', '{"old":true}\r\n');
+  commit(root);
   assert.deepEqual(await diffCriteria(root, '.okproof', base), []);
+});
+
+test('guard: a file the job wrote during this run (not committed) is not a pull request change', async () => {
+  const { root, base } = await repo();
+  // what the differential step does before the gate runs, and a stray verifier file: output of THIS job, never committed
+  await w(root, 'diff-2.json', '{"fresh":true}');
+  await w(root, 'verify-9.json', '{"results":[]}');
+  await w(root, join('repro', '3.json'), '{"version":1}');
+  await w(root, 'quarantine.json', '[{"test":"x"}]');
+  assert.deepEqual(await diffCriteria(root, '.okproof', base), [], 'only commits count');
+  // once it is committed it is a change like any other
+  commit(root);
+  const files = (await diffCriteria(root, '.okproof', base)).map((c) => c.file).sort();
+  assert.deepEqual(files, ['.okproof/diff-2.json', '.okproof/quarantine.json', '.okproof/verify-9.json']);
 });
 
 test('guard: a removed or changed repro file and any quarantine.json change are flagged; a new repro file is not', async () => {
   const { root, base } = await repo();
   await w(root, join('repro', '2.json'), '{"version":1}');
+  commit(root);
   assert.deepEqual(await diffCriteria(root, '.okproof', base), [], 'adding a repro file is allowed');
 
   await w(root, join('repro', '1.json'), '{"version":1,"edited":true}');
+  commit(root);
   let c = await diffCriteria(root, '.okproof', base);
   assert.deepEqual(c.map((x) => [x.kind, x.file]), [['repro-changed', '.okproof/repro/1.json']]);
 
   await rm(join(root, '.okproof', 'repro', '1.json'));
+  commit(root);
   c = await diffCriteria(root, '.okproof', base);
   assert.deepEqual(c.map((x) => [x.kind, x.file]), [['repro-removed', '.okproof/repro/1.json']]);
   assert.match(describeChange(c[0]!), /\.okproof\/repro\/1\.json was REMOVED/);
 
   await w(root, 'quarantine.json', '[{"test":"x","owner":"me","expires":"2099-01-01"}]');
+  commit(root);
   c = await diffCriteria(root, '.okproof', base);
   assert.ok(c.some((x) => x.kind === 'quarantine-changed' && x.file === '.okproof/quarantine.json'));
   assert.ok(c.every((x) => x.weakens));
@@ -189,6 +214,7 @@ test('guard: a removed or changed repro file and any quarantine.json change are 
 test('guard: the criteria-diff command fails on a committed verify file and passes with --allow-criteria-change', async () => {
   const { root, base } = await repo();
   await w(root, 'verify-1.json', '{}');
+  commit(root);
   const env = cleanEnv({ OKPROOF_NO_COMMENT: '1' });
   const bad = spawnSync(process.execPath, [cli, 'criteria-diff', '--base', base, '.okproof'], { cwd: root, encoding: 'utf8', env });
   assert.equal(bad.status, 1, bad.stdout + bad.stderr);

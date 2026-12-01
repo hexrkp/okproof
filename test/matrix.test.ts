@@ -155,3 +155,19 @@ test('a proof file that does not parse is a problem: the matrix fails and says w
   assert.equal(run('--report-only').status, 0, '--report-only never fails');
   assert.match(renderMatrixHtml(matrixFromLedgers([], [], [], ['x/<script>alert(1)</script>.md: bad'])), /Problem:<\/strong> x\/&lt;script&gt;/, 'the problem text is escaped in the page');
 });
+
+test('a proof file the ledger builder skips (oversize) is a problem: the matrix fails instead of silently losing its criteria', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'okproof-matrix-skip-'));
+  await mkdir(join(dir, '.okproof'), { recursive: true });
+  await writeFile(join(dir, '.okproof', '1.md'), '## #1 Good\n- [ ] works\n');
+  // a valid proof file, but over the size limit: readable and parseable, yet the ledger builder will not read it
+  await writeFile(join(dir, '.okproof', '2.md'), '## #2 Big\n- [ ] never counted\n' + 'x'.repeat(2 * 1024 * 1024 + 10));
+  await writeFile(join(dir, 'r.xml'), '<testsuite><testcase classname="a" name="works [okproof:1.1]" assertions="1"/></testsuite>');
+  const text = run(dir, ['matrix', '--results', 'r.xml']);
+  assert.equal(text.status, 1, text.stdout + text.stderr);
+  assert.match(text.stdout, /PROBLEM .*2\.md: was not read: it is larger than/);
+  assert.match(text.stdout, /1 proof file could not be read/);
+  const json = JSON.parse(run(dir, ['matrix', '--results', 'r.xml', '--json']).stdout);
+  assert.equal(json.ok, false);
+  assert.equal(json.problems.length, 1);
+});

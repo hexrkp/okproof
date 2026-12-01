@@ -28,6 +28,10 @@ export interface VerifyResult {
   tokens?: number;
   /** The token limit it was held to (0: none). */
   budgetTokens?: number;
+  /** Assertions that passed live during the run; a 'held' verdict needs at least one. */
+  assertionsPassed?: number;
+  /** Short descriptions of up to ten of those assertions, so a reviewer can see what backed a 'held' verdict. */
+  backedBy?: string[];
   /** Probes that matched this criterion's wording (set when probes ran). */
   probes?: string[];
 }

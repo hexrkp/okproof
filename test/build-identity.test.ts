@@ -241,3 +241,17 @@ test('a tagged testcase left open at the end of a truncated report is not a pass
   assert.deepEqual(ledger.entries.map((e: { verdict: string }) => e.verdict), ['met', 'partial']);
   assert.match(ledger.entries[1].reason, /the report ends inside the test/);
 });
+
+test('OKPROOF_RECORDED_COMMIT: below the results file own commit, above GITHUB_SHA, ignored unless it is a hex commit', async () => {
+  const { recordedIdentity } = await import('../src/build-identity.js');
+  const a = 'a'.repeat(40);
+  const b = 'b'.repeat(40);
+  const c = 'c'.repeat(40);
+  const noMeta = recordedIdentity(undefined, { GITHUB_SHA: a, OKPROOF_RECORDED_COMMIT: b });
+  assert.equal(noMeta.commit, b);
+  assert.equal(noMeta.source, 'env');
+  assert.equal(recordedIdentity({ commit: c } as never, { GITHUB_SHA: a, OKPROOF_RECORDED_COMMIT: b }).commit, c, 'the results own commit wins');
+  assert.equal(recordedIdentity(undefined, { GITHUB_SHA: a, OKPROOF_RECORDED_COMMIT: 'not-a-sha' }).commit, a, 'a value that is not a commit is ignored');
+  assert.equal(recordedIdentity(undefined, { GITHUB_SHA: a }).commit, a, 'without it nothing changes');
+  assert.equal(recordedIdentity(undefined, { OKPROOF_RECORDED_COMMIT: b.toUpperCase() }).commit, b, 'case is normalised');
+});

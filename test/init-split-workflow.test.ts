@@ -130,3 +130,12 @@ test('runInit rejects split without workflow, and the CLI exits 2', async () => 
   assert.equal(ok.status, 0, ok.stderr);
   assert.match(await readFile(join(cwd, SPLIT_GATE_FILE), 'utf8'), /^# okproof, part 2 of 2/);
 });
+
+test('the split gate hands its checked pull request head to okproof as the recorded commit', async () => {
+  const { workflowsFor } = await import('../src/init.js');
+  const { gate } = workflowsFor({ runner: 'playwright', ref: { uses: 'okproof/okproof@' + 'a'.repeat(40), version: '0.9.0', comments: [] } as never });
+  assert.match(gate, /OKPROOF_RECORDED_COMMIT: \$\{\{ steps\.pr\.outputs\.head_sha \}\}/);
+  // and it is set on the okproof step, before its inputs
+  const step = gate.slice(gate.indexOf('- id: okproof'));
+  assert.ok(step.indexOf('OKPROOF_RECORDED_COMMIT') < step.indexOf('expect-commit:'));
+});

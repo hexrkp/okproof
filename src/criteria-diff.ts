@@ -151,6 +151,8 @@ export function criteriaProblems(changes: CriteriaChange[]): string[] {
 // ------------------------------------------------------------------ side files
 
 const same = (a: string, b: string): boolean => a.split('\r\n').join('\n') === b.split('\r\n').join('\n');
+/** A side file larger than this is not compared by content: it counts as changed. */
+const MAX_SIDE_FILE_BYTES = 1_000_000;
 const isArtifact = (name: string): boolean => (name.startsWith('verify-') || name.startsWith('diff-') || name.startsWith('revert-')) && name.endsWith('.json');
 
 /**
@@ -160,20 +162,22 @@ const isArtifact = (name: string): boolean => (name.startsWith('verify-') || nam
 export async function diffProofSideFiles(root: string, dirRel: string, baseSha: string): Promise<CriteriaChange[]> {
   const prefix = dirRel.split(sep).join('/').replace(/^\.\//, '').replace(/\/$/, '');
   const at = (rel: string): string => (prefix === '' ? rel : `${prefix}/${rel}`);
-  const dirAbs = resolve(root, dirRel);
-  const baseNames = new Set<string>();
-  const listing = gitOut(root, ['ls-tree', '-r', '--name-only', baseSha, '--', prefix === '' ? '.' : prefix]);
-  for (const path of listing ? listing.split('\n') : []) if (path !== '') baseNames.add(path);
-  const headNames = new Set<string>();
-  const addHead = async (sub: string): Promise<void> => {
-    try {
-      for (const n of await readdir(join(dirAbs, sub))) headNames.add(at(sub === '' ? n : `${sub}/${n}`));
-    } catch {
-      /* no such folder */
-    }
+  // Both sides come from git objects (the base commit and HEAD), never from the working tree. A file the job wrote during
+  // this run (the differential step writes diff-<n>.json before the gate) is not a change the pull request made, and a
+  // committed symlink is a blob holding its target's text, so nothing is followed and nothing outside the repository is read.
+  const namesAt = (rev: string): Set<string> => {
+    const names = new Set<string>();
+    const listing = gitOut(root, ['ls-tree', '-r', '--name-only', rev, '--', prefix === '' ? '.' : prefix]);
+    for (const path of listing ? listing.split('\n') : []) if (path !== '') names.add(path);
+    return names;
   };
-  await addHead('');
-  await addHead('repro');
+  const baseNames = namesAt(baseSha);
+  const headNames = namesAt('HEAD');
+  const textAt = (rev: string, path: string): string | undefined => {
+    const size = gitOut(root, ['cat-file', '-s', `${rev}:${path}`]);
+    if (size === undefined || Number(size) > MAX_SIDE_FILE_BYTES) return undefined; // too big to compare: counts as changed
+    return gitOut(root, ['show', `${rev}:${path}`]);
+  };
   const watched = (path: string): 'artifact' | 'quarantine' | 'repro' | undefined => {
     const rel = prefix === '' ? path : path.startsWith(`${prefix}/`) ? path.slice(prefix.length + 1) : undefined;
     if (rel === undefined) return undefined;
@@ -191,15 +195,8 @@ export async function diffProofSideFiles(root: string, dirRel: string, baseSha: 
     if (!what) continue;
     const inBase = baseNames.has(path);
     const inHead = headNames.has(path);
-    const baseText = inBase ? gitOut(root, ['show', `${baseSha}:${path}`]) : undefined;
-    let headText: string | undefined;
-    if (inHead) {
-      try {
-        headText = await readFile(join(root, path), 'utf8');
-      } catch {
-        headText = undefined;
-      }
-    }
+    const baseText = inBase ? textAt(baseSha, path) : undefined;
+    const headText = inHead ? textAt('HEAD', path) : undefined;
     const unchanged = baseText !== undefined && headText !== undefined && same(baseText, headText);
     if (unchanged) continue;
     if (what === 'repro') {

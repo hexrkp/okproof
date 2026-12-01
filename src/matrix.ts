@@ -2,9 +2,9 @@
 // issue, which criteria have no linked passing test right now? It reads proof files and test
 // results only and runs nothing. Ledgers are built exactly as the gate and `review` build them
 // (ledgersFromResults); this file only arranges them: unmet criteria first, then the met ones.
-import { access, readdir, readFile, writeFile } from 'node:fs/promises';
+import { access, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseProof } from './proof.js';
+import { parseProof, readProofFileSafe } from './proof.js';
 import { formatLevel, type EvidenceLevel } from './evidence.js';
 import type { Ledger, LedgerEntry } from './ledger.js';
 import { loadResults, splitResultsSpec } from './results-merge.js';
@@ -117,8 +117,15 @@ async function unreadableProofFiles(dir: string): Promise<string[]> {
     return out;
   }
   for (const n of names) {
+    // The same capped, symlink-refusing reader the ledger builder uses: a file it skips has no criteria in this matrix, so it
+    // has to be reported here, not just the files that fail to parse.
+    const read = await readProofFileSafe(join(dir, n));
+    if ('skipped' in read) {
+      out.push(`${norm(join(dir, n))}: was not read: it ${read.skipped}, so its criteria are missing from this matrix`);
+      continue;
+    }
     try {
-      parseProof(await readFile(join(dir, n), 'utf8'));
+      parseProof(read.text);
     } catch (e) {
       out.push(`${norm(join(dir, n))}: ${(e as Error).message}`);
     }

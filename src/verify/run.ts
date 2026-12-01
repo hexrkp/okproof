@@ -219,6 +219,8 @@ export async function verifyOne(criterion: Criterion, o: VerifyOptions & { dir: 
     usage: agent.usage,
     tokens: agent.usage.input + agent.usage.output,
     budgetTokens: agent.budgetTokens,
+    assertionsPassed: agent.assertionsPassed,
+    backedBy: agent.backedBy,
   };
 }
 

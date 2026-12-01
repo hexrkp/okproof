@@ -390,6 +390,10 @@ jobs:
           persist-credentials: false
 ${ref.comments.map((c) => `      ${c}\n`).join('')}      - id: okproof
         uses: ${ref.uses}
+        env:
+          # The tests ran in the other workflow, so GITHUB_SHA here (the default branch, on workflow_run) says nothing about them.
+          # This is the pull request head the gate already checked against GitHub's record of the run that produced the results.
+          OKPROOF_RECORDED_COMMIT: ${DOLLAR}{{ steps.pr.outputs.head_sha }}
         with:
           results: ${DOLLAR}{{ runner.temp }}/okproof-incoming/${results}
           runtime: published
