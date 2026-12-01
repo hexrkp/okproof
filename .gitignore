@@ -8,3 +8,6 @@ packaging/pypi/LICENSE
 __pycache__
 packaging/pypi/build
 packaging/crates/target
+
+# scratch builds (tsc --outDir dist-<name>) made while testing
+dist-*/

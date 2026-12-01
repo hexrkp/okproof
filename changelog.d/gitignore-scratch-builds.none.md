@@ -1,0 +1,1 @@
+- .gitignore ignores scratch build folders (dist-*/), so a test build made with --outDir cannot be committed by mistake.
