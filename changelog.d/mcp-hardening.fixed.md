@@ -1,0 +1,2 @@
+- MCP: `okproof_status` and `okproof_explain` take `results` as exactly one path inside the working directory. A value with line breaks, NUL or glob characters is refused, so it can no longer open files outside the folder or quote their content in an error. `format` is limited to `junit` or `ctrf`. Requests past 64 waiting now get JSON-RPC error -32000 "server busy" instead of growing an unbounded queue.
+- Ledger and proof writes (`okproof ingest`, `okproof_ingest_junit`, `okproof_add_criterion`) refuse a symbolic link at the file instead of overwriting its target.

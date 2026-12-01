@@ -1,0 +1,1 @@
+- The release workflow now enforces "a vX.Y.Z tag on main" in the publish job itself (tag pattern and `git merge-base --is-ancestor` against `main`) before any test, build or publish step runs, instead of relying on the `npm` environment settings. It also publishes the exact tarball it attested, not a second pack of the same tree.

@@ -120,6 +120,26 @@ okproof verify --url http://localhost:3000 \
 Cookie and header values are never printed or written to `.okproof/`. Keep the
 storage-state file out of git.
 
+## What `verify` does not protect against
+
+`okproof verify` drives a real Chrome and, on the model path, a model API. Read this before pointing it at anything
+that matters.
+
+- **The DevTools endpoint is unauthenticated.** Chrome is started with `--remote-debugging-port=0`: a random localhost TCP
+  port that any other local user or process on the machine can connect to while the run lasts. There is no token, and
+  okproof does not pass `--remote-allow-origins`. Do not run `verify` on a shared machine with sessions you cannot lose.
+  (Switching to `--remote-debugging-pipe` is not done yet.)
+- **The model sees the page.** On the model path, accessibility snapshots and screenshots are sent to the model API. If
+  you pass `--header`, `--storage-state`, `--cookie` or `--login`, those pages can be from an authenticated session and
+  can contain personal or confidential data. `--probes-only` and `--replay-only` send nothing to a model.
+- **`--read-only` and the origin scope are guard rails, not a sandbox.** Read-only refuses clicks on controls named like
+  delete, pay or confirm, Enter inside a form, and state-changing links in `--check-links`, but it matches names, not
+  behaviour, and a page can still change state in ways no name reveals. The origin scope stops `goto`, a `--url` or
+  repro `baseUrl` that is not http(s), and (after the fact) a click or redirect that lands on another origin unless
+  `--allow-external-navigation` is passed; it does not block the request that caused the navigation, and subresources
+  and scripts from other hosts still load.
+- **Do not run `verify` against untrusted pages with real credentials.** Use a disposable environment and test accounts.
+
 ## Optional peer dependency
 
 `@anthropic-ai/sdk` is an optional peer dependency, needed only by

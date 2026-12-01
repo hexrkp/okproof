@@ -1,0 +1,1 @@
+- CI: checkouts no longer persist the token in `.git/config` (ci, codeql, dco); the DCO check requires a `Signed-off-by` that matches the commit author or committer; the Action self-test re-runs when an override label is added or removed.

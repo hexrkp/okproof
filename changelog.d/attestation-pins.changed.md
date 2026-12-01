@@ -1,0 +1,1 @@
+- `okproof attestation verify` takes `--signer-workflow` and `--source-ref` to pin the workflow file and ref that signed, reads the attestation whose subject is the ledger you pass, passes the file after `--`, and fails when the ledger's own `proven` disagrees with the signed predicate. The header comment no longer claims more than `--repo` checks.

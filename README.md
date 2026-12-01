@@ -296,7 +296,8 @@ A committed ledger is only a claim, so in CI gate from the job's own results:
 `npx okproof gate --results junit.xml --require-issues 142,143` rebuilds the
 ledgers in memory and ignores committed ones (the Action does this when its
 `results` input is set). Do not commit `.okproof/ledger-*`. See
-[docs/trust.md](docs/trust.md).
+[docs/trust.md](docs/trust.md). What one source-only security pass found, fixed and left alone is in
+[docs/security-audit-notes.md](docs/security-audit-notes.md).
 
 ### Protect `.okproof/` with CODEOWNERS
 
@@ -927,20 +928,34 @@ reproduces, so a fixed bug becomes a free regression check in CI. A replay never
 leaves the app origin: a `goto` to another host is refused (exit 1, `REFUSED`), and
 `--header`, `--storage-state` and `--login` credentials are sent to the app origin only.
 With any of them, `--replay-only` needs `--url` and refuses a repro recorded against
-another origin. `--json [file]` writes the results for `okproof gate --replays`.
+another origin. Without `--url`, the base URL comes from the repro file: it must be `http` or `https`,
+and a loopback, link-local or private host recorded in a repro is refused unless you pass `--url`
+yourself (a repro committed to a repository is data from whoever committed it). `--url` must be
+`http` or `https` for every `verify` run. The base URL stored in `repro/*.json` and `verify-*.json`
+keeps only the origin and path (no query string, fragment or credentials; a `--url` that has any prints
+a warning). `--json [file]` writes the results for `okproof gate --replays`.
 
 **Cost and safety flags for `verify`.**
 
 - `--dry-run` prints the planned criteria, which probes would go first, and a rough
   token ceiling. It starts no browser and no model and needs no key.
 - `--read-only` refuses clicks on controls named like delete, remove, destroy, drop,
-  pay, purchase, transfer or cancel subscription. It is on by default when `CI=true`;
-  `--allow-destructive` turns it off (use a disposable environment). The check reads
+  pay, purchase, transfer, cancel subscription, confirm, yes, ok, checkout, submit or place order,
+  and refuses pressing Enter inside a form or typing text that contains a newline. It is on by default
+  when `CI=true`; `--allow-destructive` turns it off (use a disposable environment). The check reads
   the control's name, so it is a guard rail, not a sandbox.
+- `--allow-external-navigation` lets the run keep acting after a click, redirect or history step has taken the
+  page off the app origin. By default the next action is refused and the run reports `REFUSED`. The request that
+  caused the navigation is still sent; see [docs/trust.md](docs/trust.md).
+- `--max-steps n` must be an integer from 1 to 200 and `--budget-tokens n` a non-negative integer; both are
+  checked before anything starts, also with `--dry-run`. The token budget is checked before each model call
+  (the previous call's cost is counted) as well as after.
 - `--confirm 2of3` replays each finding three times and counts it only when two
   replays show it (default `1of1`). Also applies to `--replay-only`.
 - `--concurrency n` tries up to n criteria at once with `--no-probes` (default 1).
-- `--check-links` turns on the broken-link detector (same origin, at most 20 links).
+- `--check-links` turns on the broken-link detector (same origin by parsed URL, at most 20 links; redirects to
+  another origin are not followed; with `--read-only` only `HEAD` is sent and links that look state-changing, such as
+  `/logout`, `/delete` or `/unsubscribe`, are skipped).
 - On Linux as root, Chrome starts with `--no-sandbox` (containers need it) and okproof
   prints a warning: point it only at apps you trust, or run it as a non-root user.
 
