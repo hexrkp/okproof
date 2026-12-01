@@ -124,9 +124,19 @@ function describeAssertion(a: Action): string {
   }
 }
 
+/** Lower-cases A-Z only, so the result has the same length as the input: toLowerCase() turns 'İ' into two code units and would shift every later index. */
+function asciiLower(s: string): string {
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    out += c >= 65 && c <= 90 ? String.fromCharCode(c + 32) : s[i];
+  }
+  return out;
+}
+
 /** Replaces the "<" of anything that looks like a `tag` tag (any case, optional slash and spaces) with "&lt;". Plain scanning, no RegExp. */
 function defang(text: string, tag: string): string {
-  const lower = text.toLowerCase();
+  const lower = asciiLower(text);
   let out = '';
   for (let i = 0; i < text.length; i++) {
     if (text[i] === '<') {
@@ -287,8 +297,20 @@ export async function verifyCriterion(opts: VerifyCriterionOptions): Promise<Age
       case 'reload': action = { type: 'reload' }; break;
       case 'back': action = { type: 'back' }; break;
       case 'set_offline': action = { type: 'offline', on: input.on === true }; break;
-      case 'assert_text': action = { type: 'assertText', text: s('text'), present: input.present !== false }; break;
-      case 'assert_url': action = { type: 'assertUrl', includes: s('includes') }; break;
+      case 'assert_text': {
+        const text = s('text');
+        // An empty text is found on every page: it would pass and could back a 'held' verdict with nothing checked.
+        if (text.trim() === '') return part('ERROR: assert_text needs a non-empty text to look for.', true);
+        action = { type: 'assertText', text, present: input.present !== false };
+        break;
+      }
+      case 'assert_url': {
+        const includes = s('includes');
+        // url.includes('') is always true: refuse an assertion that cannot fail.
+        if (includes.trim() === '') return part('ERROR: assert_url needs a non-empty substring of the URL.', true);
+        action = { type: 'assertUrl', includes };
+        break;
+      }
       case 'assert_no_problems': action = { type: 'assertNoProblems' }; break;
       default:
         return part(`Unknown tool ${call.name}.`, true);

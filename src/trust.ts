@@ -5,7 +5,7 @@
 // memory from this job's test results (`okproof gate --results`) and ignore
 // whatever is committed. This file also holds the checks that stop a proof file
 // from being renamed or swapped for a different issue's.
-import { readFile, readdir } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { evaluateGate, parseIssueList, proofNameProblems, requiredIssueProblems } from './gate.js';
 import { buildLedger, parseLedgerText, type Ledger, type TestOutcome } from './ledger.js';
@@ -14,7 +14,7 @@ import { loadResults, parseResults, runIdentity, sha256Hex, splitResultsSpec, ty
 import type { LintResult } from './lint.js';
 import { prepareOutcomes } from './prepare.js';
 import type { TagScope } from './tag-scope.js';
-import { parseProof } from './proof.js';
+import { parseProof, readJsonFileSafe, readProofFileSafe } from './proof.js';
 import { applyVerifyFile, readVerifyFile } from './verify/ledger.js';
 import { assessMetas } from './build-identity.js';
 import { readAdversarialDetailed, type EvidenceLevel } from './evidence.js';
@@ -78,7 +78,9 @@ export async function ledgersFromResults(dir: string, results: string | string[]
   const assessed = await assessMetas(loaded.metas);
   const ledgers: Ledger[] = [];
   for (const name of await proofNames(dir)) {
-    const source = await readFile(join(dir, name), 'utf8');
+    const read = await readProofFileSafe(join(dir, name));
+    if ('skipped' in read) continue; // a symlink or oversize proof file: evaluateGate reports it
+    const source = read.text;
     let proof;
     try {
       proof = parseProof(source);
@@ -120,7 +122,12 @@ export async function unboundLedgerWarnings(dir: string): Promise<string[]> {
   }
   for (const n of names.sort()) {
     try {
-      const parsed = parseLedgerText(await readFile(join(dir, n), 'utf8'));
+      const read = await readJsonFileSafe(join(dir, n));
+      if ('skipped' in read) {
+        lines.push(`warning: ${n} was not read: it ${read.skipped}.`);
+        continue;
+      }
+      const parsed = parseLedgerText(read.text);
       if (!parsed.ok) continue; // evaluateGate fails the gate with the reasons
       if (!parsed.ledger.results_sha256) lines.push(`warning: ${n} records no results_sha256, so it was not written by okproof ingest.`);
     } catch {

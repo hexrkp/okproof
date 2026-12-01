@@ -202,7 +202,8 @@ test('action.yml: the E4 base comparison covers every proof folder, not only dir
   const step = yml.slice(start, yml.indexOf('- name:', start + 10));
   assert.match(step, /PROOF_DIRS: \$\{\{ inputs\.proof-dirs \}\}/, 'the step must receive proof-dirs');
   assert.match(step, /\$\{PROOF_DIRS:-\$DIR\}/, 'it must iterate proof-dirs, falling back to dir');
-  assert.match(step, /git diff --quiet FETCH_HEAD HEAD -- "\$d"/, 'it must diff each folder');
+  assert.match(step, /git diff --quiet "\$base_sha" HEAD -- "\$d"/, 'it must diff each folder against the commit it reported');
+  assert.doesNotMatch(step, /git diff --quiet FETCH_HEAD/, 'FETCH_HEAD can move after the sha is reported');
 });
 
 test('split workflows pin okproof to the release sha, and every action to a full sha', () => {

@@ -263,7 +263,7 @@ runs:
           # would show changes made on the base branch as if this pull request made them. Deepen the history of HEAD
           # and of the base branch in growing steps until a merge base exists. Capped: 50+100+200+400+800+1600 commits.
           # A failed deepen is not an error here; the warning below says what is left. The base fetch runs last in
-          # each round so FETCH_HEAD stays the base branch tip (used by the diff below and the later steps).
+          # each round, and the diff below uses base_sha (the exact commit reported as `sha`), not FETCH_HEAD, which a later fetch in this step can move.
           base_sha="$(git rev-parse FETCH_HEAD)"
           if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
             head_sha="$(git rev-parse HEAD)"
@@ -279,7 +279,7 @@ runs:
           match=true
           while IFS= read -r d; do
             [ -n "$d" ] || continue
-            if ! git diff --quiet FETCH_HEAD HEAD -- "$d" 2>/dev/null; then match=false; break; fi
+            if ! git diff --quiet "$base_sha" HEAD -- "$d" 2>/dev/null; then match=false; break; fi
           done <<< "${PROOF_DIRS:-$DIR}"
         fi
         echo "matches=$match" >> "$GITHUB_OUTPUT"

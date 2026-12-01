@@ -1501,6 +1501,9 @@ When the gate, `finalize` or `trust` reads the files (`readAdversarial`):
    downloaded from a CI artifact.
 
 Ignored files are not an error: they supply no evidence, and the criterion falls short of its level with the usual gap text.
+One exception, on purpose: a verifier *refutation* (a result with the verdict `refuted` in a `verify-<n>.json` whose criteria hash matches) is
+still applied without the run stamp, because it can only make a criterion fail and never raise its level. A committed refutation is a
+record a reviewer can see and the guard below flags; it cannot lift a criterion.
 `readAdversarialDetailed(dir, proof, options?)` returns `{ evidence, ignored }`; `ignored` has one sentence per ignored file saying why
 (no criteriaHash, stale criteriaHash, not produced by this job). `readAdversarial` returns the evidence map only.
 

@@ -280,7 +280,9 @@ function headingHasHash(line: string): boolean {
 
 /** True for any level-2 heading line (`## ...`, not `###`), whether or not it reads as `## #<id>`. */
 function isLevel2Heading(line: string): boolean {
-  return line.startsWith('##') && isSpace(line.charCodeAt(2));
+  let at = 0;
+  while (at < 3 && line.charCodeAt(at) === 32) at++; // Markdown allows up to three spaces before the hashes (four is a code block)
+  return line.startsWith('##', at) && isSpace(line.charCodeAt(at + 2));
 }
 
 export function parseProof(source: string): ProofFile {
@@ -309,7 +311,7 @@ export function parseProof(source: string): ProofFile {
     if (heading && issue && headingHasHash(line)) {
       throw new Error(`Proof file for #${issue} has a second issue heading "## #${heading.id}". One proof file covers one issue; put the other issue in its own file.`);
     }
-    if (issue && isLevel2Heading(line)) extra = { line: n + 1, text: line.slice(2).trim() };
+    if (issue && isLevel2Heading(line)) extra = { line: n + 1, text: line.trimStart().slice(2).trim() };
     if (heading && !issue) {
       issue = heading.id;
       ({ title, requireVerify, placeholder } = splitHeadingFlags(heading.rest));
