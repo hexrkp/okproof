@@ -144,11 +144,17 @@ export interface GateArgs {
   base?: string;
   /** A reviewer approved the criteria changes. */
   allowCriteriaChange: boolean;
+  /** A reviewer approved the test changes (deleted, skipped, snapshot rewritten). */
+  allowTestChange: boolean;
+  /** With --base: do not run the criteria comparison. */
+  skipCriteriaCheck: boolean;
+  /** With --base: do not run the test-tampering check. */
+  skipTamperCheck: boolean;
 }
 
 /** Parses the arguments after `okproof gate`. `--format` and `--lint` are handled by the caller. */
 export function parseGateArgs(list: string[]): GateArgs {
-  const out: GateArgs = { dirs: [], results: [], requireIssues: [], allowEmpty: false, allowPreexisting: false, allowUncovered: false, allowSurvivors: false, requireVerify: false, allowQuarantined: false, json: false, requireReplays: false, allowCriteriaChange: false };
+  const out: GateArgs = { dirs: [], results: [], requireIssues: [], allowEmpty: false, allowPreexisting: false, allowUncovered: false, allowSurvivors: false, requireVerify: false, allowQuarantined: false, json: false, requireReplays: false, allowCriteriaChange: false, allowTestChange: false, skipCriteriaCheck: false, skipTamperCheck: false };
   const dirFlags: string[] = [];
   let positional: string | undefined;
   const need = (flag: string, v: string | undefined): string => {
@@ -166,6 +172,9 @@ export function parseGateArgs(list: string[]): GateArgs {
     else if (a === '--json') out.json = true;
     else if (a === '--require-replays') out.requireReplays = true;
     else if (a === '--allow-criteria-change') out.allowCriteriaChange = true;
+    else if (a === '--allow-test-change') out.allowTestChange = true;
+    else if (a === '--skip-criteria-check') out.skipCriteriaCheck = true;
+    else if (a === '--skip-tamper-check') out.skipTamperCheck = true;
     else if (a === '--base') out.base = need(a, list[++i]);
     else if (a.startsWith('--base=')) out.base = a.slice('--base='.length);
     else if (a === '--replays') out.replays = need(a, list[++i]);

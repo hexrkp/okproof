@@ -171,7 +171,7 @@ export async function runGate(list: string[], opts: RunGateOptions): Promise<num
         return 2;
       }
     }
-    const result = await evaluateGate(dir, { allowEmpty: a.allowEmpty, requireVerify: a.requireVerify, ledgers, allowPreexisting: a.allowPreexisting, allowUncovered: a.allowUncovered, allowSurvivors: a.allowSurvivors, minLevel: opts.minLevel, replays, requireReplays: a.requireReplays, ...(criteriaRoot && criteriaBase ? { criteria: { root: criteriaRoot, dirRel: proofDirRelative(criteriaRoot, dir), baseSha: criteriaBase, allow: a.allowCriteriaChange } } : {}) });
+    const result = await evaluateGate(dir, { allowEmpty: a.allowEmpty, requireVerify: a.requireVerify, ledgers, allowPreexisting: a.allowPreexisting, allowUncovered: a.allowUncovered, allowSurvivors: a.allowSurvivors, minLevel: opts.minLevel, replays, requireReplays: a.requireReplays, ...(criteriaRoot && criteriaBase && !a.skipCriteriaCheck ? { criteria: { root: criteriaRoot, dirRel: proofDirRelative(criteriaRoot, dir), baseSha: criteriaBase, allow: a.allowCriteriaChange } } : {}), ...(criteriaRoot && criteriaBase && !a.skipTamperCheck && dir === a.dirs[0] ? { tamper: { root: criteriaRoot, baseSha: criteriaBase, allow: a.allowTestChange } } : {}) });
     const names = await proofNameProblems(dir);
     results.push({ dir, ok: result.ok && names.length === 0, problems: [...result.problems, ...names], notes: result.notes, ...(ledgers ? { ledgers } : {}) });
     group.ledgers = ledgers ?? (await committedLedgers(dir));

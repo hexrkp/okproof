@@ -669,6 +669,18 @@ event, so the workflow must also run when labels change: `on: pull_request: type
 (`okproof init --workflow` writes that). If `base-ref` is set but the base branch cannot be fetched, the gate fails instead of skipping the guard; `reviewer-table` writes the table
 to the job summary. Both need the base branch (`base-ref`). More for reviewers: [docs/reviewing-prs.md](docs/reviewing-prs.md).
 
+The same diff also shows what a pull request did to the **tests**. **`okproof tamper-check --base origin/main`** (and
+`gate --base`, which runs it too) fails on changes that can make a criterion pass without proving it: a test deleted
+(one whose title is declared nowhere else, so moving a test to another file is fine, but renaming its title is reported as a removal), `.skip`, `xit`, `@Disabled`, `@pytest.mark.skip`
+and similar added, `.only` or `fit` added (the rest of the run is skipped), a snapshot file rewritten, or a
+`process.exit(0)` / `sys.exit(0)` added. Fewer assertions than before is a warning, never a failure. A reviewer allows a
+deliberate change with the **`okproof-test-change`** label (the Action's `tamper-guard`, on by default) or
+`--allow-test-change`. This reads the diff: it knows test titles in JavaScript, TypeScript, Python and Go, and the
+skip, only, snapshot and exit checks work on any language's test files; it is a heuristic that says "look here", not a
+proof, and a reviewer decides. A marker inside a string or a trailing comment is data and is ignored (a test of a tool
+like this one is full of them); it reads one line at a time, so a template literal that was opened on an earlier line is
+not known to be open. `--skip-tamper-check` and `--skip-criteria-check` turn either comparison off for `gate --base`.
+
 An issue that keeps its cases in a table (ID, case, expected) works too:
 `okproof sync --issue 142 --table "Test cases" --id-col ID --text-col Expected` makes each row a criterion whose stable
 id is the case id, so a test tagged `[okproof:142.s1]` keeps pointing at case S1 whatever happens to the row order.
