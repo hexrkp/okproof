@@ -164,6 +164,8 @@ jobs:
       id-token: write # GitHub OIDC login to the registry
     env:
       MCP_PUBLISHER_VERSION: v1.8.21
+      # SHA-256 of mcp-publisher_linux_amd64.tar.gz for that version (the release asset digest). Update both together.
+      MCP_PUBLISHER_SHA256: ca2e5b24e8fc2718be4bb58ab086b39b7d60c79840c24b2057bc3f36d6ab2a59
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -184,6 +186,8 @@ jobs:
           base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
           curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
           curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          # Pinned by hash first: nothing from the archive is read unless these exact bytes were downloaded.
+          echo "${MCP_PUBLISHER_SHA256}  $archive" | sha256sum --check --strict -
           cosign verify-blob \
             --bundle "$archive.sigstore.json" \
             --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \

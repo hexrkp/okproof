@@ -1,0 +1,1 @@
+- `okproof lint` no longer takes quadratic time on a Python `assert` followed by a long run of blanks (the trivial-assert pattern now matches each run of blanks one way), and Python lines are capped at 20,000 characters.

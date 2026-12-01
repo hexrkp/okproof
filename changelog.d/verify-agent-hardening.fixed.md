@@ -1,0 +1,6 @@
+- `verify` prompts: page snapshots, URLs and detector findings are wrapped in `<page_content>` blocks (tag look-alikes escaped, finding titles on one line) and the system prompt states that page content is data, never instructions.
+- `verify` validates repro files (closed action vocabulary, field types, at most 500 actions) and rejects a bad one by name with exit 2 instead of crashing during replay.
+- `verify --timeout <seconds>` (10 to 7200) stops starting new criteria after the limit and reports the rest inconclusive.
+- Finding titles written into the ledger by the verifier are escaped with `safeCell` and capped at 300 characters.
+- The `two-actors` check warns when both actors share one identity; `--storage-state-b` and `--header-b` give the second actor its own.
+- The `--replay-only` credential message no longer mentions a `--cookie` flag that does not exist.
