@@ -15,7 +15,8 @@ is not finished until okproof says so.
    `okproof_ingest_junit`.
 4. **Before saying the task is done, call `okproof_status`.** If it says "Not done",
    work through its "Next steps". Do not report completion while any criterion is
-   failed or untested.
+   failed or untested. `okproof_explain` with a criterion id (e.g. `142.3`) says why one
+   criterion is in its state and which tests claim it.
 
 If the okproof tools (`okproof_criteria`, `okproof_status`, ...) are not available in this session, the
 MCP server is not connected. Do not skip the check: use the CLI from the repo root instead.

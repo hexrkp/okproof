@@ -40,7 +40,7 @@ try {
   const info = JSON.parse(pack.stdout)[0];
   ok(`packed ${info.filename} (${info.files.length} files, ${(info.size / 1024).toFixed(1)} kB)`);
   const packed = new Set(info.files.map((f) => f.path));
-  for (const want of ['package.json', 'README.md', 'LICENSE', 'NOTICE', 'TRADEMARK.md', 'dist/src/cli.js', 'skills/okproof/SKILL.md']) {
+  for (const want of ['package.json', 'README.md', 'LICENSE', 'NOTICE', 'TRADEMARK.md', 'dist/src/cli.js', 'skills/okproof/SKILL.md', 'skills/okproof/hooks/okproof-stop.mjs', 'skills/okproof/hooks/okproof-protect.mjs']) {
     if (!packed.has(want)) fail(`tarball is missing ${want}`);
   }
   for (const path of packed) {

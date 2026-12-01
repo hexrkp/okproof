@@ -93,26 +93,23 @@ export interface ExplainOptions {
   json?: boolean;
 }
 
-/** `okproof explain <id> [--dir d]... [--results r]... [--json]`. Returns the exit code. */
-export async function runExplain(list: string[], opts: ExplainOptions = {}): Promise<number> {
-  let results: string[];
-  let dirs: string[];
-  let id: string | undefined;
-  try {
-    const r = takeValues(list, 'results');
-    const d = takeValues(r.rest, 'dir');
-    const rest = d.rest.filter((a) => a !== '--json');
-    const unknown = rest.find((a) => a.startsWith('--'));
-    if (unknown) throw new Error(`Unknown option ${unknown} for okproof explain.`);
-    id = rest[0];
-    results = r.values;
-    dirs = proofDirs(d.values, rest[1]);
-    if (id === undefined) throw new Error('Name the criterion: okproof explain <issue>.<n> (for example okproof explain 142.3).');
-  } catch (e) {
-    console.error((e as Error).message);
-    return 2;
-  }
-  const json = opts.json === true || list.includes('--json');
+/** What explaining one criterion produced: the lines to print, or the error to show. No console output. */
+export type ExplainOutcome = { ok: true; lines: string[] } | { ok: false; error: string };
+
+export interface ExplainRequest {
+  id: string;
+  /** Proof folders to search, as paths readable from the working directory. */
+  dirs: string[];
+  /** Results files or globs; empty means read the committed ledger. */
+  results: string[];
+  json?: boolean;
+  /** How to name the folders in the "no such criterion" error. Default: `dirs`. */
+  shownDirs?: string[];
+}
+
+/** The engine behind `okproof explain` and the okproof_explain MCP tool. Never writes to the console. */
+export async function explainCriterion(req: ExplainRequest, opts: ExplainOptions = {}): Promise<ExplainOutcome> {
+  const { id, dirs, results } = req;
   for (const dir of dirs) {
     let names: string[] = [];
     try {
@@ -137,8 +134,7 @@ export async function runExplain(list: string[], opts: ExplainOptions = {}): Pro
         try {
           ledgers = await ledgersFromResults(dir, results, { format: opts.format, strictAssertions: opts.strictAssertions, lint: opts.lint, minLevel: opts.minLevel, tagScope: opts.tagScope, allowQuarantined: opts.allowQuarantined, report: (l) => quiet.push(l) });
         } catch (e) {
-          console.error(`Could not read test results: ${(e as Error).message}`);
-          return 2;
+          return { ok: false, error: `Could not read test results: ${(e as Error).message}` };
         }
         entry = ledgers.find((l) => l.issue === proof.issue)?.entries.find((e) => e.id === id);
         source = 'results';
@@ -152,11 +148,37 @@ export async function runExplain(list: string[], opts: ExplainOptions = {}): Pro
         }
       }
       const x = explainEntry(proof, criterion, entry, source);
-      if (json) console.log(JSON.stringify(x));
-      else for (const line of renderExplained(x)) console.log(line);
-      return 0;
+      return { ok: true, lines: req.json ? [JSON.stringify(x)] : renderExplained(x) };
     }
   }
-  console.error(`No criterion ${id} in ${dirs.join(', ')}. okproof check lists the ids.`);
-  return 2;
+  return { ok: false, error: `No criterion ${id} in ${(req.shownDirs ?? dirs).join(', ')}. okproof check lists the ids.` };
+}
+
+/** `okproof explain <id> [--dir d]... [--results r]... [--json]`. Returns the exit code. */
+export async function runExplain(list: string[], opts: ExplainOptions = {}): Promise<number> {
+  let results: string[];
+  let dirs: string[];
+  let id: string | undefined;
+  try {
+    const r = takeValues(list, 'results');
+    const d = takeValues(r.rest, 'dir');
+    const rest = d.rest.filter((a) => a !== '--json');
+    const unknown = rest.find((a) => a.startsWith('--'));
+    if (unknown) throw new Error(`Unknown option ${unknown} for okproof explain.`);
+    id = rest[0];
+    results = r.values;
+    dirs = proofDirs(d.values, rest[1]);
+    if (id === undefined) throw new Error('Name the criterion: okproof explain <issue>.<n> (for example okproof explain 142.3).');
+  } catch (e) {
+    console.error((e as Error).message);
+    return 2;
+  }
+  const json = opts.json === true || list.includes('--json');
+  const out = await explainCriterion({ id, dirs, results, json }, opts);
+  if (!out.ok) {
+    console.error(out.error);
+    return 2;
+  }
+  for (const line of out.lines) console.log(line);
+  return 0;
 }
