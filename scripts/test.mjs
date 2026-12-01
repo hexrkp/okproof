@@ -1,7 +1,12 @@
 // Runs the compiled tests the same way on Node 20 and 22, Windows and Linux.
 // `--coverage` adds Node's built-in coverage report (no dependency, no threshold): it only prints.
-import { readdirSync } from 'node:fs';
+//
+// A test file that fails is run once more on its own (only the files that failed, not the whole suite). A file that
+// passes the second time is reported as FLAKY, loudly, in the log and the job summary, and does not fail the run; a
+// file that fails twice fails it. Set OKPROOF_NO_RETRY=1 to turn the retry off (use it when fixing a flaky test).
+import { readdirSync, readFileSync, writeFileSync, appendFileSync, rmSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 
 const dir = join('dist', 'test');
@@ -11,5 +16,36 @@ if (files.length === 0) {
   process.exit(1);
 }
 const coverage = process.argv.includes('--coverage') ? ['--experimental-test-coverage'] : [];
-const { status } = spawnSync(process.execPath, ['--test', ...coverage, ...files], { stdio: 'inherit' });
-process.exit(status ?? 1);
+const retry = process.env.OKPROOF_NO_RETRY !== '1' && coverage.length === 0;
+const reporter = new URL('./failed-files-reporter.mjs', import.meta.url).href;
+const tmp = mkdtempSync(join(tmpdir(), 'okproof-test-'));
+const failedList = join(tmp, 'failed.txt');
+writeFileSync(failedList, '');
+
+const reporters = retry
+  ? ['--test-reporter=spec', '--test-reporter-destination=stdout', `--test-reporter=${reporter}`, `--test-reporter-destination=${join(tmp, 'ignored.txt')}`]
+  : [];
+const first = spawnSync(process.execPath, ['--test', ...coverage, ...reporters, ...files], { stdio: 'inherit', env: { ...process.env, OKPROOF_FAILED_FILES: failedList } });
+let status = first.status ?? 1;
+
+if (status !== 0 && retry) {
+  const failed = [...new Set(readFileSync(failedList, 'utf8').split('\n').map((l) => l.trim()).filter(Boolean))];
+  if (failed.length === 0) {
+    console.error('\nThe run failed but no failing test file was recorded, so nothing is retried.');
+  } else {
+    console.error(`\nRetrying ${failed.length} failed test file(s) once: ${failed.join(', ')}`);
+    const second = spawnSync(process.execPath, ['--test', ...failed], { stdio: 'inherit' });
+    if (second.status === 0) {
+      const note = `FLAKY: passed on retry, failed the first time: ${failed.join(', ')}`;
+      console.error(`\n${note}\nThis is a flaky test. Fix it; the run is not failed because of it.`);
+      if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Flaky test\n${note}\n`);
+      if (process.env.GITHUB_ACTIONS) console.log(`::warning title=Flaky test::${note}`);
+      status = 0;
+    } else {
+      console.error('\nThe retry failed too, so this is a real failure.');
+      status = second.status ?? 1;
+    }
+  }
+}
+rmSync(tmp, { recursive: true, force: true });
+process.exit(status);
