@@ -4,7 +4,7 @@
 import type { Page } from '../driver/index.js';
 import { execute, isAssertion, type Action } from './actions.js';
 import { Detectors, type Finding } from './detectors.js';
-import { validateBaseUrl } from './safety.js';
+import { gotoOriginRefusal, validateBaseUrl } from './safety.js';
 
 export interface StepResult {
   index: number;
@@ -39,19 +39,12 @@ export async function replay(actions: Action[], page: Page, opts: ReplayOptions)
   validateBaseUrl(opts.baseUrl); // http(s) only; the loopback rule for repro-sourced URLs is applied in replayOnly
   const detectors = new Detectors(page, { baseUrl: opts.baseUrl, checkLinks: opts.checkLinks });
   const result: ReplayResult = { steps: [], findings: [], assertionFailed: new Map() };
-  const appOrigin = new URL(opts.baseUrl).origin;
   for (let i = 0; i < actions.length; i++) {
     const action = actions[i]!;
     if (action.type === 'goto') {
       // A repro file is data from the repository: it must not steer the replay to another host.
-      let target: string;
-      try {
-        target = new URL(action.url, opts.baseUrl).origin;
-      } catch {
-        target = '';
-      }
-      if (target !== appOrigin) {
-        const error = `goto ${JSON.stringify(action.url)} refused: it leaves the app origin ${appOrigin}`;
+      const error = gotoOriginRefusal(opts.baseUrl, action.url);
+      if (error) {
         result.steps.push({ index: i, action, ran: false, error });
         result.abortedAt = i;
         result.abortReason = error;

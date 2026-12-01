@@ -35,6 +35,7 @@ class FakePage {
   async type(): Promise<void> {}
   async press(): Promise<void> {}
   async evaluate<T>(expression: string): Promise<T> {
+    if (expression.includes('innerText')) return this.text() as T;
     if (expression.includes('readyState')) return 'complete' as T;
     if (expression.includes('scrollWidth')) return { scrollWidth: 800, innerWidth: 800 } as T;
     if (expression.includes('querySelectorAll')) return [] as T;
@@ -49,6 +50,8 @@ class FakePage {
 
 const asPage = (p: FakePage): Page => p as unknown as Page;
 const click: ScriptedStep = { toolCalls: [{ name: 'click', input: { ref: 'e2' } }], usage: { input: 100, output: 10 } };
+// A passing assertion: a 'held' verdict (outcome 'concluded') needs at least one, so these tests include one before they conclude.
+const passing: ScriptedStep = { toolCalls: [{ name: 'assert_text', input: { text: 'Notes', present: true } }], usage: { input: 100, output: 10 } };
 const conclude: ScriptedStep = { toolCalls: [{ name: 'conclude', input: { holds: true, summary: 'held' } }], usage: { input: 100, output: 10 } };
 
 /** The text of every tool result the model was shown, in order (taken from its last request). */
@@ -93,7 +96,7 @@ test('diffSnapshots: a whole new page is a diff as large as the page, and a huge
 
 test('after the first view a typical step sends a small diff instead of the whole snapshot', async () => {
   const page = new FakePage();
-  const model = new ScriptedModel([click, click, conclude]);
+  const model = new ScriptedModel([click, click, passing, conclude]);
   const r = await verifyCriterion({ page: asPage(page), model, criterion: { id: '1.1', text: 'Saving works' }, baseUrl: 'http://app.test/' });
   assert.equal(r.outcome, 'concluded');
   const first = (model.requests[0]!.messages[0] as { text: string }).text;
@@ -178,7 +181,7 @@ test('budgetTokens overrides the default; 0 means no limit', async () => {
   assert.equal(small.steps, 1);
   assert.equal(small.budgetTokens, 5000);
 
-  const none = await verifyCriterion({ page: asPage(new FakePage()), model: new ScriptedModel([spend, spend, spend, spend, { ...conclude, usage: { input: 9000, output: 500 } }]), criterion: { id: '1.1', text: 'x' }, baseUrl: 'http://app.test/', budgetTokens: 0, maxSteps: 10 });
+  const none = await verifyCriterion({ page: asPage(new FakePage()), model: new ScriptedModel([spend, spend, spend, { ...passing, usage: { input: 9000, output: 500 } }, { ...conclude, usage: { input: 9000, output: 500 } }]), criterion: { id: '1.1', text: 'x' }, baseUrl: 'http://app.test/', budgetTokens: 0, maxSteps: 10 });
   assert.equal(none.outcome, 'concluded');
   assert.equal(none.budgetTokens, 0);
   assert.equal(none.holds, true);
@@ -186,7 +189,7 @@ test('budgetTokens overrides the default; 0 means no limit', async () => {
 });
 
 test('a run that stays inside its budget concludes normally', async () => {
-  const r = await verifyCriterion({ page: asPage(new FakePage()), model: new ScriptedModel([click, conclude]), criterion: { id: '1.1', text: 'x' }, baseUrl: 'http://app.test/' });
+  const r = await verifyCriterion({ page: asPage(new FakePage()), model: new ScriptedModel([passing, conclude]), criterion: { id: '1.1', text: 'x' }, baseUrl: 'http://app.test/' });
   assert.equal(r.outcome, 'concluded');
   assert.deepEqual(r.usage, { input: 200, output: 20 });
 });

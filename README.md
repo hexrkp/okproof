@@ -233,6 +233,11 @@ confirmed by replaying it with no model. One has no test at all. The gate exits
 
 Run `npx okproof check` to print the tag for each criterion.
 
+One proof file covers one issue. After the `## #142` heading, another `##` heading is allowed only as a plain notes
+section: its text is ignored. If checkboxes (`- [ ]` / `- [x]`) follow it, `okproof check` fails and names the line, because
+they would silently become criteria of the first issue. Write `## #<id> Title` in its own file for another issue, drop the
+brackets to make plain list items, or move them under the first heading. `###` headings and code fences are not affected.
+
 ## 2. Claim criteria in test names
 
 ```ts
@@ -872,6 +877,13 @@ workflow to `pull_request_target` to get comments on fork PRs.** That trigger ru
 with a write token and secrets while your job checks out and runs the fork's code,
 which is how repositories get taken over. Nothing in okproof needs it; to see the
 ledger on a fork PR, read the job summary or download the ledger artifact.
+
+If the pull request's own code must not share a job with a write token (outside
+contributors, or branch authors you do not fully trust), run
+`okproof init --workflow --split`. It writes a `pull_request` tests workflow with a
+read-only token and a `workflow_run` gate that judges the results as data and publishes
+the check run, never running the pull request's code. It does not stop a dishonest
+results file. See [docs/fork-pull-requests.md](docs/fork-pull-requests.md).
 
 ## Browser driver
 

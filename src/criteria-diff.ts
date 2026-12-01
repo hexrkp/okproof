@@ -6,13 +6,16 @@
 // the proof files at the base with the ones now, criterion by criterion, and says which
 // changes weaken the proof. Pure comparison plus a small git reader; no model, no network.
 import { spawnSync } from 'node:child_process';
-import { readdir } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { DEFAULT_MIN_LEVEL } from './evidence.js';
 import { parseProof, readProofFileSafe, type Criterion, type ProofFile } from './proof.js';
+import { QUARANTINE_FILE } from './quarantine.js';
 import { realOrResolved } from './worktree.js';
 
-export type ChangeKind = 'added' | 'removed' | 'edited' | 'level-lowered' | 'level-raised' | 'pre-added' | 'pre-removed' | 'verify-dropped' | 'renumbered' | 'file-removed';
+export type ChangeKind = 'added' | 'removed' | 'edited' | 'level-lowered' | 'level-raised' | 'pre-added' | 'pre-removed' | 'verify-dropped' | 'renumbered' | 'file-removed'
+  // Files around the proof files that a pull request must not quietly add or change (docs/adversarial-evidence.md).
+  | 'artifact-committed' | 'quarantine-changed' | 'repro-removed' | 'repro-changed';
 
 export interface CriteriaChange {
   kind: ChangeKind;
@@ -25,11 +28,13 @@ export interface CriteriaChange {
   /** Base text, for an edit. */
   was?: string;
   detail?: string;
+  /** The file for the kinds that are about a file rather than a criterion (relative to the repository root). */
+  file?: string;
   /** True when the change makes the proof easier to satisfy, so a reviewer must look at it. */
   weakens: boolean;
 }
 
-const WEAKENING = new Set<ChangeKind>(['removed', 'edited', 'level-lowered', 'pre-added', 'verify-dropped', 'renumbered', 'file-removed']);
+const WEAKENING = new Set<ChangeKind>(['removed', 'edited', 'level-lowered', 'pre-added', 'verify-dropped', 'renumbered', 'file-removed', 'artifact-committed', 'quarantine-changed', 'repro-removed', 'repro-changed']);
 
 const norm = (s: string): string => s.replace(/\s+/g, ' ').trim();
 /** The level a criterion requires: its own `{E3}`, else the floor the gate is run with (`--min-level`, default E2). */
@@ -103,6 +108,7 @@ export async function diffCriteria(root: string, dirRel: string, baseSha: string
   const issues = new Set([...baseFiles.keys(), ...headFiles.keys()]);
   const out: CriteriaChange[] = [];
   for (const issue of [...issues].sort()) out.push(...diffProof(baseFiles.get(issue), headFiles.get(issue), issue, minLevel));
+  out.push(...(await diffProofSideFiles(root, dirRel, baseSha)));
   return out;
 }
 
@@ -123,6 +129,10 @@ export function describeChange(c: CriteriaChange): string {
     case 'verify-dropped': return `#${c.issue} ${c.detail}`;
     case 'renumbered': return `#${c.issue} ${c.fromId} is now ${c.id} (${c.detail}): "${t(c.text)}". Give the criterion a stable id ({#name}) so it cannot move.`;
     case 'file-removed': return `#${c.issue} ${c.id} REMOVED with its proof file: "${t(c.text)}"`;
+    case 'artifact-committed': return `${c.file} was ${c.detail}: a pull request must not commit adversarial evidence. Verifier, diff and revert files are produced by CI jobs (and the gate ignores one the job did not produce). Remove the committed file, or add the "${CRITERIA_OVERRIDE_LABEL}" label if a reviewer approves it.`;
+    case 'quarantine-changed': return `${c.file} was ${c.detail}: it decides which failing tests the gate may ignore. Revert the change, or add the "${CRITERIA_OVERRIDE_LABEL}" label if a reviewer approves it.`;
+    case 'repro-removed': return `${c.file} was REMOVED: it is a confirmed refutation of the criterion. Restore it, or add the "${CRITERIA_OVERRIDE_LABEL}" label if a reviewer approves dropping it (fix the bug first).`;
+    case 'repro-changed': return `${c.file} was CHANGED: it is a confirmed refutation of the criterion. Restore it, or add the "${CRITERIA_OVERRIDE_LABEL}" label if a reviewer approves the new script.`;
     case 'added': return `#${c.issue} ${c.id} added: "${t(c.text)}"`;
   }
 }
@@ -138,6 +148,72 @@ export function criteriaProblems(changes: CriteriaChange[]): string[] {
   ];
 }
 
+// ------------------------------------------------------------------ side files
+
+const same = (a: string, b: string): boolean => a.split('\r\n').join('\n') === b.split('\r\n').join('\n');
+const isArtifact = (name: string): boolean => (name.startsWith('verify-') || name.startsWith('diff-') || name.startsWith('revert-')) && name.endsWith('.json');
+
+/**
+ * verify-/diff-/revert-<n>.json added or changed since the base, quarantine.json changed, and repro/<id>.json removed or
+ * changed. Adding a new repro file is allowed (okproof verify writes those to be committed). Pure file comparison.
+ */
+export async function diffProofSideFiles(root: string, dirRel: string, baseSha: string): Promise<CriteriaChange[]> {
+  const prefix = dirRel.split(sep).join('/').replace(/^\.\//, '').replace(/\/$/, '');
+  const at = (rel: string): string => (prefix === '' ? rel : `${prefix}/${rel}`);
+  const dirAbs = resolve(root, dirRel);
+  const baseNames = new Set<string>();
+  const listing = gitOut(root, ['ls-tree', '-r', '--name-only', baseSha, '--', prefix === '' ? '.' : prefix]);
+  for (const path of listing ? listing.split('\n') : []) if (path !== '') baseNames.add(path);
+  const headNames = new Set<string>();
+  const addHead = async (sub: string): Promise<void> => {
+    try {
+      for (const n of await readdir(join(dirAbs, sub))) headNames.add(at(sub === '' ? n : `${sub}/${n}`));
+    } catch {
+      /* no such folder */
+    }
+  };
+  await addHead('');
+  await addHead('repro');
+  const watched = (path: string): 'artifact' | 'quarantine' | 'repro' | undefined => {
+    const rel = prefix === '' ? path : path.startsWith(`${prefix}/`) ? path.slice(prefix.length + 1) : undefined;
+    if (rel === undefined) return undefined;
+    if (rel === QUARANTINE_FILE) return 'quarantine';
+    if (!rel.includes('/')) return isArtifact(rel) ? 'artifact' : undefined;
+    return rel.startsWith('repro/') && !rel.slice(6).includes('/') && rel.endsWith('.json') ? 'repro' : undefined;
+  };
+  const out: CriteriaChange[] = [];
+  const push = (kind: ChangeKind, path: string, detail: string): void => {
+    const digits = path.slice(path.lastIndexOf('/') + 1).split('.')[0]!.replace(/^[a-z]+-/, '');
+    out.push({ kind, issue: digits, id: path, text: path, file: path, detail, weakens: true });
+  };
+  for (const path of [...new Set([...baseNames, ...headNames])].sort()) {
+    const what = watched(path);
+    if (!what) continue;
+    const inBase = baseNames.has(path);
+    const inHead = headNames.has(path);
+    const baseText = inBase ? gitOut(root, ['show', `${baseSha}:${path}`]) : undefined;
+    let headText: string | undefined;
+    if (inHead) {
+      try {
+        headText = await readFile(join(root, path), 'utf8');
+      } catch {
+        headText = undefined;
+      }
+    }
+    const unchanged = baseText !== undefined && headText !== undefined && same(baseText, headText);
+    if (unchanged) continue;
+    if (what === 'repro') {
+      if (inBase && !inHead) push('repro-removed', path, 'removed');
+      else if (inBase && inHead) push('repro-changed', path, 'changed');
+    } else if (what === 'quarantine') {
+      push('quarantine-changed', path, inBase ? (inHead ? 'changed' : 'removed') : 'added');
+    } else if (inHead) {
+      push('artifact-committed', path, inBase ? 'changed' : 'added');
+    }
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------ readers
 
 function gitOut(root: string, args: string[]): string | undefined {
@@ -145,14 +221,32 @@ function gitOut(root: string, args: string[]): string | undefined {
   return r.status === 0 ? r.stdout : undefined;
 }
 
-/** The commit the criteria are compared against: the merge base with HEAD when there is one, else the ref itself (a shallow clone). */
-export function resolveCriteriaBase(root: string, ref: string): string {
+export interface CriteriaBase {
+  sha: string;
+  /** 'merge-base' is exact. 'tip' means this clone has no merge base (a shallow clone), so the base branch tip was used. */
+  comparedAgainst: 'merge-base' | 'tip';
+  /** One line for people when the comparison is against the tip. */
+  note?: string;
+}
+
+/** The note printed (and put in the JSON) when the comparison is against the tip of the base ref. */
+export function tipNote(ref: string): string {
+  return `no merge base in this clone: comparing with the tip of ${ref}, which may include changes made on that branch; fetch more history (fetch-depth: 0) for an exact comparison`;
+}
+
+/** The commit the criteria are compared against: the merge base with HEAD when there is one, else the ref tip (a shallow clone) with a note. */
+export function resolveCriteriaBaseInfo(root: string, ref: string): CriteriaBase {
   if (ref === '' || ref.startsWith('-') || ref.includes('\0')) throw new Error(`Invalid --base "${ref}".`);
   const sha = gitOut(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])?.trim();
   if (!sha || !/^[0-9a-f]{40,64}$/.test(sha)) throw new Error(`Cannot resolve base ref "${ref}". In CI fetch the base branch first.`);
   const head = gitOut(root, ['rev-parse', 'HEAD'])?.trim() ?? '';
   const mb = head ? gitOut(root, ['merge-base', sha, head])?.trim() : undefined;
-  return mb && /^[0-9a-f]{40,64}$/.test(mb) ? mb : sha;
+  if (mb && /^[0-9a-f]{40,64}$/.test(mb)) return { sha: mb, comparedAgainst: 'merge-base' };
+  return { sha, comparedAgainst: 'tip', note: tipNote(ref) };
+}
+
+export function resolveCriteriaBase(root: string, ref: string): string {
+  return resolveCriteriaBaseInfo(root, ref).sha;
 }
 
 function readBaseProofs(root: string, dirRel: string, baseSha: string): Map<string, ProofFile> {

@@ -1,0 +1,1 @@
+A proof file with a second `##` heading that is not written `## #<id>` (for example `## 2 Notes`) and has checkboxes under it is now an error naming its line and heading, instead of silently adding those checkboxes to the first issue's criteria; a plain notes section without checkboxes is still allowed (#55).

@@ -6,6 +6,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { criteriaHash } from './verify/ledger.js';
+import { producedStamp, type ProducedStamp } from './evidence.js';
 import { sideRecord } from './differential.js';
 import { applyMutant, langOf, mutantsFor, addedLineNumbers, selectMutants, type Mutant } from './mutate.js';
 import { proofsIn, restoreFile, revertFile } from './revert.js';
@@ -59,6 +60,7 @@ export interface MutateFile {
   base: string;
   head: string;
   criteriaHash: string;
+  produced?: ProducedStamp;
   allowSurvivors: boolean;
   maxMutants: number;
   /** Mutants that exist before the cap, and how many were run. */
@@ -223,6 +225,7 @@ export async function runMutate(opts: MutateOptions): Promise<MutateResult> {
       base: rev.baseSha,
       head: rev.headSha,
       criteriaHash: criteriaHash(proof),
+      produced: producedStamp(),
       allowSurvivors: opts.allowSurvivors === true,
       maxMutants,
       mutantsFound: found.length,

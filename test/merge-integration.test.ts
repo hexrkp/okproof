@@ -13,6 +13,9 @@ import { buildLedger, type TestOutcome } from '../src/ledger.js';
 import { evaluateGate } from '../src/gate.js';
 import { criteriaHash } from '../src/verify/ledger.js';
 
+// These tests read files on a developer machine; the CI binding is tested in adversarial-evidence-binding.test.ts.
+delete process.env.GITHUB_ACTIONS;
+
 const PASS: TestOutcome = { title: 'works [okproof:7.a]', status: 'passed', assertions: 2 };
 const proofText = (line: string) => `## #7 Thing\n\n- [ ] ${line}\n`;
 

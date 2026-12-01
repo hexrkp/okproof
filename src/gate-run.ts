@@ -8,13 +8,13 @@ import { runUrl, type RunEnv } from './comment.js';
 import { danglingTags, danglingWarnings, knownCriterionIds } from './dangling.js';
 import type { EvidenceLevel } from './evidence.js';
 import { evaluateGate, readReplays, type ReplayResults } from './gate.js';
-import type { Ledger } from './ledger.js';
+import { parseLedgerText, type Ledger } from './ledger.js';
 import { loadResults, type LoadedResults } from './results-merge.js';
 import type { TagScope } from './tag-scope.js';
 import { applyTagScope } from './tag-scope.js';
 import { ledgersFromResults, parseGateArgs, proofNameProblems, requiredIssueProblems, unboundLedgerWarnings, type GateArgs, type LintRequest } from './trust.js';
 import { parseProof, readJsonFileSafe, readProofFileSafe } from './proof.js';
-import { proofDirRelative, resolveCriteriaBase } from './criteria-diff.js';
+import { proofDirRelative, resolveCriteriaBaseInfo } from './criteria-diff.js';
 import { repoRoot } from './worktree.js';
 
 export const GATE_JSON_VERSION = 1;
@@ -53,7 +53,11 @@ async function committedLedgers(dir: string): Promise<Ledger[]> {
   for (const n of names) {
     try {
       const r = await readJsonFileSafe(join(dir, n));
-      if ('text' in r) out.push(JSON.parse(r.text) as Ledger);
+      // An invalid ledger is left out of this list; evaluateGate reads the same file and fails the gate with the reasons.
+      if ('text' in r) {
+        const parsed = parseLedgerText(r.text);
+        if (parsed.ok) out.push(parsed.ledger);
+      }
     } catch {
       /* evaluateGate reports it */
     }
@@ -134,7 +138,9 @@ export async function runGate(list: string[], opts: RunGateOptions): Promise<num
   if (a.base !== undefined) {
     try {
       criteriaRoot = repoRoot(process.cwd());
-      criteriaBase = resolveCriteriaBase(criteriaRoot, a.base);
+      const info = resolveCriteriaBaseInfo(criteriaRoot, a.base);
+      criteriaBase = info.sha;
+      if (info.note) console.error(`okproof: ${info.note}`);
     } catch (e) {
       console.error(`--base: ${(e as Error).message}`);
       return 2;

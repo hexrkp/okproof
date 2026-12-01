@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { okproofActionRef, packageVersion, pinnedNpx, releaseCommit, RELEASE_COMMIT } from '../src/release-info.js';
-import { workflowFor } from '../src/init.js';
+import { workflowFor, workflowsFor } from '../src/init.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const load = (name: string) => import(pathToFileURL(join(root, 'scripts', name)).href);
@@ -203,6 +203,12 @@ test('action.yml: the E4 base comparison covers every proof folder, not only dir
   assert.match(step, /PROOF_DIRS: \$\{\{ inputs\.proof-dirs \}\}/, 'the step must receive proof-dirs');
   assert.match(step, /\$\{PROOF_DIRS:-\$DIR\}/, 'it must iterate proof-dirs, falling back to dir');
   assert.match(step, /git diff --quiet FETCH_HEAD HEAD -- "\$d"/, 'it must diff each folder');
+});
+
+test('split workflows pin okproof to the release sha, and every action to a full sha', () => {
+  const { tests, gate } = workflowsFor({ runner: 'playwright', ref: okproofActionRef({ commit: SHA, version: '0.4.0' }) });
+  assert.match(gate, new RegExp(`uses: okproof/okproof@${SHA} # v0\.4\.0\n`));
+  for (const yml of [tests, gate]) for (const m of yml.matchAll(/uses: (S+)/g)) assert.match(m[1]!, /@[0-9a-f]{40}$/);
 });
 
 test('init workflow can publish the check run (checks: write)', () => {

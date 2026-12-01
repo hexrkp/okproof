@@ -38,6 +38,8 @@ export interface VerifyFile {
   baseUrl: string;
   /** Hash of the proof file's criteria (id and text) when this was written. */
   criteriaHash?: string;
+  /** The CI run that wrote this file; the gate ignores a file not produced by its own job (see docs/adversarial-evidence.md). */
+  produced?: { runId: string; runAttempt: string; repository: string; sha: string };
   results: VerifyResult[];
 }
 

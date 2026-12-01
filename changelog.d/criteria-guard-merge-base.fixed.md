@@ -1,0 +1,1 @@
+- `criteria-diff`, `tamper-check` and the Action's `criteria-guard` no longer show changes made on the base branch as changes made by the pull request when the checkout is shallow (#45). The Action deepens the fetch until a merge base exists and warns if none is found; the CLI prints a note (and `comparedAgainst` in the JSON) when it has to compare with the base branch tip.

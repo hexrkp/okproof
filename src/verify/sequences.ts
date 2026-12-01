@@ -19,6 +19,7 @@ import type { Violation } from './agent.js';
 import { attributeFinding } from './attribution.js';
 import { jsLiteral, type PreparedAuth } from './auth.js';
 import { REFUTE_SEVERITY, type Finding } from './detectors.js';
+import { gotoOriginRefusal } from './safety.js';
 import { INSPECT_SCRIPT, type InspectResult } from './probe-dom.js';
 import { SUCCESS_WORDS, fillForm, isTextbox, submitTarget, target, type Probe, type ProbeId, type ProbeResult, type RunProbeOptions } from './probes.js';
 import type { ReplayResult } from './replay.js';
@@ -219,29 +220,55 @@ export async function replayWithActors(
   o: { baseUrl: string; chrome?: string; waitUntil?: WaitUntil; auth?: PreparedAuth; /** The second actor's own identity; absent means actor B uses `auth` too. */ authB?: PreparedAuth },
 ): Promise<ReplayResult> {
   const browser = await Browser.launch({ executablePath: o.chrome, waitUntil: o.waitUntil });
-  const contexts = new Map<string, BrowserContext>();
+  const contexts: BrowserContext[] = [];
+  try {
+    return await replayActorActions(actions, o.baseUrl, async (actor) => {
+      const ctx = await newBrowserContext(browser, o.waitUntil);
+      contexts.push(ctx);
+      const page = await ctx.newPage();
+      await (actor === 'B' && o.authB ? o.authB : o.auth)?.apply(page, o.baseUrl);
+      return page;
+    });
+  } finally {
+    for (const c of contexts) await c.dispose();
+    await browser.close();
+  }
+}
+
+/**
+ * The replay loop itself, with the page for each actor supplied by `pageFor` (called once per actor). Every goto is held to the
+ * app origin exactly as replay() does: a repro file is repository data and must not steer a browser to another host.
+ */
+export async function replayActorActions(actions: Action[], baseUrl: string, pageFor: (actor: string) => Promise<Page>): Promise<ReplayResult> {
   const pages = new Map<string, Page>();
   const result: ReplayResult = { steps: [], findings: [], assertionFailed: new Map() };
-  try {
-    for (let i = 0; i < actions.length; i++) {
-      const a = actions[i] as ActorAction;
-      const actor = a.actor ?? 'A';
-      let page = pages.get(actor);
-      if (!page) {
-        const ctx = await newBrowserContext(browser, o.waitUntil);
-        contexts.set(actor, ctx);
-        page = await ctx.newPage();
-        await (actor === 'B' && o.authB ? o.authB : o.auth)?.apply(page, o.baseUrl);
-        pages.set(actor, page);
+  for (let i = 0; i < actions.length; i++) {
+    const a = actions[i] as ActorAction;
+    const actor = a.actor ?? 'A';
+    if (a.type === 'goto') {
+      const error = gotoOriginRefusal(baseUrl, a.url);
+      if (error) {
+        result.steps.push({ index: i, action: a, ran: false, error });
+        result.abortedAt = i;
+        result.abortReason = error;
+        result.refusedOrigin = true;
+        break;
       }
-      const r = await execute(page, a, { baseUrl: o.baseUrl, resolveByLabel: true });
-      result.steps.push({ index: i, action: a, ran: r.ran, error: r.error, passed: r.passed, message: r.message });
-      if (!r.ran) { result.abortedAt = i; result.abortReason = r.error; break; }
-      if (isAssertion(a)) result.assertionFailed.set(i, r.passed === false);
     }
-  } finally {
-    for (const c of contexts.values()) await c.dispose();
-    await browser.close();
+    let page = pages.get(actor);
+    if (!page) {
+      page = await pageFor(actor);
+      pages.set(actor, page);
+    }
+    const r = await execute(page, a, { baseUrl, resolveByLabel: true });
+    result.steps.push({ index: i, action: a, ran: r.ran, error: r.error, passed: r.passed, message: r.message });
+    if (!r.ran) {
+      result.abortedAt = i;
+      result.abortReason = r.error;
+      if (r.refusedOrigin) result.refusedOrigin = true;
+      break;
+    }
+    if (isAssertion(a)) result.assertionFailed.set(i, r.passed === false);
   }
   return result;
 }

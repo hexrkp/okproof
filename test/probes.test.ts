@@ -155,8 +155,8 @@ test('probes first: the model runs only for criteria no probe refuted, and a pro
   try {
     await writeFile(join(dir, '9.md'), PROOF);
     const model = new ScriptedModel([
-      { toolCalls: [{ name: 'conclude', input: { holds: true, summary: 'mobile looks fine' } }] },
-      { toolCalls: [{ name: 'conclude', input: { holds: true, summary: 'no csv export to test' } }] },
+      { toolCalls: [{ name: 'assert_url', input: { includes: 'http' } }, { name: 'conclude', input: { holds: true, summary: 'mobile looks fine' } }] },
+      { toolCalls: [{ name: 'assert_url', input: { includes: 'http' } }, { name: 'conclude', input: { holds: true, summary: 'no csv export to test' } }] },
     ]);
     const out = await verifyWithProbes({ mode: 'first', dir, baseUrl: app.url, model });
     const r = out.runs[0]!.results;

@@ -42,6 +42,8 @@ export interface InitOptions {
   runner?: Runner;
   agents?: boolean;
   workflow?: boolean;
+  /** With workflow: write the split-trust pair (okproof-tests.yml and okproof-gate.yml) instead of one okproof.yml. */
+  split?: boolean;
   /** Write Claude Code hooks (.claude/settings.json and .claude/hooks/*.mjs). */
   hooks?: boolean;
   /** Apply changes to an existing .claude/settings.json (init never prompts; without this it only shows them). */
@@ -64,6 +66,13 @@ export const HOOK_PROTECT_SCRIPT = '.claude/hooks/okproof-protect.mjs';
 // Pins copied from this repo's own workflows (see .github/workflows/ci.yml).
 const CHECKOUT = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1';
 const SETUP_NODE = 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0';
+// Same pins as .github/workflows/release.yml (upload-artifact v4.6.2, download-artifact v4.3.0).
+const UPLOAD_ARTIFACT = 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2';
+const DOWNLOAD_ARTIFACT = 'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0';
+/** The exact `name:` of the split tests workflow; the gate workflow's workflow_run trigger names it. */
+export const SPLIT_TESTS_NAME = 'okproof tests';
+export const SPLIT_TESTS_FILE = '.github/workflows/okproof-tests.yml';
+export const SPLIT_GATE_FILE = '.github/workflows/okproof-gate.yml';
 
 /** True when something (a file, or a symbolic link even if dangling) is at `path`. */
 async function exists(path: string): Promise<boolean> {
@@ -152,7 +161,8 @@ def test_does_the_thing(claim):
   }
 }
 
-export function workflowFor(runner: Runner, ref: ActionRef = okproofActionRef()): string {
+/** The install and test steps for a runner, and the results file they write. Shared by the single and the split workflow. */
+function runnerSteps(runner: Runner): { setup: string; results: string } {
   let setup: string;
   let results: string;
   switch (runner) {
@@ -203,6 +213,11 @@ export function workflowFor(runner: Runner, ref: ActionRef = okproofActionRef())
       - name: Run tests (JUnit)
         run: npm test`;
   }
+  return { setup, results };
+}
+
+export function workflowFor(runner: Runner, ref: ActionRef = okproofActionRef()): string {
+  const { setup, results } = runnerSteps(runner);
   return `name: okproof
 on:
   pull_request:
@@ -232,6 +247,166 @@ ${ref.comments.map((c) => `      ${c}\n`).join('')}      - id: okproof
         with:
           results: ${results}
 `;
+}
+
+/**
+ * The split-trust pair for `okproof init --workflow --split`. The tests workflow runs the pull request's own code with a
+ * read-only token and no secrets; the gate workflow holds the write token but never runs that code: it reads the results
+ * file as data and runs the pinned, published okproof. See docs/fork-pull-requests.md.
+ */
+export function workflowsFor(opts: { runner: Runner; ref?: ActionRef }): { tests: string; gate: string } {
+  const ref = opts.ref ?? okproofActionRef();
+  const { setup, results } = runnerSteps(opts.runner);
+  const tests = `# okproof, part 1 of 2: run the project's own tests with NO write access.
+# This workflow executes the pull request's code (npm ci, the test command). That code can write any file, so this job
+# gets a read-only token and no secrets, and it only produces data: the results file and okproof-pr.json (the pull
+# request number, head commit and base branch) in the artifact okproof-results.
+# Part 2 (okproof-gate.yml) judges that artifact in a separate, privileged run that never executes the pull request's code.
+name: ${SPLIT_TESTS_NAME}
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: ${CHECKOUT}
+        with:
+          persist-credentials: false
+      - uses: ${SETUP_NODE}
+        with:
+          node-version: 22
+${setup}
+      - name: Record which pull request these results belong to
+        if: \${{ !cancelled() }}
+        env:
+          PR_NUMBER: \${{ github.event.pull_request.number }}
+          HEAD_SHA: \${{ github.event.pull_request.head.sha }}
+          MERGE_SHA: \${{ github.sha }}
+          BASE_REF: \${{ github.event.pull_request.base.ref }}
+        run: |
+          node -e 'const e = process.env; require("node:fs").writeFileSync("okproof-pr.json", JSON.stringify({ pr: Number(e.PR_NUMBER), head_sha: e.HEAD_SHA, merge_sha: e.MERGE_SHA, base_ref: e.BASE_REF }) + "\\n")'
+      - uses: ${UPLOAD_ARTIFACT}
+        if: \${{ !cancelled() }}
+        with:
+          name: okproof-results
+          path: |
+            ${results}
+            okproof-pr.json
+          if-no-files-found: error
+          retention-days: 7
+`;
+  const gate = `# okproof, part 2 of 2: judge the results of okproof-tests.yml with the write token.
+# This workflow runs from the DEFAULT branch after "${SPLIT_TESTS_NAME}" finishes, so a pull request cannot edit it.
+# It holds checks: write, therefore it never runs the pull request's code: the results come in as an artifact (data),
+# the pull request identity is checked against GitHub's own record, the head commit is checked out only so okproof can
+# read the proof files and the test sources, and okproof itself is the pinned, published, signature-checked package
+# (runtime: published), never the pull request's tree. No npm, npx or script from that checkout is ever run.
+# It does not stop a pull request from writing a dishonest results file; review of the tests and the tamper guard cover that.
+# Not in this template: attestation (it needs OIDC and attestation write permissions), the PR comment, linked-issue and label overrides (the action
+# reads those from the pull_request event, which a workflow_run event does not carry). See docs/fork-pull-requests.md.
+name: okproof gate
+on:
+  workflow_run:
+    workflows: ["${SPLIT_TESTS_NAME}"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  prove:
+    # Only pull request runs that were not cancelled; a push or a cancelled run has nothing to judge.
+    if: \${{ github.event.workflow_run.event == 'pull_request' && (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read # check the artifact's claims against the pull request record
+      checks: write # publish the okproof check run on the pull request head commit
+      actions: read # download the artifact of the triggering run
+    steps:
+      - uses: ${DOWNLOAD_ARTIFACT}
+        with:
+          name: okproof-results
+          path: \${{ runner.temp }}/okproof-incoming
+          run-id: \${{ github.event.workflow_run.id }}
+          github-token: \${{ github.token }}
+      - name: Validate the pull request identity
+        id: pr
+        env:
+          INCOMING: \${{ runner.temp }}/okproof-incoming
+          TRUSTED_HEAD_SHA: \${{ github.event.workflow_run.head_sha }}
+        run: |
+          node --input-type=module - <<'OKPROOF_VALIDATE'
+          import { appendFileSync, readFileSync } from 'node:fs';
+          import { randomUUID } from 'node:crypto';
+          import { join } from 'node:path';
+          const fail = (m) => { console.error('okproof: ' + m); process.exit(1); };
+          const isHex40 = (v) => typeof v === 'string' && v.length === 40 && [...v].every((c) => '0123456789abcdef'.includes(c));
+          const okBranch = (v) => {
+            if (typeof v !== 'string' || v.length < 1 || v.length > 200) return false;
+            if (v.startsWith('-') || v.startsWith('/') || v.startsWith('.') || v.endsWith('/') || v.endsWith('.') || v.endsWith('.lock')) return false;
+            if (v.includes('..') || v.includes('//')) return false;
+            return [...v].every((c) => /[A-Za-z0-9._\\/-]/.test(c));
+          };
+          let data;
+          try { data = JSON.parse(readFileSync(join(process.env.INCOMING, 'okproof-pr.json'), 'utf8')); } catch { fail('okproof-pr.json is missing or not JSON.'); }
+          if (data === null || typeof data !== 'object' || Array.isArray(data)) fail('okproof-pr.json must be an object.');
+          if (!Number.isSafeInteger(data.pr) || data.pr < 1) fail('okproof-pr.json: pr must be a positive integer.');
+          if (!isHex40(data.head_sha)) fail('okproof-pr.json: head_sha must be 40 lowercase hex characters.');
+          if (!isHex40(data.merge_sha)) fail('okproof-pr.json: merge_sha must be 40 lowercase hex characters.');
+          if (!okBranch(data.base_ref)) fail('okproof-pr.json: base_ref is not a plain branch name.');
+          if (data.head_sha !== process.env.TRUSTED_HEAD_SHA) fail('okproof-pr.json names a different commit than the run that produced it.');
+          const out = { pr: String(data.pr), head_sha: data.head_sha, merge_sha: data.merge_sha, base_ref: data.base_ref };
+          const text = Object.entries(out).map(([k, v]) => { const d = 'OKPROOF_' + randomUUID(); return k + '<<' + d + '\\n' + v + '\\n' + d + '\\n'; }).join('');
+          appendFileSync(process.env.GITHUB_OUTPUT, text);
+          OKPROOF_VALIDATE
+      - name: Check the claim against GitHub's record of the pull request
+        env:
+          GH_TOKEN: \${{ github.token }}
+          REPO: \${{ github.repository }}
+          PR: \${{ steps.pr.outputs.pr }}
+          HEAD_SHA: \${{ steps.pr.outputs.head_sha }}
+          BASE_REF: \${{ steps.pr.outputs.base_ref }}
+        run: |
+          actual="$(gh api "repos/$REPO/pulls/$PR" --jq '.head.sha + " " + .base.ref')"
+          if [ "$actual" != "$HEAD_SHA $BASE_REF" ]; then
+            echo "::error::okproof: pull request #$PR does not have that head commit and base branch; refusing to judge the artifact."
+            exit 1
+          fi
+      # The pull request's files are DATA here: nothing from this checkout is installed, built or run.
+      - uses: ${CHECKOUT}
+        with:
+          ref: \${{ steps.pr.outputs.head_sha }}
+          persist-credentials: false
+${ref.comments.map((c) => `      ${c}\n`).join('')}      - id: okproof
+        uses: ${ref.uses}
+        with:
+          results: \${{ runner.temp }}/okproof-incoming/${results}
+          runtime: published
+          base-ref: \${{ steps.pr.outputs.base_ref }}
+          expect-commit: \${{ steps.pr.outputs.head_sha }},\${{ steps.pr.outputs.merge_sha }}
+          comment: 'false'
+          checks: 'false'
+      - name: Publish the okproof check run on the pull request
+        if: \${{ !cancelled() }}
+        env:
+          GH_TOKEN: \${{ github.token }}
+          REPO: \${{ github.repository }}
+          HEAD_SHA: \${{ github.event.workflow_run.head_sha }}
+          OUTCOME: \${{ steps.okproof.outcome }}
+          RUN_URL: \${{ github.server_url }}/\${{ github.repository }}/actions/runs/\${{ github.run_id }}
+        run: |
+          if [ "$OUTCOME" = "success" ]; then conclusion=success; title="Every criterion is proven"; else conclusion=failure; title="Not proven: the gate failed or did not run"; fi
+          gh api "repos/$REPO/check-runs" -f name=okproof -f head_sha="$HEAD_SHA" -f status=completed -f conclusion="$conclusion" -f details_url="$RUN_URL" -f "output[title]=$title" -f "output[summary]=The ledger is in the job summary of $RUN_URL"
+`;
+  return { tests, gate };
 }
 
 async function appendSection(t: Tracker, cwd: string, rel: string): Promise<void> {
@@ -414,7 +589,12 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
   const proof = exampleProof(opts.issue, opts.title);
   await t.create(`.okproof/${proof.name}`, proof.content);
 
-  if (opts.workflow) await t.create('.github/workflows/okproof.yml', workflowFor(runner));
+  if (opts.split && !opts.workflow) throw new Error('--split needs --workflow.');
+  if (opts.workflow && opts.split) {
+    const pair = workflowsFor({ runner });
+    await t.create(SPLIT_TESTS_FILE, pair.tests);
+    await t.create(SPLIT_GATE_FILE, pair.gate);
+  } else if (opts.workflow) await t.create('.github/workflows/okproof.yml', workflowFor(runner));
 
   if (opts.agents) {
     await appendSection(t, cwd, 'AGENTS.md');
@@ -438,6 +618,7 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
   for (const l of tagExample(runner, `${id}.1`).snippet.split('\n')) lines.push(`       ${l}`);
   lines.push('  4. Run your tests with a JUnit reporter, then: npx okproof ingest junit.xml && npx okproof gate');
   if (!opts.workflow) lines.push('  5. Add CI with: npx okproof init --workflow --runner <runner>');
+  else if (opts.split) lines.push('  5. Commit the two files in .github/workflows/ (okproof-tests.yml, okproof-gate.yml) to the default branch and make the "okproof" check required. See docs/fork-pull-requests.md.');
   else lines.push('  5. Commit .github/workflows/okproof.yml and make the "prove" job a required check.');
   if (opts.hooks && hookPlan) {
     const installed = hookPlan.additions.length === 0 || !hookPlan.settingsExists || opts.yes === true;

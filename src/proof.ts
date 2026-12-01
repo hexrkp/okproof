@@ -278,6 +278,11 @@ function headingHasHash(line: string): boolean {
   return line.charCodeAt(skipSpace(line, 2)) === 0x23;
 }
 
+/** True for any level-2 heading line (`## ...`, not `###`), whether or not it reads as `## #<id>`. */
+function isLevel2Heading(line: string): boolean {
+  return line.startsWith('##') && isSpace(line.charCodeAt(2));
+}
+
 export function parseProof(source: string): ProofFile {
   let issue = '';
   let title = '';
@@ -285,7 +290,11 @@ export function parseProof(source: string): ProofFile {
   let placeholder = false;
   const criteria: Criterion[] = [];
   let fence: { ch: string; len: number } | undefined;
-  for (const line of source.split(/\r?\n/)) {
+  // The latest level-2 heading after the issue heading; checkboxes under it would silently join the first issue.
+  let extra: { line: number; text: string } | undefined;
+  const lines = source.split(/\r?\n/);
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
     // Lines inside a fenced code block are examples, not criteria or headings.
     const marker = fenceMarker(line);
     if (fence) {
@@ -300,6 +309,7 @@ export function parseProof(source: string): ProofFile {
     if (heading && issue && headingHasHash(line)) {
       throw new Error(`Proof file for #${issue} has a second issue heading "## #${heading.id}". One proof file covers one issue; put the other issue in its own file.`);
     }
+    if (issue && isLevel2Heading(line)) extra = { line: n + 1, text: line.slice(2).trim() };
     if (heading && !issue) {
       issue = heading.id;
       ({ title, requireVerify, placeholder } = splitHeadingFlags(heading.rest));
@@ -308,6 +318,12 @@ export function parseProof(source: string): ProofFile {
     const itemText = matchItem(line);
     if (itemText !== undefined) {
       if (!issue) throw new Error('Proof file needs a "## #<issue> <title>" heading before its criteria.');
+      if (extra) {
+        throw new Error(
+          `Proof file for #${issue} has checkboxes under a second "##" heading, line ${extra.line}: "## ${extra.text}". They would silently count as criteria of #${issue}. ` +
+            `Write "## #<id> Title" for another issue (in its own file), turn them into plain list items without brackets, or move them under the "## #${issue}" heading.`,
+        );
+      }
       const index = criteria.length + 1;
       const { id: stableId, level, pre, text } = splitCriterionFlags(itemText);
       const id = `${issue}.${stableId ?? index}`;

@@ -241,6 +241,11 @@ confirmed by replaying it with no model. One has no test at all. The gate exits
 
 Run `npx okproof check` to print the tag for each criterion.
 
+One proof file covers one issue. After the `## #142` heading, another `##` heading is allowed only as a plain notes
+section: its text is ignored. If checkboxes (`- [ ]` / `- [x]`) follow it, `okproof check` fails and names the line, because
+they would silently become criteria of the first issue. Write `## #<id> Title` in its own file for another issue, drop the
+brackets to make plain list items, or move them under the first heading. `###` headings and code fences are not affected.
+
 ## 2. Claim criteria in test names
 
 ```ts
@@ -881,6 +886,13 @@ with a write token and secrets while your job checks out and runs the fork's cod
 which is how repositories get taken over. Nothing in okproof needs it; to see the
 ledger on a fork PR, read the job summary or download the ledger artifact.
 
+If the pull request's own code must not share a job with a write token (outside
+contributors, or branch authors you do not fully trust), run
+`okproof init --workflow --split`. It writes a `pull_request` tests workflow with a
+read-only token and a `workflow_run` gate that judges the results as data and publishes
+the check run, never running the pull request's code. It does not stop a dishonest
+results file. See [docs/fork-pull-requests.md](docs/fork-pull-requests.md).
+
 ## Browser driver
 
 okproof ships its own Chrome driver with zero runtime dependencies. It speaks the
@@ -1451,6 +1463,68 @@ Keep real names out of the repository until the project agrees. Use a stable pla
 
 ---
 
+Source file: docs/adversarial-evidence.md
+
+# Adversarial evidence files
+
+Evidence level E3 ("survived adversarial verification") rests on three kinds of file in the proof folder:
+
+| File | Written by | Counts for E3 when |
+| --- | --- | --- |
+| `verify-<n>.json` | `okproof verify` | a criterion's verdict is `held` |
+| `diff-<n>.json` | `okproof diff` (differential proof) | a criterion is `proven-by-change` or `covered` |
+| `revert-<n>.json` | `okproof revert-check` | a criterion is `proven-by-change` or `covered` |
+
+(`mutate-<n>.json` is written the same way and carries the same stamp.) These files are the output of a job. They are not
+something a person or a pull request writes. If anyone could commit them, anyone could claim E3 without a verifier ever running.
+
+## Who may produce them
+
+Only okproof, running in the job that reads them. Do not commit them. Do commit `repro/<id>.json` (confirmed refutations the
+gate replays) and keep `quarantine.json` under CODEOWNERS.
+
+## How a file is bound to the job
+
+Every file okproof writes carries:
+
+- `criteriaHash`: sha256 of the proof file's criteria (id and text). It ties the file to the criteria it judged.
+- `produced`: `{ "runId", "runAttempt", "repository", "sha" }`, from `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`,
+  `GITHUB_REPOSITORY` and `GITHUB_SHA`. All four are empty strings outside GitHub Actions.
+
+When the gate, `finalize` or `trust` reads the files (`readAdversarial`):
+
+1. `criteriaHash` is required for all three kinds. A file with none, or a different one, supplies no evidence.
+2. In GitHub Actions (`GITHUB_ACTIONS=true`), `produced.runId` and `produced.runAttempt` must equal the reading job's
+   `GITHUB_RUN_ID` and `GITHUB_RUN_ATTEMPT`, and the run id must not be empty. A file committed before the job started cannot
+   contain this job's run id, so a committed or forged file is ignored. A file written by an earlier step of the same job is accepted.
+3. Outside CI (a developer or an agent working locally) rule 1 applies and rule 2 does not, so a developer can inspect a file
+   downloaded from a CI artifact.
+
+Ignored files are not an error: they supply no evidence, and the criterion falls short of its level with the usual gap text.
+`readAdversarialDetailed(dir, proof, options?)` returns `{ evidence, ignored }`; `ignored` has one sentence per ignored file saying why
+(no criteriaHash, stale criteriaHash, not produced by this job). `readAdversarial` returns the evidence map only.
+
+## What the criteria guard flags
+
+`okproof criteria-diff --base <ref>` (and the gate when it is given a base) reports, relative to the merge base, as a weakening
+change that needs a reviewer:
+
+- `verify-*.json`, `diff-*.json` or `revert-*.json` added or changed in a proof folder. Remove the committed file.
+- any change to `quarantine.json` (a pull request could otherwise quarantine its own failing tests).
+- a `repro/<id>.json` removed or changed (a pull request could otherwise drop a confirmed refutation). Adding a new repro file is allowed.
+
+A reviewer approves any of these with the `okproof-criteria-change` label (or `--allow-criteria-change`). Line endings alone are not a change.
+
+## Residual risk
+
+The binding proves a file was written during this job, not that a trustworthy verifier wrote it. In the default workflow the pull
+request's own code (its tests, its scripts) runs in the same job as okproof, so a hostile pull request could write a file with this
+run's id while the job runs. Closing that needs the pull request's code to run somewhere the gate's job does not trust, or the gate to run
+from the base branch's workflow. See [fork pull requests](fork-pull-requests.md). E4 additionally requires the proof folder to match the
+base branch, which the guard above protects.
+
+---
+
 Source file: docs/agent-hooks.md
 
 # Claude Code hooks: enforce the loop
@@ -1488,7 +1562,7 @@ npx okproof init --hooks --yes    # also merges into a settings.json you already
 
 ## Behaviour in detail
 
-**Stop hook.** It runs the pinned release (`npx okproof@<version> gate --json <project>/.okproof`, the version of the
+**Stop hook.** The criterion text it prints is repository text, so it is quoted as data, not given as instructions: a data note comes first, each text is JSON-quoted with control characters removed and cut at 300 characters, and gate messages get the same treatment. It runs the pinned release (`npx okproof@<version> gate --json <project>/.okproof`, the version of the
 okproof that wrote the script). `npx` runs from an empty temporary folder that is removed afterwards, not from
 the project, so a project `.npmrc` or a local `node_modules` cannot change which okproof runs (the gate run uses no
 git, so it does not need the project as its working directory). A user-level `~/.npmrc` and the environment still
@@ -1630,7 +1704,7 @@ Source: `src/junit.ts`, function `outcomeOf` (the `counted` line).
 
 Only the `assertions` attribute on `<testcase>` is read, and only if its trimmed value is 1 to 9 digits. Checked with `assertions=" 4 "` (read as 4), `assertions="1.5"` (unknown), and `assertions="9"` on the `<testsuite>` (ignored). No other attribute, tag or property supplies a count. When it is absent the count is unknown; strict mode then makes the test weak, lint can then rescue it, and nothing else can.
 
-JUnit does carry flaky information in some runners: `<flakyFailure>`, `<flakyError>`, `<rerunFailure>`, `<rerunError>`, and a `<property name="rerun" ...>` (also `reruns`, `rerun_count`) whose value is not `0`, empty or `false`. A testcase with one of these is `flaky`. Checked with `<flakyFailure>` and a `rerun=1` property: both criteria were `flaky`, with or without strict mode.
+JUnit does carry flaky information in some runners: `<flakyFailure>`, `<flakyError>`, `<rerunFailure>`, `<rerunError>`, and a `<property name="rerun" ...>` (also `reruns`, `rerun_count`) whose value is not `0`, empty or `false`. A testcase with one of these is `flaky`. Some runners write a retried test as several `<testcase>` entries instead (same file, classname, suite and name) in one file. If every failure comes before a pass (fail-pass, fail-fail-pass), the group is one `flaky` outcome that takes its assertion count from the last passing attempt. A failure after a pass (pass-fail, fail-pass-fail) or no pass at all (fail-fail) stays `failed`, skipped attempts are ignored, and the same test in two different results files is not merged. Checked with `<flakyFailure>` and a `rerun=1` property: both criteria were `flaky`, with or without strict mode.
 
 ## The static lint
 
@@ -1871,6 +1945,124 @@ so an editor should label it "last known result", not "proven".
 
 ---
 
+Source file: docs/fork-pull-requests.md
+
+# Fork pull requests and the split-trust workflow
+
+## What happens to a fork pull request in the default workflow
+
+`okproof init --workflow` writes one workflow on the `pull_request` trigger. On a pull
+request from a fork GitHub gives that job a read-only token and no secrets. The gate
+still runs and still fails the check, but okproof cannot publish the check run or the
+comment (it writes the job summary instead), so a fork contributor gets no feedback on
+the pull request itself.
+
+## The risk: the pull request's code runs in the privileged job
+
+In that single workflow the same job runs the pull request's own `npm ci` and test
+command, and then the okproof action, with `pull-requests: write` and `checks: write`
+on a same-repository branch. The pull request's code runs before the gate, so it can
+write any results file it likes, change files the later steps use, or poison cached
+files, and so make the job post or publish under the workflow's identity. That
+contradicts the premise in [trust.md](trust.md): the evidence has to be something the
+author of the pull request cannot write.
+
+## When to use the split workflow
+
+Use it when outside contributors (forks) open pull requests, or when you do not want
+branch authors' code to share a job with a write token. For a private repository with
+only trusted committers the single workflow is simpler.
+
+```
+npx okproof init --workflow --split
+```
+
+This writes two files instead of one, and does not write `okproof.yml`:
+
+1. `.github/workflows/okproof-tests.yml`, workflow name `okproof tests`, on
+   `pull_request`. Permissions are `contents: read` only, no secrets. It runs your
+   install and test steps (the same ones the single workflow uses for your `--runner`),
+   then uploads the artifact `okproof-results`: the results file and `okproof-pr.json`
+   (pull request number, head commit, merge commit, base branch).
+2. `.github/workflows/okproof-gate.yml`, name `okproof gate`, on `workflow_run` of
+   `okproof tests` (completed), only when the triggering run was a pull request run
+   that finished or failed (not cancelled). Permissions: `contents: read`,
+   `pull-requests: read`, `checks: write`, `actions: read`.
+
+## How the gate works
+
+The gate job never runs the pull request's code:
+
+- It downloads `okproof-results` from the triggering run (`run-id` and `github-token`
+  in the `with:` of the pinned `actions/download-artifact`) into `$RUNNER_TEMP`.
+- A small node step reads `okproof-pr.json` and validates every field: the pull
+  request number is a positive integer, the head and merge commits are 40 lowercase
+  hex characters, the base ref is a plain branch name (checked with string code), and
+  the head commit equals `workflow_run.head_sha`, which only GitHub sets. The values
+  leave the step through `GITHUB_OUTPUT` with a random heredoc delimiter.
+- A second step asks the GitHub API for that pull request and refuses to go on unless
+  its head commit and base branch are the ones the artifact claims. A fork cannot make
+  the gate judge or label another pull request's commit.
+- `actions/checkout` fetches the validated head commit with `persist-credentials: false`.
+  It is data for okproof (proof files, test sources for lint and the tamper guard).
+  No `npm`, `npx` or script from it is run.
+- The pinned okproof action runs with `runtime: published`, so okproof is the
+  signature-checked package of the pinned release and never the pull request's tree.
+  `runtime: source` is refused on `workflow_run` events anyway.
+- A last step publishes the check run named `okproof` on the pull request head commit
+  with the gate outcome. The ledger itself is in the job summary of the gate run.
+
+Every third-party action is pinned to a full commit SHA, expressions appear only in
+`env:` and `with:`, never inside `run:`.
+
+## What it does NOT protect
+
+- A fork's tests can still write any results file. The gate judges those results. The
+  split removes the pull request's ability to tamper with the okproof runtime, the
+  check run and (if you add it) the attestation. It does not stop a dishonest results
+  file. Required review of the tests, CODEOWNERS on the proof folder, and the tamper
+  guard (which fails on deleted tests, `.skip`, `.only`, rewritten snapshots) address
+  that.
+- Attestation is left out of the split template: signing needs `id-token: write` and
+  `attestations: write`, and the subject would be results the pull request produced.
+  Add it only after you have decided that is acceptable.
+- Not carried over, because okproof reads them from the `pull_request` event payload,
+  which a `workflow_run` event does not have: the pull request comment, the
+  `okproof-criteria-change` and `okproof-test-change` label overrides (a guard
+  failure cannot be overridden by label in the gate run), and linked-issue detection
+  from the pull request body (`Closes #N`). Set the `issue` input in the gate if you
+  need a fixed issue. The check run has no annotations.
+- The tamper and criteria guards compare with the base branch and need the gate's
+  checkout to fetch it. In a private repository the credential-less checkout cannot
+  fetch it; then the gate fails (fail closed). Set `criteria-guard: 'false'` and
+  `tamper-guard: 'false'` only if you accept that.
+
+## GitHub settings and approvals
+
+- A `workflow_run` workflow runs from the default branch's copy of the file. Merge
+  both workflow files to the default branch first; changes to them in a pull request
+  do not take effect until merged, and the name in `workflows: [...]` must match the
+  `name:` of the tests workflow exactly.
+- Workflows of first-time contributors need a maintainer's approval before the tests
+  run (Settings, Actions, General, "Approve and run workflows from fork pull
+  requests"). The gate follows when the tests run completes.
+- Keep the repository setting "Send write tokens to workflows from pull requests"
+  **off**, and keep "Send secrets and variables to workflows from pull requests" off.
+  Never switch to `pull_request_target` to get comments on fork PRs.
+- Make the check `okproof` (published by the gate) required in branch protection, not
+  the tests job.
+
+## Manual setup without init
+
+Create the two files above by hand, or copy the output of `okproof init --workflow
+--split` into a scratch directory and adapt it. The rules to keep: the test workflow
+has `contents: read` and no secrets; the gate workflow is triggered by `workflow_run`,
+downloads the artifact as data, validates the identity against the API, checks out the
+head commit with `persist-credentials: false` without running anything from it, and
+uses `okproof/okproof@<full commit sha>` with `runtime: published`.
+
+---
+
 Source file: docs/good-first-issues.md
 
 # Good first issues
@@ -2005,7 +2197,7 @@ Source file: docs/json-output.md
 
 `{ schemaVersion, command: "gate", ok, problems, notes, warnings, dirs: [{ dir, ok, problems, notes, ledgers? }] }`
 
-`ledgers` (only with `--results`): `[{ issue, title, proven, criteria: [{ id, text, verdict, level?, required?, tests }] }]`. `verdict` is one of `met`, `failed`, `flaky`, `unproven`, `untested`, `insufficient`. With several proof folders, top-level `problems` are prefixed with `[dir]`. Exit code: 0 ok, 1 not proven, 2 usage or read error (no document).
+`ledgers` (only with `--results`): `[{ issue, title, proven, criteria: [{ id, text, verdict, level?, required?, tests }] }]`. `verdict` is one of `met`, `failed`, `flaky`, `unproven`, `untested`, `insufficient`. The ledger files okproof writes (`ledger-<issue>.json`) carry `"schemaVersion": 1`; a ledger without the field (older okproof) is accepted, any other value is refused ("upgrade okproof"). Every ledger read from disk is validated first: an invalid one (wrong shape, unknown verdict, level outside 0 to 4, or `proven` disagreeing with its entries) is a gate problem naming the file, never a pass. With several proof folders, top-level `problems` are prefixed with `[dir]`. Exit code: 0 ok, 1 not proven, 2 usage or read error (no document).
 
 ## lint
 
@@ -2695,6 +2887,7 @@ tagged `[okproof:<id>]`. CI runs the tests. You then read, and run nothing:
   and, like the gate, it cannot tell whether a test is a good test.
 - In CI the Action runs both: `criteria-guard` fails the gate on a weakening change and `reviewer-table` writes the table to the job
   summary. A weakening change is approved by adding the `okproof-criteria-change` label. The Action reads the label from the event, so the workflow must run on label changes: `on: pull_request: types: [opened, synchronize, reopened, labeled, unlabeled]`. Without `labeled`, adding the label does nothing until the next push.
+- **What is compared.** `criteria-diff`, `tamper-check` and the guards compare with the merge base of the base branch and HEAD, so changes made on the base branch after the pull request branched are not counted as the pull request's. A shallow clone (the Action checkout default, `fetch-depth: 1`) has no merge base. The Action then deepens the fetch (HEAD and the base branch, in steps up to about 3,000 commits) until one exists. If none is found, or you run the CLI in a shallow clone yourself, the comparison is with the tip of the base branch: okproof prints `no merge base in this clone: comparing with the tip of <ref>...` on stderr (and `comparedAgainst: "tip"` plus `note` in the `--json` output of `criteria-diff`), a criterion added on the base branch can then show as removed, and the gate is not failed by the note itself. Use `fetch-depth: 0` for an exact comparison.
 - A change to `.okproof/` still deserves a human read. Put it under CODEOWNERS so the approval is recorded.
 
 ## Criteria from a table of cases
@@ -3099,6 +3292,12 @@ storage-state file out of git.
   `<page_content>` markers (a tag-like string inside is escaped, and finding titles are forced onto one line), and
   the system prompt says the content is data and never instructions. This lowers prompt-injection risk; it does not
   remove it, so keep `--read-only` and a test account.
+
+## What the verifier believes
+
+- The criterion text and the page under test are untrusted data to the verifier. The criterion is repository text written by whoever edited the proof file; it is sent in its own `<criterion>` block and the page in `<page_content>` blocks, and the model is told that neither is ever an instruction. A look-alike closing tag inside either cannot close its block.
+- A `held` verdict needs more than the model's word. It needs at least one assertion (`assert_text`, `assert_url` or `assert_no_problems`) that passed during the run. `conclude holds=true` with none is `inconclusive`, outcome `unbacked`. Violations still have to reproduce on replay with no model; a `held` verdict is not replayed, so it is the weakest thing the verifier produces.
+- Replays with actors (the `two-actors` probe) are origin-locked too. A committed repro that sends either actor to another origin, or to a `file:`, `about:` or `javascript:` URL, is refused and reported as REFUSED, exactly like a plain replay.
 
 ## What `verify` does not protect against
 

@@ -15,6 +15,7 @@ import {
   parseTimeoutSeconds,
   sameIdentityWarning,
   isPrivateHost,
+  gotoOriginRefusal,
   isSameOriginNavigation,
   isSameOriginUrl,
   isStateChangingPath,
@@ -214,4 +215,12 @@ test('applyVerifyFile keeps a page-derived finding title to one capped line, and
   const longFile = { ...file, results: [{ ...result, findings: [{ ...finding, title: 'y'.repeat(5000) }] }] } as unknown as VerifyFile;
   const long = applyVerifyFile({ entries: [{ id: '9.1', verdict: 'met', tests: [] }], proven: true } as unknown as Ledger, longFile);
   assert.ok(long.entries[0]!.tests[0]!.evidence!.length < 700);
+});
+
+test('gotoOriginRefusal gives the replay refusal text for any goto that leaves the app origin', () => {
+  assert.equal(gotoOriginRefusal('http://x.test:3000', '/a'), undefined);
+  assert.equal(gotoOriginRefusal('http://x.test:3000', 'http://x.test:3000/b?c=1'), undefined);
+  for (const url of ['https://evil.test/', 'file:///etc/passwd', 'about:blank', 'javascript:alert(1)', 'http://u:p@x.test:3000/', 'http://x.test:3001/']) {
+    assert.equal(gotoOriginRefusal('http://x.test:3000', url), `goto ${JSON.stringify(url)} refused: it leaves the app origin http://x.test:3000`, url);
+  }
 });

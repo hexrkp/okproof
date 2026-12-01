@@ -92,6 +92,7 @@ test('hallucination guard: a violation that does not reproduce is unconfirmed an
       call('goto', { url: '/flaky' }),
       call('report_violation', { title: 'Page never becomes ready', expected: 'page says ready', actual: 'page says loading' }),
       call('assert_text', { text: 'ready', present: true }),
+      call('assert_text', { text: 'Flaky', present: true }), // a passing assertion backs the held verdict
       call('conclude', { holds: true, summary: 'nothing else found' }),
     ]);
     const runs = await verify({ dir, baseUrl: app.url, model, maxSteps: 10 });

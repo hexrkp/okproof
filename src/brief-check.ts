@@ -242,7 +242,9 @@ export async function readCriteria(dir: string): Promise<BriefCheckCriterion[]> 
   const out: BriefCheckCriterion[] = [];
   for (const name of (await readdir(dir)).filter((n) => n.endsWith('.md') && !n.startsWith('ledger-')).sort()) {
     const r = await readProofFileSafe(join(dir, name));
-    if ('skipped' in r) continue; // a symlink or oversize file is not read
+    // A proof file that is not read would silently drop its criteria, and the check could then pass with a contradiction
+    // missed. Fail instead, naming the file.
+    if ('skipped' in r) throw new Error(`${join(dir, name)} was not read: it ${r.skipped}. brief-check needs every proof file, so it stops here.`);
     const proof = parseProof(r.text);
     for (const c of proof.criteria) out.push({ id: c.id, text: c.text, issue: proof.issue });
   }

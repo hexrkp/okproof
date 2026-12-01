@@ -77,7 +77,6 @@ function changeEntries(parsed: unknown): Array<[string, string]> {
   if (parsed === null || typeof parsed !== 'object') return [];
   const out: Array<[string, string]> = [];
   // The format okproof diff and okproof revert-check write: {"criteriaHash", "criteria": [{"id", "status"}]}.
-  // It must carry a criteriaHash, which readAdversarial checks against the proof file.
   const written = (parsed as { criteria?: unknown; criteriaHash?: unknown });
   if (Array.isArray(written.criteria) && typeof written.criteriaHash === 'string') {
     for (const r of written.criteria) {
@@ -103,45 +102,109 @@ function changeEntries(parsed: unknown): Array<[string, string]> {
   return out;
 }
 
+/** Who produced an adversarial file: the GitHub Actions run that wrote it. Empty strings outside GitHub Actions. */
+export interface ProducedStamp {
+  runId: string;
+  runAttempt: string;
+  repository: string;
+  sha: string;
+}
+
+/** The `produced` object every okproof job that writes verify-/diff-/revert-/mutate-<n>.json puts in the file. */
+export function producedStamp(env: NodeJS.ProcessEnv = process.env): ProducedStamp {
+  return {
+    runId: env.GITHUB_RUN_ID ?? '',
+    runAttempt: env.GITHUB_RUN_ATTEMPT ?? '',
+    repository: env.GITHUB_REPOSITORY ?? '',
+    sha: env.GITHUB_SHA ?? '',
+  };
+}
+
+export interface AdversarialOptions {
+  /**
+   * The GitHub Actions job reading the files. Omitted: taken from GITHUB_ACTIONS / GITHUB_RUN_ID / GITHUB_RUN_ATTEMPT.
+   * `false`: not in CI, whatever the environment says. In CI a file counts only when `produced` carries these exact values.
+   */
+  ci?: { runId: string; runAttempt: string } | false;
+}
+
+function currentCi(options: AdversarialOptions): { runId: string; runAttempt: string } | undefined {
+  if (options.ci === false) return undefined;
+  if (options.ci) return options.ci;
+  if (process.env.GITHUB_ACTIONS !== 'true') return undefined;
+  return { runId: process.env.GITHUB_RUN_ID ?? '', runAttempt: process.env.GITHUB_RUN_ATTEMPT ?? '' };
+}
+
+/** Why a file supplies no evidence, or undefined when it is bound to this proof file (and, in CI, to this job). */
+function bindingProblem(name: string, parsed: unknown, hash: string, ci: { runId: string; runAttempt: string } | undefined): string | undefined {
+  const o = parsed !== null && typeof parsed === 'object' ? (parsed as { criteriaHash?: unknown; produced?: unknown }) : {};
+  if (typeof o.criteriaHash !== 'string') return `${name} ignored: it has no criteriaHash, so it is not tied to this proof file. Produce it with okproof, do not write it by hand.`;
+  if (o.criteriaHash !== hash) return `${name} ignored: its criteriaHash does not match the proof file (stale or forged). Re-run the command that writes it.`;
+  if (!ci) return undefined;
+  const p = o.produced !== null && typeof o.produced === 'object' ? (o.produced as { runId?: unknown; runAttempt?: unknown }) : undefined;
+  const runId = typeof p?.runId === 'string' ? p.runId : '';
+  const runAttempt = typeof p?.runAttempt === 'string' ? p.runAttempt : '';
+  if (ci.runId === '' || runId !== ci.runId || runAttempt !== ci.runAttempt) {
+    return `${name} ignored: it was not produced by this CI job (GITHUB_RUN_ID ${runId === '' ? 'is empty in the file' : `${runId} attempt ${runAttempt} is not ${ci.runId} attempt ${ci.runAttempt}`}). A file committed to the branch cannot carry this run's id; run okproof verify, diff or revert-check in this job.`;
+  }
+  return undefined;
+}
+
 /**
- * Reads the optional adversarial files for one proof file:
+ * Reads the optional adversarial files for one proof file, and says which it ignored and why:
  *   verify-<n>.json  written by okproof verify; verdict "held" supports E3
- *   diff-<n>.json    {"criteriaHash"?, "results": [{"criterionId", "verdict"}]} (or "results": {"<id>": "<verdict>"});
- *   revert-<n>.json  same shape; the verdicts "proven-by-change" and "covered" support E3
- * A file whose criteriaHash differs from the proof file's is stale and ignored. A missing,
- * unreadable or malformed file simply supplies no evidence (the gate reports a bad verify file itself).
+ *   diff-<n>.json    written by okproof diff ({"criteriaHash", "produced", "criteria": [{"id", "status"}]}, or a "results" list/map)
+ *   revert-<n>.json  same; the statuses "proven-by-change" and "covered" support E3
+ * Every file must carry the proof file's criteriaHash, and in GitHub Actions a `produced` stamp with this job's run id
+ * and attempt, so a file committed in a pull request supplies nothing. A missing, unreadable or malformed file simply
+ * supplies no evidence (the gate reports a bad verify file itself).
  */
-export async function readAdversarial(dir: string, proof: ProofFile): Promise<Map<string, Adversarial>> {
+export async function readAdversarialDetailed(dir: string, proof: ProofFile, options: AdversarialOptions = {}): Promise<{ evidence: Map<string, Adversarial>; ignored: string[] }> {
   const map = new Map<string, Adversarial>();
+  const ignored: string[] = [];
   const entry = (id: string): Adversarial => {
     let a = map.get(id);
     if (!a) map.set(id, (a = {}));
     return a;
   };
   const hash = criteriaHash(proof);
+  const ci = currentCi(options);
   try {
     const v = await readVerifyFile(dir, proof.issue);
-    if (v && v.criteriaHash === hash) {
-      for (const r of Array.isArray(v.results) ? v.results : []) {
-        if (r.verdict === 'held') entry(r.criterionId).verified = true;
-        else if (r.verdict === 'inconclusive') entry(r.criterionId).inconclusive = r.outcome;
+    if (v) {
+      const why = bindingProblem(`verify-${proof.issue}.json`, v, hash, ci);
+      if (why) ignored.push(why);
+      else {
+        for (const r of Array.isArray(v.results) ? v.results : []) {
+          if (r.verdict === 'held') entry(r.criterionId).verified = true;
+          else if (r.verdict === 'inconclusive') entry(r.criterionId).inconclusive = r.outcome;
+        }
       }
     }
   } catch {
     /* evaluateGate reports an invalid verify file */
   }
   for (const kind of ['diff', 'revert']) {
+    const name = `${kind}-${proof.issue}.json`;
     let parsed: unknown;
     try {
-      parsed = JSON.parse(await readFile(join(dir, `${kind}-${proof.issue}.json`), 'utf8'));
+      parsed = JSON.parse(await readFile(join(dir, name), 'utf8'));
     } catch {
       continue;
     }
-    const stamp = (parsed as { criteriaHash?: unknown } | null)?.criteriaHash;
-    if (typeof stamp === 'string' && stamp !== hash) continue;
+    const why = bindingProblem(name, parsed, hash, ci);
+    if (why) {
+      ignored.push(why);
+      continue;
+    }
     for (const [id, status] of changeEntries(parsed)) if (BY_CHANGE.has(status)) entry(id).byChange = true;
   }
-  return map;
+  return { evidence: map, ignored };
+}
+
+/** The evidence only; see readAdversarialDetailed for why a file was ignored. */
+export async function readAdversarial(dir: string, proof: ProofFile, options: AdversarialOptions = {}): Promise<Map<string, Adversarial>> {
+  return (await readAdversarialDetailed(dir, proof, options)).evidence;
 }
 
 // ---------------------------------------------------------------- grading

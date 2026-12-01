@@ -1,6 +1,6 @@
 // `okproof tamper-check --base <ref>`: what a pull request did to the tests.
 import { takeValues } from './args.js';
-import { resolveCriteriaBase } from './criteria-diff.js';
+import { resolveCriteriaBaseInfo } from './criteria-diff.js';
 import { describeTamper, tamperCheck, TEST_CHANGE_OVERRIDE_LABEL } from './tamper.js';
 import { repoRoot } from './worktree.js';
 
@@ -18,7 +18,9 @@ export function runTamperCheck(list: string[], cwd: string = process.cwd()): num
       return 2;
     }
     const root = repoRoot(cwd);
-    const baseSha = resolveCriteriaBase(root, baseRef);
+    const info = resolveCriteriaBaseInfo(root, baseRef);
+    const baseSha = info.sha;
+    if (info.note) console.error(`okproof: ${info.note}`);
     const { findings, more } = tamperCheck(root, baseSha);
     const errors = findings.filter((f) => f.severity === 'error');
     const ok = errors.length === 0 || allow;

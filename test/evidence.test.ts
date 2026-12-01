@@ -17,6 +17,9 @@ import { runTool, tools } from '../src/mcp/tools.js';
 import { syncProofFile } from '../src/sync.js';
 import { criteriaHash } from '../src/verify/ledger.js';
 
+// In-process readAdversarial calls below simulate a developer machine; the CI binding has its own tests (adversarial-evidence-binding.test.ts).
+delete process.env.GITHUB_ACTIONS;
+
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 const run = (cwd: string, argv: string[]) =>
   spawnSync(process.execPath, [cli, ...argv], { cwd, encoding: 'utf8', env: cleanEnv({ OKPROOF_NO_COMMENT: '1', GITHUB_ACTIONS: '', OKPROOF_MIN_LEVEL: '', OKPROOF_PROOF_MATCHES_BASE: '' }) });
@@ -240,7 +243,7 @@ test('readAdversarial reads verify, diff and revert files and ignores stale or m
       { criterionId: '7.low', verdict: 'inconclusive', outcome: 'budget', findings: [], actions: [], screenshots: [], steps: 1, usage: { input: 1, output: 1 }, criterion: 'x' },
     ] }),
   );
-  await writeFile(join(dir, 'diff-7.json'), JSON.stringify({ results: [{ criterionId: '7.once', verdict: 'proven-by-change' }, { criterionId: '7.1', verdict: 'unchanged' }] }));
+  await writeFile(join(dir, 'diff-7.json'), JSON.stringify({ criteriaHash: criteriaHash(proof), results: [{ criterionId: '7.once', verdict: 'proven-by-change' }, { criterionId: '7.1', verdict: 'unchanged' }] }));
   await writeFile(join(dir, 'revert-7.json'), JSON.stringify({ criteriaHash: criteriaHash(proof), results: { '7.low': 'covered' } }));
   const map = await readAdversarial(dir, proof);
   assert.deepEqual(map.get('7.1'), { verified: true });

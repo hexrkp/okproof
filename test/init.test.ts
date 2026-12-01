@@ -166,3 +166,9 @@ test('no doc links to the removed governance files', async () => {
     assert.doesNotMatch(text, /\]\((?:\.\/)?(?:VISION|WHY-OKPROOF|GOVERNANCE|ROADMAP)\.md/);
   }
 });
+
+test('init --workflow without --split still writes the single okproof.yml only', async () => {
+  const cwd = await tmp();
+  const r = await runInit({ cwd, workflow: true });
+  assert.deepEqual(r.created.filter((f) => f.includes('workflows')), ['.github/workflows/okproof.yml']);
+});

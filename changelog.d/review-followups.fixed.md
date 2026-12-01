@@ -1,0 +1,1 @@
+- JUnit: a numeric character reference with many leading zeros (valid XML) decodes; brief-check stops, naming the file, when a proof file cannot be read instead of passing without its criteria; the site build refuses a symlinked docs or site folder (follow-ups from a review of the previous PR).

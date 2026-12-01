@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { parseProof, type Criterion } from '../proof.js';
 import { prepareAuth } from './auth.js';
 import { criteriaHash } from './ledger.js';
+import { producedStamp } from '../evidence.js';
 import type { ModelClient } from './model.js';
 import { matchProbes, probeById, runProbe, type ProbeId, type ProbeResult } from './probes.js';
 import { timedOutResult, verifyOne, type VerifyOptions, type VerifyRun } from './run.js';
@@ -221,7 +222,7 @@ export async function verifyWithProbes(o: ProbeVerifyOptions): Promise<ProbeVeri
       }
     });
     const file = join(dir, `verify-${proof.issue}.json`);
-    const body: VerifyFile = { issue: proof.issue, title: proof.title, baseUrl: sanitizeBaseUrl(o.baseUrl).stored, criteriaHash: criteriaHash(proof), results };
+    const body: VerifyFile = { issue: proof.issue, title: proof.title, baseUrl: sanitizeBaseUrl(o.baseUrl).stored, criteriaHash: criteriaHash(proof), produced: producedStamp(), results };
     await writeFile(file, JSON.stringify(body, null, 2));
     runs.push({ issue: proof.issue, file: slash(file), results });
   }

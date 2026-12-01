@@ -1,6 +1,6 @@
 // `okproof criteria-diff --base <ref>`: what a pull request did to the acceptance criteria.
 import { proofDirs, takeValues } from './args.js';
-import { CRITERIA_OVERRIDE_LABEL, describeChange, diffCriteria, proofDirRelative, resolveCriteriaBase, weakening, type CriteriaChange } from './criteria-diff.js';
+import { CRITERIA_OVERRIDE_LABEL, describeChange, diffCriteria, proofDirRelative, resolveCriteriaBaseInfo, weakening, type CriteriaChange } from './criteria-diff.js';
 import { DEFAULT_MIN_LEVEL } from './evidence.js';
 import { repoRoot } from './worktree.js';
 
@@ -20,13 +20,15 @@ export async function runCriteriaDiff(list: string[], minLevel: number = DEFAULT
       return 2;
     }
     const root = repoRoot(cwd);
-    const baseSha = resolveCriteriaBase(root, baseRef);
+    const info = resolveCriteriaBaseInfo(root, baseRef);
+    const baseSha = info.sha;
+    if (info.note) console.error(`okproof: ${info.note}`);
     const changes: CriteriaChange[] = [];
     for (const dir of proofDirs(d.values, positional)) changes.push(...(await diffCriteria(root, proofDirRelative(root, dir), baseSha, minLevel)));
     const bad = weakening(changes);
     const ok = bad.length === 0 || allow;
     if (json) {
-      console.log(JSON.stringify({ schemaVersion: CRITERIA_DIFF_JSON_VERSION, command: 'criteria-diff', ok, base: baseSha, allowed: allow, changes }));
+      console.log(JSON.stringify({ schemaVersion: CRITERIA_DIFF_JSON_VERSION, command: 'criteria-diff', ok, base: baseSha, comparedAgainst: info.comparedAgainst, ...(info.note ? { note: info.note } : {}), allowed: allow, changes }));
     } else if (changes.length === 0) {
       console.log('okproof: the acceptance criteria are unchanged from the base.');
     } else {
