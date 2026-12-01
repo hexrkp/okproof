@@ -58,3 +58,31 @@ test('--release works when Unreleased has no sections yet', async () => {
   const text = await readFile(join(root, 'CHANGELOG.md'), 'utf8');
   assert.ok(text.indexOf('### Changed') > text.indexOf('## [Unreleased]') && text.indexOf('### Changed') < text.indexOf('## [0.4.0]'));
 });
+
+test('--require-added fails a change that adds no fragment, and passes one that adds a fragment (even category none)', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'okproof-changelog-req-'));
+  const git = (...a: string[]) => spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' });
+  git('init', '-q');
+  await mkdir(join(root, 'changelog.d'));
+  await writeFile(join(root, 'changelog.d', 'old.fixed.md'), '- already released work\n');
+  await writeFile(join(root, 'CHANGELOG.md'), '# Changelog\n\n## [Unreleased]\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  const base = git('rev-parse', 'HEAD').stdout.trim();
+  // a change with no new fragment: the old one still sits in the folder, which must not count
+  await writeFile(join(root, 'code.txt'), 'x');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'change without fragment');
+  const none = run(root, '--check', '--require-added', base);
+  assert.equal(none.status, 1, none.stdout + none.stderr);
+  assert.match(none.stderr, /adds no changelog fragment/);
+  await writeFile(join(root, 'changelog.d', 'tidy.none.md'), 'internal tidy-up, nothing user-visible');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'add fragment');
+  assert.equal(run(root, '--check', '--require-added', base).status, 0);
+  assert.equal(run(root, '--check', '--require-added', '--oops').status, 2, 'a flag-looking base is refused');
+  // the "none" fragment is not copied into the changelog at release
+  assert.equal(run(root, '--release').status, 0);
+  const text = await readFile(join(root, 'CHANGELOG.md'), 'utf8');
+  assert.ok(text.includes('already released work') && !text.includes('internal tidy-up'));
+});

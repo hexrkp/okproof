@@ -5,14 +5,20 @@
 // The file holds the entry: one or more lines starting with "- ", or plain text that becomes one bullet.
 //
 //   node scripts/changelog.mjs --check      every fragment is named and filled in properly (exit 1 if not)
+//   node scripts/changelog.mjs --check --require-added <base-sha>
+//                                           also fail unless this change added a fragment (git diff <base-sha> HEAD)
 //   node scripts/changelog.mjs --release    move the fragments into CHANGELOG.md under "Unreleased", then delete them
 //
 // Both take --root <dir> (default: the current directory). No dependencies; every loop is linear in its input.
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 export const CATEGORIES = ['added', 'changed', 'deprecated', 'removed', 'fixed', 'security'];
+// `none` says "no user-visible change" (CI, tests, internal refactor). It satisfies --require-added but is not copied
+// into CHANGELOG.md; it is deleted at release like any other fragment.
+const ALLOWED = [...CATEGORIES, 'none'];
 const title = (c) => c.charAt(0).toUpperCase() + c.slice(1);
 
 /** The fragments in `dir`, sorted by file name, with a problem list for any that are malformed. */
@@ -30,8 +36,8 @@ export function readFragments(dir) {
     const dot = stem.lastIndexOf('.');
     const topic = dot > 0 ? stem.slice(0, dot) : '';
     const category = dot > 0 ? stem.slice(dot + 1) : '';
-    if (!topic || !CATEGORIES.includes(category)) {
-      problems.push(`${name}: name it <topic>.<category>.md with a category of ${CATEGORIES.join(', ')}`);
+    if (!topic || !ALLOWED.includes(category)) {
+      problems.push(`${name}: name it <topic>.<category>.md with a category of ${ALLOWED.join(', ')}`);
       continue;
     }
     const text = readFileSync(join(dir, name), 'utf8').replace(/\r\n/g, '\n').trim();
@@ -106,6 +112,24 @@ function main() {
   if (args.includes('--check')) {
     for (const p of problems) console.error(`changelog.d/${p}`);
     console.log(`${fragments.length} changelog fragment(s), ${problems.length} problem(s).`);
+    const reqAt = args.indexOf('--require-added');
+    if (reqAt >= 0) {
+      const base = args[reqAt + 1];
+      if (!base || base.startsWith('-')) {
+        console.error('--require-added needs a base commit sha');
+        process.exit(2);
+      }
+      const diff = spawnSync('git', ['-C', root, 'diff', '--name-only', '--diff-filter=A', base, 'HEAD', '--', 'changelog.d'], { encoding: 'utf8' });
+      if (diff.status !== 0) {
+        console.error(`could not list the files this change added (git diff ${base} HEAD failed): ${(diff.stderr || '').trim()}`);
+        process.exit(2);
+      }
+      const added = diff.stdout.split('\n').filter((l) => l.endsWith('.md') && !l.endsWith('README.md'));
+      if (added.length === 0) {
+        console.error('This change adds no changelog fragment. Add changelog.d/<topic>.<category>.md (see changelog.d/README.md); use the category "none" when nothing user-visible changed.');
+        process.exit(1);
+      }
+    }
     process.exit(problems.length > 0 ? 1 : 0);
   }
   if (args.includes('--release')) {
@@ -118,12 +142,12 @@ function main() {
       return;
     }
     const file = join(root, 'CHANGELOG.md');
-    writeFileSync(file, mergeFragments(readFileSync(file, 'utf8'), fragments));
+    writeFileSync(file, mergeFragments(readFileSync(file, 'utf8'), fragments.filter((f) => f.category !== 'none')));
     for (const f of fragments) rmSync(join(dir, f.name));
     console.log(`Moved ${fragments.length} fragment(s) into CHANGELOG.md under Unreleased.`);
     return;
   }
-  console.error('Usage: node scripts/changelog.mjs --check | --release [--root <dir>]');
+  console.error('Usage: node scripts/changelog.mjs --check [--require-added <base-sha>] | --release [--root <dir>]');
   process.exit(2);
 }
 
