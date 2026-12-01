@@ -277,3 +277,13 @@ test('codeMask is linear and survives an unterminated string and a hostile line'
   for (let i = 0; i < 50; i++) skipMarker('.skip('.repeat(20000));
   assert.ok(Date.now() - t < 2000, `took ${Date.now() - t} ms`);
 });
+
+test('more test files than the cap is an error, not a silent pass', () => {
+  const diffs = [] as ReturnType<typeof parseDiff>;
+  for (let i = 0; i < 501; i++) {
+    diffs.push(...parseDiff(`diff --git a/t${i}.test.ts b/t${i}.test.ts\n--- a/t${i}.test.ts\n+++ b/t${i}.test.ts\n@@ -1,1 +1,1 @@\n-x\n+y\n`));
+  }
+  const { findings } = tamperFindings(diffs);
+  assert.ok(findings.some((f) => f.kind === 'too-many-files' && f.severity === 'error'));
+  assert.equal(tamperFindings(diffs.slice(0, 500)).findings.some((f) => f.kind === 'too-many-files'), false);
+});

@@ -8,7 +8,7 @@
 // diff cannot make it slow. No model, no network.
 import { changedFiles, git, isTestFile } from './worktree.js';
 
-export type TamperKind = 'test-removed' | 'skip-added' | 'only-added' | 'snapshot-changed' | 'exit-shortcut' | 'assertions-removed';
+export type TamperKind = 'test-removed' | 'skip-added' | 'only-added' | 'snapshot-changed' | 'exit-shortcut' | 'assertions-removed' | 'too-many-files';
 
 export interface TamperFinding {
   kind: TamperKind;
@@ -288,6 +288,10 @@ export function tamperFindings(diffs: FileDiff[]): { findings: TamperFinding[]; 
     perFile.push({ file: d.path, removedAsserts, addedAsserts, hadRemovedTest: fileRemovedTitles > 0 });
   }
 
+  if (testFiles > MAX_TEST_FILES) {
+    findings.push({ kind: 'too-many-files', severity: 'error', file: '(many files)', text: `${testFiles} test files changed; only the first ${MAX_TEST_FILES} were inspected, so the rest could hide a removed or skipped test` });
+  }
+
   // A test that left one place and is declared in another (a move or a rename) is not removed.
   for (const r of removedTitles) {
     if (!addedTitles.has(r.title)) findings.push({ kind: 'test-removed', severity: 'error', file: r.file, line: r.line, text: `test removed: ${r.title}` });
@@ -311,8 +315,13 @@ export function tamperCheck(root: string, baseSha: string): { findings: TamperFi
   const paths = changed.filter((c) => isTestFile(c.path) || isSnapshotPath(c.path)).map((c) => c.path);
   if (paths.length === 0) return { findings: [], more: 0 };
   const limited = paths.slice(0, MAX_TEST_FILES * 2);
+  const skipped = paths.length - limited.length;
   const text = git(['-c', 'core.quotepath=off', 'diff', '-U0', '--no-color', '--no-ext-diff', '-M', baseSha, 'HEAD', '--', ...limited], root);
-  return tamperFindings(parseDiff(text));
+  const result = tamperFindings(parseDiff(text));
+  if (skipped > 0) {
+    result.findings.unshift({ kind: 'too-many-files', severity: 'error', file: '(many files)', text: `${paths.length} test and snapshot files changed; ${skipped} were not inspected, so they could hide a removed or skipped test` });
+  }
+  return result;
 }
 
 export function describeTamper(f: TamperFinding): string {

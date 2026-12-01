@@ -669,7 +669,7 @@ to the job summary. Both need the base branch (`base-ref`). More for reviewers: 
 
 The same diff also shows what a pull request did to the **tests**. **`okproof tamper-check --base origin/main`** (and
 `gate --base`, which runs it too) fails on changes that can make a criterion pass without proving it: a test deleted
-(one that is declared nowhere else, so a moved or renamed test is fine), `.skip`, `xit`, `@Disabled`, `@pytest.mark.skip`
+(one whose title is declared nowhere else, so moving a test to another file is fine, but renaming its title is reported as a removal), `.skip`, `xit`, `@Disabled`, `@pytest.mark.skip`
 and similar added, `.only` or `fit` added (the rest of the run is skipped), a snapshot file rewritten, or a
 `process.exit(0)` / `sys.exit(0)` added. Fewer assertions than before is a warning, never a failure. A reviewer allows a
 deliberate change with the **`okproof-test-change`** label (the Action's `tamper-guard`, on by default) or
