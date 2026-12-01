@@ -207,7 +207,7 @@ test('action.yml: the E4 base comparison covers every proof folder, not only dir
 
 test('split workflows pin okproof to the release sha, and every action to a full sha', () => {
   const { tests, gate } = workflowsFor({ runner: 'playwright', ref: okproofActionRef({ commit: SHA, version: '0.4.0' }) });
-  assert.match(gate, new RegExp(`uses: okproof/okproof@${SHA} # v0\.4\.0\n`));
+  assert.match(gate, new RegExp(`uses: okproof/okproof@${SHA} # v0\\.4\\.0\\n`));
   for (const yml of [tests, gate]) for (const m of yml.matchAll(/uses: (S+)/g)) assert.match(m[1]!, /@[0-9a-f]{40}$/);
 });
 

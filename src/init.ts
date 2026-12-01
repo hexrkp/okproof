@@ -7,6 +7,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { okproofActionRef, packageVersion, pinnedNpx, type ActionRef } from './release-info.js';
 
+/** A literal '$' for the GitHub expression syntax in the workflow templates below, so they need no escape in a template literal. */
+const DOLLAR = '$';
+
 export const AGENT_MARKER = '<!-- okproof -->';
 
 /**
@@ -242,7 +245,7 @@ jobs:
           node-version: 22
 ${setup}
 ${ref.comments.map((c) => `      ${c}\n`).join('')}      - id: okproof
-        if: \${{ !cancelled() }}
+        if: ${DOLLAR}{{ !cancelled() }}
         uses: ${ref.uses}
         with:
           results: ${results}
@@ -284,16 +287,16 @@ jobs:
           node-version: 22
 ${setup}
       - name: Record which pull request these results belong to
-        if: \${{ !cancelled() }}
+        if: ${DOLLAR}{{ !cancelled() }}
         env:
-          PR_NUMBER: \${{ github.event.pull_request.number }}
-          HEAD_SHA: \${{ github.event.pull_request.head.sha }}
-          MERGE_SHA: \${{ github.sha }}
-          BASE_REF: \${{ github.event.pull_request.base.ref }}
+          PR_NUMBER: ${DOLLAR}{{ github.event.pull_request.number }}
+          HEAD_SHA: ${DOLLAR}{{ github.event.pull_request.head.sha }}
+          MERGE_SHA: ${DOLLAR}{{ github.sha }}
+          BASE_REF: ${DOLLAR}{{ github.event.pull_request.base.ref }}
         run: |
           node -e 'const e = process.env; require("node:fs").writeFileSync("okproof-pr.json", JSON.stringify({ pr: Number(e.PR_NUMBER), head_sha: e.HEAD_SHA, merge_sha: e.MERGE_SHA, base_ref: e.BASE_REF }) + "\\n")'
       - uses: ${UPLOAD_ARTIFACT}
-        if: \${{ !cancelled() }}
+        if: ${DOLLAR}{{ !cancelled() }}
         with:
           name: okproof-results
           path: |
@@ -323,7 +326,7 @@ permissions:
 jobs:
   prove:
     # Only pull request runs that were not cancelled; a push or a cancelled run has nothing to judge.
-    if: \${{ github.event.workflow_run.event == 'pull_request' && (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') }}
+    if: ${DOLLAR}{{ github.event.workflow_run.event == 'pull_request' && (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -334,14 +337,14 @@ jobs:
       - uses: ${DOWNLOAD_ARTIFACT}
         with:
           name: okproof-results
-          path: \${{ runner.temp }}/okproof-incoming
-          run-id: \${{ github.event.workflow_run.id }}
-          github-token: \${{ github.token }}
+          path: ${DOLLAR}{{ runner.temp }}/okproof-incoming
+          run-id: ${DOLLAR}{{ github.event.workflow_run.id }}
+          github-token: ${DOLLAR}{{ github.token }}
       - name: Validate the pull request identity
         id: pr
         env:
-          INCOMING: \${{ runner.temp }}/okproof-incoming
-          TRUSTED_HEAD_SHA: \${{ github.event.workflow_run.head_sha }}
+          INCOMING: ${DOLLAR}{{ runner.temp }}/okproof-incoming
+          TRUSTED_HEAD_SHA: ${DOLLAR}{{ github.event.workflow_run.head_sha }}
         run: |
           node --input-type=module - <<'OKPROOF_VALIDATE'
           import { appendFileSync, readFileSync } from 'node:fs';
@@ -369,11 +372,11 @@ jobs:
           OKPROOF_VALIDATE
       - name: Check the claim against GitHub's record of the pull request
         env:
-          GH_TOKEN: \${{ github.token }}
-          REPO: \${{ github.repository }}
-          PR: \${{ steps.pr.outputs.pr }}
-          HEAD_SHA: \${{ steps.pr.outputs.head_sha }}
-          BASE_REF: \${{ steps.pr.outputs.base_ref }}
+          GH_TOKEN: ${DOLLAR}{{ github.token }}
+          REPO: ${DOLLAR}{{ github.repository }}
+          PR: ${DOLLAR}{{ steps.pr.outputs.pr }}
+          HEAD_SHA: ${DOLLAR}{{ steps.pr.outputs.head_sha }}
+          BASE_REF: ${DOLLAR}{{ steps.pr.outputs.base_ref }}
         run: |
           actual="$(gh api "repos/$REPO/pulls/$PR" --jq '.head.sha + " " + .base.ref')"
           if [ "$actual" != "$HEAD_SHA $BASE_REF" ]; then
@@ -383,25 +386,25 @@ jobs:
       # The pull request's files are DATA here: nothing from this checkout is installed, built or run.
       - uses: ${CHECKOUT}
         with:
-          ref: \${{ steps.pr.outputs.head_sha }}
+          ref: ${DOLLAR}{{ steps.pr.outputs.head_sha }}
           persist-credentials: false
 ${ref.comments.map((c) => `      ${c}\n`).join('')}      - id: okproof
         uses: ${ref.uses}
         with:
-          results: \${{ runner.temp }}/okproof-incoming/${results}
+          results: ${DOLLAR}{{ runner.temp }}/okproof-incoming/${results}
           runtime: published
-          base-ref: \${{ steps.pr.outputs.base_ref }}
-          expect-commit: \${{ steps.pr.outputs.head_sha }},\${{ steps.pr.outputs.merge_sha }}
+          base-ref: ${DOLLAR}{{ steps.pr.outputs.base_ref }}
+          expect-commit: ${DOLLAR}{{ steps.pr.outputs.head_sha }},${DOLLAR}{{ steps.pr.outputs.merge_sha }}
           comment: 'false'
           checks: 'false'
       - name: Publish the okproof check run on the pull request
-        if: \${{ !cancelled() }}
+        if: ${DOLLAR}{{ !cancelled() }}
         env:
-          GH_TOKEN: \${{ github.token }}
-          REPO: \${{ github.repository }}
-          HEAD_SHA: \${{ github.event.workflow_run.head_sha }}
-          OUTCOME: \${{ steps.okproof.outcome }}
-          RUN_URL: \${{ github.server_url }}/\${{ github.repository }}/actions/runs/\${{ github.run_id }}
+          GH_TOKEN: ${DOLLAR}{{ github.token }}
+          REPO: ${DOLLAR}{{ github.repository }}
+          HEAD_SHA: ${DOLLAR}{{ github.event.workflow_run.head_sha }}
+          OUTCOME: ${DOLLAR}{{ steps.okproof.outcome }}
+          RUN_URL: ${DOLLAR}{{ github.server_url }}/${DOLLAR}{{ github.repository }}/actions/runs/${DOLLAR}{{ github.run_id }}
         run: |
           if [ "$OUTCOME" = "success" ]; then conclusion=success; title="Every criterion is proven"; else conclusion=failure; title="Not proven: the gate failed or did not run"; fi
           gh api "repos/$REPO/check-runs" -f name=okproof -f head_sha="$HEAD_SHA" -f status=completed -f conclusion="$conclusion" -f details_url="$RUN_URL" -f "output[title]=$title" -f "output[summary]=The ledger is in the job summary of $RUN_URL"
