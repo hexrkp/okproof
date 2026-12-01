@@ -11,6 +11,7 @@ import { parseEars } from '../src/specs/ears.js';
 import { parseOpenSpec } from '../src/specs/openspec.js';
 import { parseSpec } from '../src/specs/spec.js';
 import { parseSpecKit } from '../src/specs/speckit.js';
+import { withoutComments } from '../src/specs/common.js';
 import { SPEC_FORMATS, specCriteria, specCriteriaBody } from '../src/specs/index.js';
 
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
@@ -363,4 +364,50 @@ test('positional spec ids: an inserted criterion gets a clear error, a deleted f
   assert.equal(deleted.status, 0, deleted.stdout + deleted.stderr);
   assert.match(deleted.stderr, /keeps id "r1-2".*now implies "r1-1"/);
   assert.match(await readFile(join(dir, '.okproof', '5.md'), 'utf8'), /\{#r1-2\} WHEN b/);
+});
+
+test('Spec Kit: edge cases and success criteria are not read, and end the user story they follow', () => {
+  const spec = [
+    '### User Story 1 - Sign in (Priority: P1)',
+    '#### Acceptance Scenarios',
+    '1. **Given** a member, **When** they sign in, **Then** they see the dashboard',
+    '### Edge Cases',
+    '- **Given** a locked account, **When** they sign in, **Then** they are told why',
+    '### Success Criteria',
+    '- **SC-001**: Sign in takes under two seconds',
+    '### User Story 2 - Sign out (Priority: P2)',
+    '1. **Given** a member, **When** they sign out, **Then** they see the sign-in page',
+    '',
+  ].join('\n');
+  const out = parseSpecKit(spec);
+  assert.deepEqual(out.map((c) => c.id), ['us1-1', 'us2-1'], 'the edge case is not a criterion, and story 2 numbers from 1');
+  assert.ok(!out.some((c) => c.text.includes('locked account')));
+});
+
+test('HTML comments are not content: a commented-out MUST is not a requirement, in every adapter', () => {
+  const ears = ['### Requirement 1', '1. WHEN a member signs in THEN the system SHALL open the dashboard', '<!-- 2. WHEN a member signs out THEN the system SHALL close the session -->', '<!--', '3. WHEN something else THEN the system SHALL do it', '-->', '4. WHEN a member is locked THEN the system SHALL say so', ''].join('\n');
+  const e = parseEars(ears);
+  assert.deepEqual(e.map((c) => c.id), ['r1-1', 'r1-2'], 'only the two live criteria, numbered without a gap');
+  assert.ok(e.every((c) => !c.text.includes('signs out') && !c.text.includes('something else')));
+  assert.deepEqual(parseSpec('- The system MUST keep data\n<!-- - The system MUST delete it -->\n').map((c) => c.text), ['The system MUST keep data']);
+  assert.deepEqual(parseSpecKit('- **FR-001**: System MUST sign in\n<!-- - **FR-002**: System MUST sign out -->\n').map((c) => c.id), ['fr-001']);
+});
+
+test('withoutComments: one line, a comment that spans lines, an unclosed one, and text around a comment', () => {
+  assert.deepEqual(withoutComments('a <!-- b --> c', false), { text: 'a  c', inComment: false });
+  assert.deepEqual(withoutComments('a <!-- b', false), { text: 'a ', inComment: true });
+  assert.deepEqual(withoutComments('still hidden', true), { text: '', inComment: true });
+  assert.deepEqual(withoutComments('end --> shown', true), { text: ' shown', inComment: false });
+  assert.deepEqual(withoutComments('<!-- a --><!-- b -->x', false), { text: 'x', inComment: false });
+  const t0 = Date.now();
+  withoutComments('<!--'.repeat(300_000), false);
+  withoutComments('-->'.repeat(300_000), true);
+  assert.ok(Date.now() - t0 < 2000, 'linear on hostile input');
+});
+
+test('EARS: a long "Requirement 3: title" line still starts a requirement; long prose that merely begins with the word does not', () => {
+  const longTitle = 'Requirement 3: ' + 'a member can sign in with every supported method '.repeat(6);
+  const prose = 'Requirement 4 is described in the long appendix at the end of this document, which explains the background of every term used here and why each choice was made, so read that first before relying on the numbering below.';
+  const e = parseEars([longTitle, '1. WHEN a member signs in THEN the system SHALL open the dashboard', prose, '2. WHEN a member signs out THEN the system SHALL close the session', ''].join('\n'));
+  assert.deepEqual(e.map((c) => c.id), ['r3-1', 'r3-2'], 'the long titled line is the boundary; the long prose line is not');
 });

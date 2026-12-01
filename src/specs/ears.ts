@@ -26,6 +26,14 @@ function requirementNumber(text: string): string | undefined {
   return undefined;
 }
 
+/** True when "Requirement <n>" is followed directly by a colon. */
+function hasColonAfterNumber(text: string): boolean {
+  let i = 'REQUIREMENT'.length;
+  while (text[i] === ' ' || text[i] === '#') i++;
+  while (i < text.length && text[i] !== ' ' && text[i] !== ':') i++;
+  return text[i] === ':';
+}
+
 export function parseEars(text: string): SpecCriterion[] {
   const out: SpecCriterion[] = [];
   let req: string | undefined;
@@ -34,7 +42,9 @@ export function parseEars(text: string): SpecCriterion[] {
   for (const b of blocks(text)) {
     if (b.kind === 'heading' || b.kind === 'para') {
       const r = requirementNumber(b.text.replace(/:$/, ''));
-      if (r !== undefined && (b.kind === 'heading' || b.text.length < 200)) {
+      // A long plain line is a boundary only when the number is followed by a colon ("Requirement 3: title"), the strong
+      // signal; without it a long line is more likely prose that happens to begin with the word.
+      if (r !== undefined && (b.kind === 'heading' || b.text.length < 200 || hasColonAfterNumber(b.text))) {
         req = slug(r) || undefined;
         n = 0;
         continue;

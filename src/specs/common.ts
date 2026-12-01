@@ -76,6 +76,34 @@ function parseItem(line: string): { ordered: boolean; text: string } | undefined
 }
 
 /**
+ * One line with its HTML comments taken out. `inComment` says whether a comment from an earlier line is still open.
+ * A comment is not content: a commented-out "MUST" line is not a requirement. Linear: each character is looked at once.
+ */
+export function withoutComments(raw: string, inComment: boolean): { text: string; inComment: boolean } {
+  let text = '';
+  let i = 0;
+  let open = inComment;
+  while (i < raw.length) {
+    if (open) {
+      const end = raw.indexOf('-->', i);
+      if (end < 0) return { text, inComment: true };
+      i = end + 3;
+      open = false;
+    } else {
+      const start = raw.indexOf('<!--', i);
+      if (start < 0) {
+        text += raw.slice(i);
+        break;
+      }
+      text += raw.slice(i, start);
+      i = start + 4;
+      open = true;
+    }
+  }
+  return { text, inComment: open };
+}
+
+/**
  * The structure of a markdown text outside code fences: headings, list items and plain lines, in order. An item
  * absorbs the indented lines that directly follow it (a wrapped sentence); every plain line is its own block, so
  * requirements written one per line stay separate. Blank lines end an item.
@@ -85,12 +113,15 @@ export function blocks(text: string): Block[] {
   const fenced = fenceMask(lines);
   const out: Block[] = [];
   let open: (Block & { kind: 'item' }) | undefined;
+  let inComment = false;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
     if (fenced[i]) {
       open = undefined;
       continue;
     }
+    const stripped = withoutComments(lines[i]!, inComment);
+    inComment = stripped.inComment;
+    const line = stripped.text;
     if (line.trim() === '') {
       open = undefined;
       continue;

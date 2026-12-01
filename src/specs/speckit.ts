@@ -34,20 +34,35 @@ function storyNumber(text: string): string | undefined {
   return n !== '' && [...n].every((ch) => ch >= '0' && ch <= '9') ? n : undefined;
 }
 
+/** A heading of a section the adapter does not read (edge cases, success criteria). */
+function isSkippedSection(text: string): boolean {
+  const t = text.toLowerCase();
+  return t.startsWith('edge case') || t.startsWith('success criteria') || t.startsWith('out of scope') || t.startsWith('assumptions');
+}
+
 export function parseSpecKit(text: string): SpecCriterion[] {
   const out: SpecCriterion[] = [];
   let story: string | undefined;
+  let storyLevel = 0;
+  let skipLevel = 0; // inside a skipped section: its heading level; 0 when not
   let n = 0;
   let loose = 0;
   for (const b of blocks(text)) {
     if (b.kind === 'heading') {
+      if (skipLevel > 0 && b.level <= skipLevel) skipLevel = 0;
       const s = storyNumber(b.text);
       if (s !== undefined) {
         story = s;
+        storyLevel = b.level;
         n = 0;
-      } else if (b.level <= 2) story = undefined;
+      } else {
+        // a heading at or above the story's own level closes the story: "### Edge Cases" after "### User Story 1"
+        if (story !== undefined && b.level <= storyLevel) story = undefined;
+        if (skipLevel === 0 && isSkippedSection(b.text)) skipLevel = b.level;
+      }
       continue;
     }
+    if (skipLevel > 0) continue;
     const fr = functionalRequirement(b.text);
     if (fr) {
       out.push(fr);
