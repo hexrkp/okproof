@@ -182,13 +182,29 @@ export interface Claims {
   verdict: string;
 }
 
-/** Criterion id -> how many tests claim it, from `.okproof/ledger-*.json` contents. */
-export function claimCounts(ledgers: LedgerLike[]): Map<string, Claims> {
+/** The verdict words the okproof ledger can hold. Anything else is shown as "unknown". */
+const VERDICTS: ReadonlySet<string> = new Set(['met', 'failed', 'unproven', 'untested', 'insufficient', 'flaky', 'partial', 'wrong-build']);
+
+/** A ledger verdict that is safe to place in a CodeLens title. */
+export function safeVerdict(v: unknown): string {
+  return typeof v === 'string' && VERDICTS.has(v) ? v : 'unknown';
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * Criterion id -> how many tests claim it, from `.okproof/ledger-*.json` contents. The input comes from a
+ * file in the workspace (possibly a cloned repo), so every shape is checked and invalid pieces are skipped.
+ */
+export function claimCounts(ledgers: unknown[]): Map<string, Claims> {
   const map = new Map<string, Claims>();
+  if (!Array.isArray(ledgers)) return map;
   for (const l of ledgers) {
-    for (const e of Array.isArray(l.entries) ? l.entries : []) {
-      const tests = Array.isArray(e.tests) ? e.tests : [];
-      map.set(e.id, { tests: tests.length, passed: tests.filter((t) => t.status === 'passed').length, verdict: e.verdict ?? 'untested' });
+    if (!isObj(l) || !Array.isArray(l.entries)) continue;
+    for (const e of l.entries as unknown[]) {
+      if (!isObj(e) || typeof e.id !== 'string') continue;
+      const tests = (Array.isArray(e.tests) ? (e.tests as unknown[]) : []).filter((t): t is Record<string, unknown> => isObj(t) && typeof t.title === 'string' && typeof t.status === 'string');
+      map.set(e.id, { tests: tests.length, passed: tests.filter((t) => t.status === 'passed').length, verdict: e.verdict === undefined ? 'untested' : safeVerdict(e.verdict) });
     }
   }
   return map;
@@ -197,5 +213,5 @@ export function claimCounts(ledgers: LedgerLike[]): Map<string, Claims> {
 /** The CodeLens text for a criterion line. */
 export function lensTitle(c: Claims | undefined): string {
   if (!c || c.tests === 0) return 'okproof: no test claims this';
-  return `okproof: ${c.tests} test${c.tests === 1 ? '' : 's'} claim${c.tests === 1 ? 's' : ''} this (${c.passed} passed) - ${c.verdict}`;
+  return `okproof: ${c.tests} test${c.tests === 1 ? '' : 's'} claim${c.tests === 1 ? 's' : ''} this (${c.passed} passed) - ${safeVerdict(c.verdict)}`;
 }

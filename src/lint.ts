@@ -6,7 +6,7 @@
 // indentation block reader (Python). Every pass over the text is linear.
 import { open, readdir } from 'node:fs/promises';
 import { join, resolve, relative, sep } from 'node:path';
-import { claimedCriteria, parseProof } from './proof.js';
+import { claimedCriteria, parseProof, readProofFileSafe, readRegularFileCapped } from './proof.js';
 import { staleSourceTags, staleTagMessage, type StaleTag } from './taghash.js';
 import type { TestOutcome } from './ledger.js';
 import { bodyWords, criterionKeywords, missingKeywords, stripTags, topWords } from './relevance.js';
@@ -92,6 +92,8 @@ const MAX_ENTRIES = 200_000;
 const MAX_TAGS_PER_FILE = 5000;
 /** A test body is scanned for at most this many characters. */
 const MAX_BODY_CHARS = 50_000;
+/** Longest Python line examined; the rest of a longer line is ignored so no line is unbounded. */
+const MAX_PY_LINE_CHARS = 20_000;
 const PREFIX_WINDOW = 300;
 const MAX_LITS = 2000;
 const MAX_LIT_CHARS = 2000;
@@ -487,7 +489,7 @@ function suiteCallBefore(src: string, idx: number): boolean {
 export function analyzeSource(src: string, python: boolean, clike = false): FileFindings {
   const out: FileFindings = { tests: [], tags: [] };
   const cache = { pos: 0, line: 1, nl: -1 };
-  const pyLines = python ? src.split(/\r?\n/) : [];
+  const pyLines = python ? src.split(/\r?\n/).map((l) => (l.length > MAX_PY_LINE_CHARS ? l.slice(0, MAX_PY_LINE_CHARS) : l)) : [];
   const pyTestAtDef = new Map<number, FoundTest>();
   let lastEnd = -1;
   let lastTest: FoundTest | undefined;
@@ -668,14 +670,10 @@ export function globMatch(glob: string, path: string): boolean {
   return row[ss.length]!;
 }
 
+/** Text of a regular file of at most MAX_FILE_BYTES; undefined for a symlink, a special file or one over the cap (counted on the bytes actually read). */
 export async function readCapped(path: string): Promise<string | undefined> {
-  const fh = await open(path, 'r');
-  try {
-    if ((await fh.stat()).size > MAX_FILE_BYTES) return undefined;
-    return await fh.readFile('utf8');
-  } finally {
-    await fh.close();
-  }
+  const r = await readRegularFileCapped(path, MAX_FILE_BYTES);
+  return 'text' in r ? r.text : undefined;
 }
 
 interface Walk {
@@ -732,9 +730,9 @@ async function loadCriteria(proofDir: string): Promise<{ id: string; text: strin
   const out: { id: string; text: string }[] = [];
   for (const n of names.filter((x) => x.endsWith('.md') && !x.startsWith('ledger-')).sort()) {
     try {
-      const text = await readCapped(join(proofDir, n));
-      if (text === undefined) continue;
-      for (const c of parseProof(text).criteria) out.push({ id: c.id, text: c.text });
+      const r = await readProofFileSafe(join(proofDir, n));
+      if ('skipped' in r) continue;
+      for (const c of parseProof(r.text).criteria) out.push({ id: c.id, text: c.text });
     } catch {
       // An unreadable proof file is reported by `okproof check`, not here.
     }
@@ -806,7 +804,7 @@ export async function lintTests(options: LintOptions = {}): Promise<LintResult> 
       continue;
     }
     if (src === undefined) {
-      notes.push(`skipped ${rel}: larger than ${MAX_FILE_BYTES} bytes`);
+      notes.push(`skipped ${rel}: larger than ${MAX_FILE_BYTES} bytes, or not a regular file`);
       continue;
     }
     scanned++;

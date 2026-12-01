@@ -66,7 +66,7 @@ export interface ReviewOptions {
 }
 
 function changedPaths(root: string, baseSha: string): Set<string> {
-  const r = spawnSync('git', ['diff', '--no-ext-diff', '--no-textconv', '--name-only', '-z', baseSha, 'HEAD'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const r = spawnSync('git', ['diff', '--no-ext-diff', '--no-textconv', '--name-only', '-z', baseSha, 'HEAD', '--'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   return new Set(r.status === 0 ? r.stdout.split('\0').filter(Boolean) : []);
 }
 

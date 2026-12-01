@@ -4,10 +4,9 @@
 //
 //   .okproof/diff-<issue>.json    okproof diff          (differential proof)
 //   .okproof/revert-<issue>.json  okproof revert-check  (revert check)
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Ledger } from './ledger.js';
-import type { ProofFile } from './proof.js';
+import { readJsonFileSafe, type ProofFile } from './proof.js';
 import { criteriaHash } from './verify/ledger.js';
 import { mutateFindings } from './mutate-findings.js';
 
@@ -109,7 +108,9 @@ export interface Finding {
 async function readJson(dir: string, name: string): Promise<{ value?: unknown; problem?: string }> {
   let source: string;
   try {
-    source = await readFile(join(dir, name), 'utf8');
+    const r = await readJsonFileSafe(join(dir, name));
+    if ('skipped' in r) return { problem: `${name} was not read, it ${r.skipped}. Delete it or re-run the command that wrote it.` };
+    source = r.text;
   } catch {
     return {};
   }

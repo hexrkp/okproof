@@ -264,3 +264,14 @@ test('release.yml: the MCP registry job waits for npm to show the version before
   assert.match(waitStep, /--connect-timeout/, 'and a connect timeout');
   assert.match(waitStep, /timeout-minutes: 15/, 'the step itself has a hard cap');
 });
+
+test('runtime: source is refused on pull_request_target and workflow_run, allowed on pull_request and with the explicit opt-out', () => {
+  for (const event of ['pull_request_target', 'workflow_run']) {
+    assert.throws(() => runtime.assertSourceRuntimeAllowed({ GITHUB_EVENT_NAME: event }), new RegExp(event));
+    assert.doesNotThrow(() => runtime.assertSourceRuntimeAllowed({ GITHUB_EVENT_NAME: event, OKPROOF_ALLOW_SOURCE_RUNTIME: '1' }));
+  }
+  for (const event of ['pull_request', 'push', '', undefined]) {
+    assert.doesNotThrow(() => runtime.assertSourceRuntimeAllowed({ GITHUB_EVENT_NAME: event }));
+  }
+  assert.throws(() => runtime.main({ RUNTIME: 'source', GITHUB_EVENT_NAME: 'pull_request_target' }), /not allowed/, 'main refuses before it builds anything');
+});

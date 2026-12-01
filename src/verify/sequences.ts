@@ -216,7 +216,7 @@ async function twoActorsScript(s: ActorSession, isolated: boolean): Promise<void
 /** Replays actor-tagged actions, one fresh browser context per actor, in one fresh Chrome. */
 export async function replayWithActors(
   actions: Action[],
-  o: { baseUrl: string; chrome?: string; waitUntil?: WaitUntil; auth?: PreparedAuth },
+  o: { baseUrl: string; chrome?: string; waitUntil?: WaitUntil; auth?: PreparedAuth; /** The second actor's own identity; absent means actor B uses `auth` too. */ authB?: PreparedAuth },
 ): Promise<ReplayResult> {
   const browser = await Browser.launch({ executablePath: o.chrome, waitUntil: o.waitUntil });
   const contexts = new Map<string, BrowserContext>();
@@ -231,7 +231,7 @@ export async function replayWithActors(
         const ctx = await newBrowserContext(browser, o.waitUntil);
         contexts.set(actor, ctx);
         page = await ctx.newPage();
-        await o.auth?.apply(page, o.baseUrl);
+        await (actor === 'B' && o.authB ? o.authB : o.auth)?.apply(page, o.baseUrl);
         pages.set(actor, page);
       }
       const r = await execute(page, a, { baseUrl: o.baseUrl, resolveByLabel: true });
@@ -247,7 +247,7 @@ export async function replayWithActors(
 }
 
 /** Runs the two-actor check in a fresh Chrome (two contexts), then confirms any finding by replaying in another. */
-export async function runTwoActors(o: RunProbeOptions & { isolated?: boolean }): Promise<ProbeResult> {
+export async function runTwoActors(o: RunProbeOptions & { isolated?: boolean; authB?: PreparedAuth }): Promise<ProbeResult> {
   const base: ProbeResult = { id: 'two-actors', title: TITLE_LOST, applicable: false, actions: [], violations: [], findings: [], screenshots: [], refuted: false };
   const browser = await Browser.launch({ executablePath: o.chrome, waitUntil: o.waitUntil });
   const contexts: BrowserContext[] = [];
@@ -258,7 +258,7 @@ export async function runTwoActors(o: RunProbeOptions & { isolated?: boolean }):
       const ctx = await newBrowserContext(browser, o.waitUntil);
       contexts.push(ctx);
       pages[actor] = await ctx.newPage();
-      await o.auth?.apply(pages[actor]!, o.baseUrl);
+      await (actor === 'B' && o.authB ? o.authB : o.auth)?.apply(pages[actor]!, o.baseUrl);
     }
     session = new ActorSession(pages, o.baseUrl);
     try {
@@ -273,7 +273,7 @@ export async function runTwoActors(o: RunProbeOptions & { isolated?: boolean }):
   if (session.violations.length === 0) {
     return { ...base, applicable: session.actions.length > 0 && session.note === '', note: session.note || undefined, actions: session.actions };
   }
-  const replayed = await replayWithActors(session.actions, { baseUrl: o.baseUrl, chrome: o.chrome, waitUntil: o.waitUntil, auth: o.auth });
+  const replayed = await replayWithActors(session.actions, { baseUrl: o.baseUrl, chrome: o.chrome, waitUntil: o.waitUntil, auth: o.auth, authB: o.authB });
   const findings: ResultFinding[] = session.findings.map((f) => ({
     ...attributeFinding(f, { baseUrl: o.baseUrl, strict: o.strictDetectors }),
     confirmed: session.violations.some((v) => v.assertIndex === f.step && v.title === f.title && replayed.assertionFailed.get(v.assertIndex) === true),

@@ -1,7 +1,7 @@
 // `okproof gate`: the command behind the merge gate. It gates each proof folder on
 // its own ledgers (never mixing two folders' ledgers), prints one result, and can
 // publish the same result as a GitHub check run.
-import { readFile, readdir } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { buildCheckOutput, proofLocations, publishCheck, repoPath, type CheckGroup } from './checks.js';
 import { runUrl, type RunEnv } from './comment.js';
@@ -13,7 +13,7 @@ import { loadResults, type LoadedResults } from './results-merge.js';
 import type { TagScope } from './tag-scope.js';
 import { applyTagScope } from './tag-scope.js';
 import { ledgersFromResults, parseGateArgs, proofNameProblems, requiredIssueProblems, unboundLedgerWarnings, type GateArgs, type LintRequest } from './trust.js';
-import { parseProof } from './proof.js';
+import { parseProof, readJsonFileSafe, readProofFileSafe } from './proof.js';
 import { proofDirRelative, resolveCriteriaBase } from './criteria-diff.js';
 import { repoRoot } from './worktree.js';
 
@@ -52,7 +52,8 @@ async function committedLedgers(dir: string): Promise<Ledger[]> {
   }
   for (const n of names) {
     try {
-      out.push(JSON.parse(await readFile(join(dir, n), 'utf8')) as Ledger);
+      const r = await readJsonFileSafe(join(dir, n));
+      if ('text' in r) out.push(JSON.parse(r.text) as Ledger);
     } catch {
       /* evaluateGate reports it */
     }
@@ -72,7 +73,9 @@ async function duplicateIssues(dirs: string[]): Promise<string[]> {
     }
     for (const n of names) {
       try {
-        const issue = parseProof(await readFile(join(dir, n), 'utf8')).issue;
+        const r = await readProofFileSafe(join(dir, n));
+        if ('skipped' in r) continue;
+        const issue = parseProof(r.text).issue;
         where.set(issue, [...(where.get(issue) ?? []), dir]);
       } catch {
         /* reported by the gate */

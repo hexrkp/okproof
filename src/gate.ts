@@ -1,10 +1,10 @@
 // The merge gate. The proof files are the source of truth: a ledger is only a
 // record of one test run, so the gate re-reads every proof file and checks the
 // ledger against it. It never trusts a ledger's own `proven` field.
-import { access, readFile, readdir } from 'node:fs/promises';
+import { access, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { parseProof, type ProofFile } from './proof.js';
+import { MAX_PROOF_BYTES, parseProof, readJsonFileSafe, readProofFileSafe, type ProofFile } from './proof.js';
 import type { Ledger } from './ledger.js';
 import { criteriaHash, readVerifyFile } from './verify/ledger.js';
 import { techniqueFindings } from './techniques.js';
@@ -114,7 +114,8 @@ async function replayProblems(dir: string, issue: string, replays: ReplayResults
     const hit = replays.results.find((r) => r.file === name);
     let sha = '';
     try {
-      sha = createHash('sha256').update(await readFile(join(dir, 'repro', name), 'utf8')).digest('hex');
+      const r = await readJsonFileSafe(join(dir, 'repro', name));
+      if ('text' in r) sha = createHash('sha256').update(r.text).digest('hex');
     } catch {
       /* unreadable: the hash will not match */
     }
@@ -150,7 +151,9 @@ export function staleness(proof: ProofFile, ledger: Ledger): string | undefined 
 export async function readReplays(path: string): Promise<ReplayResults> {
   let doc: unknown;
   try {
-    doc = JSON.parse(await readFile(path, 'utf8'));
+    const r = await readJsonFileSafe(path);
+    if ('skipped' in r) throw new Error(r.skipped);
+    doc = JSON.parse(r.text);
   } catch {
     throw new Error(`Could not read replay results from ${path}. Write them with okproof verify --replay-only --json ${path}.`);
   }
@@ -201,7 +204,9 @@ export async function proofNameProblems(dir: string): Promise<string[]> {
   for (const name of await proofNames(dir)) {
     let issue: string;
     try {
-      issue = parseProof(await readFile(join(dir, name), 'utf8')).issue;
+      const r = await readProofFileSafe(join(dir, name));
+      if ('skipped' in r) continue;
+      issue = parseProof(r.text).issue;
     } catch {
       continue;
     }
@@ -257,7 +262,12 @@ async function evaluateGateCore(dir: string, options: GateOptions = {}): Promise
   for (const f of proofFiles) {
     let proof: ProofFile;
     try {
-      proof = parseProof(await readFile(join(dir, f), 'utf8'));
+      const r = await readProofFileSafe(join(dir, f));
+      if ('skipped' in r) {
+        problems.push(`${f}: not read, it ${r.skipped}. A proof file must be a regular file of at most ${MAX_PROOF_BYTES} bytes.`);
+        continue;
+      }
+      proof = parseProof(r.text);
     } catch (e) {
       problems.push(`${f}: ${(e as Error).message}`);
       continue;
@@ -284,7 +294,15 @@ async function evaluateGateCore(dir: string, options: GateOptions = {}): Promise
     }
     let ledger: Ledger;
     try {
-      ledger = injected ?? (JSON.parse(await readFile(join(dir, `ledger-${proof.issue}.json`), 'utf8')) as Ledger);
+      if (injected) ledger = injected;
+      else {
+        const r = await readJsonFileSafe(join(dir, `ledger-${proof.issue}.json`));
+        if ('skipped' in r) {
+          problems.push(`#${proof.issue}: ledger-${proof.issue}.json was not read, it ${r.skipped}. ${RERUN}`);
+          continue;
+        }
+        ledger = JSON.parse(r.text) as Ledger;
+      }
     } catch (e) {
       const missing = (e as NodeJS.ErrnoException).code === 'ENOENT';
       problems.push(

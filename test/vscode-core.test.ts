@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { claimCounts, criterionHash, diagnose, findTags, indexCriteria, lensTitle, parseCriteria, tagAt } from '../editors/vscode/src/core.js';
+import { claimCounts, safeVerdict, criterionHash, diagnose, findTags, indexCriteria, lensTitle, parseCriteria, tagAt } from '../editors/vscode/src/core.js';
 import { parseProof } from '../src/proof.js';
 
 const PROOF = `## #142 Pro upgrade
@@ -45,4 +45,32 @@ test('claimCounts and lensTitle summarize a ledger', () => {
   assert.equal(lensTitle(m.get('142.1')), 'okproof: 2 tests claim this (1 passed) - met');
   assert.equal(lensTitle(m.get('142.2')), 'okproof: no test claims this');
   assert.equal(lensTitle(undefined), 'okproof: no test claims this');
+});
+
+test('claimCounts survives hostile ledger shapes and skips invalid pieces', () => {
+  const hostile: unknown[] = [
+    null,
+    42,
+    'x',
+    [],
+    {},
+    { entries: null },
+    { entries: 'no' },
+    { entries: [null, 7, 'a', [], { id: 5 }, { verdict: 'met' }, { id: 'bad.tests', tests: 'nope' }, { id: 'bad.elems', verdict: 'met', tests: [null, 1, 'x', {}, { title: 1, status: 'passed' }, { title: 't', status: 'passed' }] }] },
+  ];
+  const m = claimCounts(hostile);
+  assert.deepEqual([...m.keys()], ['bad.tests', 'bad.elems']);
+  assert.deepEqual(m.get('bad.tests'), { tests: 0, passed: 0, verdict: 'untested' });
+  assert.deepEqual(m.get('bad.elems'), { tests: 1, passed: 1, verdict: 'met' });
+  assert.equal(claimCounts(null as unknown as unknown[]).size, 0);
+});
+
+test('verdicts outside the known words are shown as unknown, never raw', () => {
+  const evil = 'met\n[click](command:evil)' + 'x'.repeat(5000);
+  const m = claimCounts([{ entries: [{ id: 'a.1', verdict: evil, tests: [{ title: 't', status: 'passed' }] }, { id: 'a.2', verdict: 7, tests: [{ title: 't', status: 'passed' }] }, { id: 'a.3', verdict: 'wrong-build', tests: [{ title: 't', status: 'failed' }] }] }]);
+  assert.equal(lensTitle(m.get('a.1')), 'okproof: 1 test claims this (1 passed) - unknown');
+  assert.equal(lensTitle(m.get('a.2')), 'okproof: 1 test claims this (1 passed) - unknown');
+  assert.equal(lensTitle(m.get('a.3')), 'okproof: 1 test claims this (0 passed) - wrong-build');
+  assert.equal(lensTitle({ tests: 1, passed: 1, verdict: evil }), 'okproof: 1 test claims this (1 passed) - unknown');
+  for (const v of ['met', 'failed', 'unproven', 'untested', 'insufficient', 'flaky', 'partial', 'wrong-build']) assert.equal(safeVerdict(v), v);
 });

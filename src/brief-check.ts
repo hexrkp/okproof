@@ -13,9 +13,9 @@
 // It is keyword-based and English-only. It does not understand synonyms, negation
 // scope or arithmetic, so a contradiction is a pointer to read both lines, and an
 // uncovered rule may only mean the criterion uses other words.
-import { readFile, readdir } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseProof } from './proof.js';
+import { parseProof, readProofFileSafe } from './proof.js';
 import { criterionKeywords, forms } from './relevance.js';
 
 export interface BriefRule {
@@ -241,7 +241,9 @@ export function checkBrief(brief: { rules: BriefRule[]; sentences: BriefSentence
 export async function readCriteria(dir: string): Promise<BriefCheckCriterion[]> {
   const out: BriefCheckCriterion[] = [];
   for (const name of (await readdir(dir)).filter((n) => n.endsWith('.md') && !n.startsWith('ledger-')).sort()) {
-    const proof = parseProof(await readFile(join(dir, name), 'utf8'));
+    const r = await readProofFileSafe(join(dir, name));
+    if ('skipped' in r) continue; // a symlink or oversize file is not read
+    const proof = parseProof(r.text);
     for (const c of proof.criteria) out.push({ id: c.id, text: c.text, issue: proof.issue });
   }
   return out;

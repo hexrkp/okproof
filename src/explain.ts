@@ -1,12 +1,12 @@
 // okproof explain <id>: which tests claim a criterion, what each one did, and why
 // the criterion is in the state it is in.
-import { readFile, readdir } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { proofDirs, takeValues } from './args.js';
 import type { EvidenceLevel } from './evidence.js';
 import { formatLevel } from './evidence.js';
 import { verdictLabel, type Ledger, type LedgerEntry } from './ledger.js';
-import { parseProof, type Criterion, type ProofFile } from './proof.js';
+import { parseProof, readJsonFileSafe, readProofFileSafe, type Criterion, type ProofFile } from './proof.js';
 import type { TagScope } from './tag-scope.js';
 import { ledgersFromResults, type LintRequest } from './trust.js';
 
@@ -120,7 +120,9 @@ export async function explainCriterion(req: ExplainRequest, opts: ExplainOptions
     for (const n of names) {
       let proof: ProofFile;
       try {
-        proof = parseProof(await readFile(join(dir, n), 'utf8'));
+        const r = await readProofFileSafe(join(dir, n));
+        if ('skipped' in r) continue;
+        proof = parseProof(r.text);
       } catch {
         continue;
       }
@@ -140,9 +142,12 @@ export async function explainCriterion(req: ExplainRequest, opts: ExplainOptions
         source = 'results';
       } else {
         try {
-          const l = JSON.parse(await readFile(join(dir, `ledger-${proof.issue}.json`), 'utf8')) as Ledger;
-          entry = l.entries.find((e) => e.id === id);
-          source = entry ? 'committed-ledger' : 'none';
+          const r = await readJsonFileSafe(join(dir, `ledger-${proof.issue}.json`));
+          if ('text' in r) {
+            const l = JSON.parse(r.text) as Ledger;
+            entry = l.entries.find((e) => e.id === id);
+            source = entry ? 'committed-ledger' : 'none';
+          }
         } catch {
           /* no ledger yet */
         }

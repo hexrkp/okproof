@@ -119,7 +119,7 @@ test('B-01: replay-only with a repro that goes off-origin reports REFUSED and fa
   const app = await serve((_u, send) => send(200, '<!doctype html><h1>app</h1>'));
   const dir = await reproDir(app.url);
   try {
-    const repro: ReproFile = { version: 1, criterionId: '1.2', baseUrl: app.url, actions: [{ type: 'goto', url: `${other.url}/x` }], violations: [{ title: 't', expected: 'e', actual: 'a', assertIndex: 1 }], detectors: [] };
+    const repro: ReproFile = { version: 1, criterionId: '1.2', baseUrl: app.url, actions: [{ type: 'goto', url: `${other.url}/x` }, { type: 'assertNoProblems' }], violations: [{ title: 't', expected: 'e', actual: 'a', assertIndex: 1 }], detectors: [] };
     await writeFile(join(dir, 'repro', '1.2.json'), JSON.stringify(repro));
     const results = await replayOnly({ dir, baseUrl: app.url, headers: { Authorization: TOKEN } });
     const bad = results.find((r) => r.criterionId === '1.2')!;

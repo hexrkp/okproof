@@ -20,6 +20,15 @@
     "directory": "editors/vscode"
   },
   "main": "./out/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "Reads .okproof files by file system path."
+    }
+  },
   "activationEvents": [
     "workspaceContains:.okproof/*.md"
   ],

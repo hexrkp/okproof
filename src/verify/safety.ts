@@ -2,6 +2,8 @@
 // validation and sanitising. Plain-string parsing only: no RegExp is built from
 // input and nothing here repeats an open-ended pattern over untrusted text.
 
+import { parseHeader } from './auth.js';
+
 /** True when `link` parses to exactly `origin`, with no userinfo. Rejects look-alike prefixes such as `http://x.test.evil.test`. */
 export function isSameOriginUrl(link: string, origin: string): boolean {
   let u: URL;
@@ -172,4 +174,80 @@ export function viewportInRange(width: unknown, height: unknown): boolean {
     Number.isFinite(width) && Number.isFinite(height) &&
     width >= VIEWPORT_MIN && width <= VIEWPORT_MAX && height >= VIEWPORT_MIN && height <= VIEWPORT_MAX
   );
+}
+
+export const TIMEOUT_MIN_SECONDS = 10;
+export const TIMEOUT_MAX_SECONDS = 7200;
+
+/** --timeout: whole seconds from 10 to 7200 for the whole run; 0 or absent means no overall limit. Throws a plain message otherwise. */
+export function parseTimeoutSeconds(text: string | undefined): number {
+  if (text === undefined) return 0;
+  const t = text.trim();
+  if (t === '0') return 0;
+  const n = allDigits(t) && t.length <= 6 ? Number(t) : NaN;
+  if (!Number.isInteger(n) || n < TIMEOUT_MIN_SECONDS || n > TIMEOUT_MAX_SECONDS) {
+    throw new Error(`--timeout needs a whole number of seconds from ${TIMEOUT_MIN_SECONDS} to ${TIMEOUT_MAX_SECONDS} for the whole run (omit it for no limit), got "${text}".`);
+  }
+  return n;
+}
+
+/** True when more than `seconds` have passed between `startMs` and `nowMs`. 0 or less means no limit. */
+export function deadlineExceeded(startMs: number, nowMs: number, seconds: number | undefined): boolean {
+  return seconds !== undefined && seconds > 0 && nowMs - startMs > seconds * 1000;
+}
+
+/** Every `Name: value` given with `flag` (for example --header or --header-b), as a record. A bad value never echoes the input. */
+export function collectHeaders(list: string[], flag: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i]!;
+    const raw = a === flag ? list[++i] : a.startsWith(`${flag}=`) ? a.slice(flag.length + 1) : undefined;
+    if (a !== flag && !a.startsWith(`${flag}=`)) continue;
+    try {
+      const [name, value] = parseHeader(raw ?? '');
+      headers[name] = value;
+    } catch (e) {
+      if (flag === '--header') throw e;
+      throw new Error(`${flag} must look like 'Name: value' (a plain header name, then a colon, then the value on one line).`);
+    }
+  }
+  return headers;
+}
+
+export interface IdentitySpec {
+  storageState?: string;
+  headers?: Record<string, string>;
+  login?: unknown;
+}
+
+const hasIdentity = (a: IdentitySpec | undefined): boolean => a !== undefined && (a.storageState !== undefined || a.login !== undefined || (a.headers !== undefined && Object.keys(a.headers).length > 0));
+
+function sameHeaders(a: Record<string, string> | undefined, b: Record<string, string> | undefined): boolean {
+  const x = Object.entries(a ?? {}).map(([k, v]) => [k.toLowerCase(), v] as const).sort();
+  const y = Object.entries(b ?? {}).map(([k, v]) => [k.toLowerCase(), v] as const).sort();
+  return x.length === y.length && x.every(([k, v], i) => k === y[i]![0] && v === y[i]![1]);
+}
+
+/**
+ * A warning when both actors of the two-actors check would sign in as the same identity (so its cross-account
+ * isolation verdict compares two sessions of one account), else undefined. Anonymous runs (no credentials at all)
+ * are the normal two-visitors case and do not warn.
+ */
+export function sameIdentityWarning(a: IdentitySpec | undefined, b: IdentitySpec | undefined): string | undefined {
+  if (!hasIdentity(a)) return undefined;
+  const separate = hasIdentity(b) && !(a!.storageState === b!.storageState && sameHeaders(a!.headers, b!.headers));
+  if (separate) return undefined;
+  return 'warning: both actors of the two-actors check use the same identity (the same --storage-state, --header or --login), so its cross-account isolation verdict compares two sessions of ONE account and cannot show that two accounts are isolated. Give the second actor its own account with --storage-state-b <file> or --header-b "Name: value".';
+}
+
+/** Strips CR, LF and other control characters (and line or paragraph separators) and caps the length, for text that is put on one line of a prompt. */
+export function oneLine(text: string, max = 200): string {
+  let out = '';
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!;
+    if (c < 32 || (c >= 127 && c <= 159) || c === 0x2028 || c === 0x2029) out += ' ';
+    else out += ch;
+    if (out.length >= max) return out.slice(0, max) + '…';
+  }
+  return out;
 }

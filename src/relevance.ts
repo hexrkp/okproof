@@ -149,7 +149,8 @@ const TRIVIAL: RegExp[] = [
   // assert.equal(1, 1), assert.strictEqual(true, true)
   new RegExp(`\\bassert\\s*\\.\\s*(?:equal|strictEqual|deepEqual|deepStrictEqual|is)\\s*\\(\\s*(${LIT})\\s*,\\s*\\1\\s*\\)`, 'g'),
   // Python: assert True / assert 1 (optionally with a message), assert 1 == 1
-  /\bassert[ \t]+\(?[ \t]*(?:True|1)[ \t]*\)?[ \t]*(?:,[^\n]*)?(?=\n|\r|$)/g,
+  // Each run of blanks is consumed by exactly one quantifier, so a long run cannot be split two ways (linear).
+  /\bassert[ \t]+(?:\([ \t]*)?(?:True|1)(?:[ \t]*\))?[ \t]*(?:,[^\n]*)?(?=\n|\r|$)/g,
   new RegExp(`\\bassert[ \\t]+(${LIT})[ \\t]*==[ \\t]*\\1\\b`, 'g'),
   // unittest: self.assertTrue(True), self.assertEqual(1, 1)
   /\bassertTrue\s*\(\s*(?:True|1)\s*\)/g,

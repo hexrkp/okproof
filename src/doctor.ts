@@ -5,6 +5,7 @@
 // token is optional and is never printed or written anywhere).
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { apiBase } from './github.js';
 import { globMatch } from './lint.js';
 
 export type Level = 'pass' | 'warn' | 'fail';
@@ -220,9 +221,8 @@ interface Api {
   get(path: string): Promise<{ status: number; body: unknown }>;
 }
 
-function api(opts: DoctorOptions): Api {
+function api(opts: DoctorOptions, base: string): Api {
   const f = opts.fetchImpl ?? fetch;
-  const base = (opts.apiUrl ?? 'https://api.github.com').replace(/\/+$/, '');
   return {
     async get(path) {
       const headers: Record<string, string> = { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' };
@@ -287,11 +287,17 @@ async function checkGitHub(opts: DoctorOptions, out: DoctorCheck[]): Promise<voi
     out.push({ level: 'warn', id: 'github', message: 'No repository given (--repo owner/name), so branch protection was not checked.' });
     return;
   }
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+  if (!isRepoName(repo)) {
     out.push({ level: 'fail', id: 'github', message: `--repo must look like owner/name, got "${repo}".` });
     return;
   }
-  const a = api(opts);
+  // Same rule as the GitHub client: https only, no credentials, query or fragment (the token is sent to this URL).
+  const base = apiBase(opts.apiUrl);
+  if (base === undefined) {
+    out.push({ level: 'fail', id: 'github', message: 'The GitHub API URL must be an https URL without credentials, a query or a fragment; branch protection was not checked.' });
+    return;
+  }
+  const a = api(opts, base);
   let branch: string;
   try {
     const r = await a.get(`/repos/${repo}`);
@@ -340,17 +346,23 @@ async function checkGitHub(opts: DoctorOptions, out: DoctorCheck[]): Promise<voi
 
 // ---------------------------------------------------------------------------
 
+/** owner/name: two segments of word characters, dots and dashes; neither is "." or starts with ".." (no path traversal into the API path). */
+export function isRepoName(s: string): boolean {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(s)) return false;
+  return s.split('/').every((p) => p !== '.' && !p.startsWith('..'));
+}
+
 /** Parses owner/name out of a git remote URL without keeping credentials. */
 export function repoFromRemote(url: string): string | undefined {
   let s = url.trim();
   const scp = /^[\w.-]+@[\w.-]+:([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(s);
-  if (scp) return scp[1];
+  if (scp) return isRepoName(scp[1]!) ? scp[1] : undefined;
   if (s.includes('://')) {
     let u: URL;
     try { u = new URL(s); } catch { return undefined; }
     if (u.hostname.toLowerCase() !== 'github.com' && u.hostname.toLowerCase() !== 'www.github.com') return undefined;
     const path = u.pathname.replace(/^\/+/, '').replace(/\.git$/, '').replace(/\/+$/, '');
-    return /^[\w.-]+\/[\w.-]+$/.test(path) ? path : undefined;
+    return isRepoName(path) ? path : undefined;
   }
   return undefined;
 }

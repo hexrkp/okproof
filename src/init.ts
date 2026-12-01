@@ -297,6 +297,37 @@ interface HookPlan {
   json: Obj;
   /** One line per entry that will be added. Empty: the settings already hold both hooks. */
   additions: string[];
+  /** Hook scripts that already exist with content other than okproof's. Kept as they are, and no settings entry is added for them. */
+  foreign: string[];
+}
+
+/** The text of a bundled hook script, with the release version filled in. */
+async function bundledHook(name: string): Promise<string> {
+  const text = await readFile(fileURLToPath(new URL(`../../skills/okproof/hooks/${name}`, import.meta.url)), 'utf8');
+  return text.replace('__OKPROOF_VERSION__', packageVersion());
+}
+
+/** Drops the pinned okproof version (`const PACKAGE = 'okproof@x.y.z'`) so a script from an older okproof release still counts as okproof's own. */
+function withoutVersionPin(text: string): string {
+  const marker = "const PACKAGE = 'okproof@";
+  const at = text.indexOf(marker);
+  if (at === -1) return text;
+  const from = at + marker.length;
+  const to = text.indexOf("'", from);
+  return to === -1 ? text : text.slice(0, from) + text.slice(to);
+}
+
+/** True when a hook script exists, is a regular file, and is not okproof's (this or an older release). */
+async function isForeignHook(cwd: string, script: string, bundled: string): Promise<boolean> {
+  const abs = join(cwd, script);
+  try {
+    const st = await lstat(abs);
+    if (!st.isFile()) return false; // a link or folder: the write step reports it
+    const norm = (text: string): string => withoutVersionPin(text.replaceAll(String.fromCharCode(13), ''));
+    return norm(await readFile(abs, 'utf8')) !== norm(bundled);
+  } catch {
+    return false;
+  }
 }
 
 /** The settings entries okproof adds. The command names the script; $CLAUDE_PROJECT_DIR is set by Claude Code. */
@@ -331,23 +362,29 @@ async function planHooks(cwd: string): Promise<HookPlan> {
   if (json.hooks !== undefined && !isObj(json.hooks)) throw new Error(`"hooks" in ${HOOK_SETTINGS} is not an object, so okproof left the file alone and wrote nothing. Add the hooks by hand: see https://github.com/okproof/okproof/blob/main/docs/agent-hooks.md.`);
   const hooks = (json.hooks ?? {}) as Obj;
   const additions: string[] = [];
+  const foreign: string[] = [];
   const next: Obj = { ...hooks };
   for (const { event, script, group } of hookEntries()) {
     const current = hooks[event];
     if (current !== undefined && !Array.isArray(current)) throw new Error(`"hooks.${event}" in ${HOOK_SETTINGS} is not a list, so okproof left the file alone and wrote nothing. Add the hooks by hand: see https://github.com/okproof/okproof/blob/main/docs/agent-hooks.md.`);
+    if (await isForeignHook(cwd, script, await bundledHook(script.slice(script.lastIndexOf('/') + 1)))) {
+      foreign.push(script);
+      continue;
+    }
     if (current !== undefined && runsCommand(current, (group.hooks as Obj[])[0]!.command as string)) continue;
     next[event] = [...(current ?? []), group];
     const matcher = typeof group.matcher === 'string' ? ` (matcher ${group.matcher})` : '';
     additions.push(`hooks.${event}${matcher}: ${(group.hooks as Obj[])[0]!.command as string}`);
   }
-  return { settingsExists, json: additions.length > 0 ? { ...json, hooks: next } : json, additions };
+  return { settingsExists, json: additions.length > 0 ? { ...json, hooks: next } : json, additions, foreign };
 }
 
 async function applyHooks(t: Tracker, cwd: string, plan: HookPlan, yes: boolean): Promise<void> {
-  const version = packageVersion();
-  const read = (name: string): Promise<string> => readFile(fileURLToPath(new URL(`../../skills/okproof/hooks/${name}`, import.meta.url)), 'utf8');
+  for (const script of plan.foreign) {
+    t.skipped.push(`${script} (exists with different content than okproof's script; kept as it is and no settings entry was added for it. Review it, or delete it and re-run to install okproof's)`);
+  }
   if (plan.additions.length === 0) {
-    t.skipped.push(`${HOOK_SETTINGS} (okproof hooks already present)`);
+    if (plan.foreign.length === 0) t.skipped.push(`${HOOK_SETTINGS} (okproof hooks already present)`);
   } else if (plan.settingsExists && !yes) {
     // Never change a settings file the user already has without being asked.
     t.skipped.push(`${HOOK_SETTINGS} (exists; not changed. Would add: ${plan.additions.join(' | ')}. Re-run with --yes to apply)`);
@@ -360,8 +397,8 @@ async function applyHooks(t: Tracker, cwd: string, plan: HookPlan, yes: boolean)
     if (plan.settingsExists) t.updated.push(`${HOOK_SETTINGS} (added ${plan.additions.join(' | ')})`);
     else t.created.push(`${HOOK_SETTINGS} (${plan.additions.join(' | ')})`);
   }
-  await t.create(HOOK_STOP_SCRIPT, (await read('okproof-stop.mjs')).replace('__OKPROOF_VERSION__', version));
-  await t.create(HOOK_PROTECT_SCRIPT, await read('okproof-protect.mjs'));
+  if (!plan.foreign.includes(HOOK_STOP_SCRIPT)) await t.create(HOOK_STOP_SCRIPT, await bundledHook('okproof-stop.mjs'));
+  if (!plan.foreign.includes(HOOK_PROTECT_SCRIPT)) await t.create(HOOK_PROTECT_SCRIPT, await bundledHook('okproof-protect.mjs'));
 }
 
 export async function runInit(opts: InitOptions): Promise<InitResult> {
@@ -403,13 +440,16 @@ export async function runInit(opts: InitOptions): Promise<InitResult> {
   else lines.push('  5. Commit .github/workflows/okproof.yml and make the "prove" job a required check.');
   if (opts.hooks && hookPlan) {
     const installed = hookPlan.additions.length === 0 || !hookPlan.settingsExists || opts.yes === true;
-    if (installed) {
+    if (hookPlan.foreign.length > 0) {
+      lines.push(`  Hooks: WARNING ${hookPlan.foreign.join(' and ')} already exist with other content than okproof's, so okproof kept them and did not add a settings entry for them. Review or delete them, then re-run init --hooks.`);
+    }
+    if (installed && hookPlan.foreign.length < 2) {
       lines.push('  Hooks: the Stop hook blocks the agent from finishing while okproof gate fails; the PreToolUse hook blocks edits under .okproof/.');
       lines.push(`  To remove them: delete ${HOOK_STOP_SCRIPT} and ${HOOK_PROTECT_SCRIPT}, then delete the two entries in ${HOOK_SETTINGS} whose command names those scripts (hooks.Stop and hooks.PreToolUse). Limits: ${HOOKS_DOC}`);
     } else {
       lines.push(`  Hooks: not installed yet. Re-run with --yes to add them to the existing ${HOOK_SETTINGS}.`);
     }
   }
-  lines.push('  Tip: protect .okproof/ with CODEOWNERS (for example "/.okproof/ @your-team") so criteria cannot change without review.');
+  lines.push('  Tip: protect .okproof/ (the proof files and quarantine.json) with CODEOWNERS (for example "/.okproof/ @your-team") so criteria cannot change without review.');
   return { created: t.created, updated: t.updated, skipped: t.skipped, lines };
 }

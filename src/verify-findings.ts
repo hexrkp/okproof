@@ -13,6 +13,7 @@
 //
 // A repro command is only run with allowCommands (--allow-commands): a findings file is
 // untrusted input and must not be able to run code by default.
+import { scrubEnv } from './scrub-env.js';
 import { readFile } from 'node:fs/promises';
 import { lstatSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -281,18 +282,7 @@ function confine(cwd: string, file: string): { abs?: string; reason?: string } {
   }
 }
 
-/** Environment variables whose names look like secrets are removed before a repro command runs. */
-const SECRET_PARTS = ['TOKEN', 'SECRET', 'PASSWORD', 'PASSWD', 'CREDENTIAL', 'PRIVATE_KEY', 'API_KEY', 'APIKEY', 'ACCESS_KEY', 'AUTH', 'COOKIE', 'SESSION'];
-const SECRET_PREFIXES = ['GITHUB_TOKEN', 'NPM_', 'AWS_', 'AZURE_', 'GOOGLE_', 'ANTHROPIC', 'OPENAI', 'OKPROOF_ANTHROPIC'];
-export function scrubEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(env)) {
-    const name = k.toUpperCase();
-    if (SECRET_PARTS.some((p) => name.includes(p)) || SECRET_PREFIXES.some((p) => name.startsWith(p))) continue;
-    out[k] = v;
-  }
-  return out;
-}
+export { scrubEnv };
 
 const toPosix = (p: string): string => p.replace(/\\/g, '/');
 

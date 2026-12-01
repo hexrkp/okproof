@@ -1,11 +1,19 @@
 // Pure unit tests for the verify hardening helpers (no browser, no network).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { applyVerifyFile } from '../src/verify/ledger.js';
+import { renderLedgerMarkdown, type Ledger } from '../src/ledger.js';
+import type { VerifyFile } from '../src/verify/types.js';
 import { Cdp, CdpError, withTimeout } from '../src/driver/cdp.js';
 import { MAX_PROBLEM_ENTRIES, pushCapped } from '../src/driver/page.js';
 import {
   baseUrlWarning,
   budgetWouldBeExceeded,
+  collectHeaders,
+  deadlineExceeded,
+  oneLine,
+  parseTimeoutSeconds,
+  sameIdentityWarning,
   isPrivateHost,
   isSameOriginNavigation,
   isSameOriginUrl,
@@ -149,4 +157,61 @@ test('Cdp.send rejects when the renderer never answers, and still resolves a pro
   // A late answer to the timed-out call is ignored without throwing.
   ws.emit('message', JSON.stringify({ id: (JSON.parse(ws.sent[0]!) as { id: number }).id, result: {} }));
   cdp.close();
+});
+
+test('parseTimeoutSeconds: 10..7200 whole seconds, 0 or absent is off', () => {
+  assert.equal(parseTimeoutSeconds(undefined), 0);
+  assert.equal(parseTimeoutSeconds('0'), 0);
+  assert.equal(parseTimeoutSeconds('10'), 10);
+  assert.equal(parseTimeoutSeconds(' 7200 '), 7200);
+  for (const bad of ['9', '7201', '-5', '1.5', 'abc', '', '1e3', '99999999']) {
+    assert.throws(() => parseTimeoutSeconds(bad), /--timeout needs a whole number of seconds from 10 to 7200/, bad);
+  }
+});
+
+test('deadlineExceeded uses the injected clock values and is off at 0', () => {
+  assert.equal(deadlineExceeded(1000, 1000 + 10_000, 10), false);
+  assert.equal(deadlineExceeded(1000, 1000 + 10_001, 10), true);
+  assert.equal(deadlineExceeded(0, 1e12, 0), false);
+  assert.equal(deadlineExceeded(0, 1e12, undefined), false);
+});
+
+test('collectHeaders reads repeatable --header-b and never echoes a bad value', () => {
+  assert.deepEqual(collectHeaders(['--header-b', 'X-User: b', '--header', 'X-User: a', '--header-b=X-Two: 2'], '--header-b'), { 'X-User': 'b', 'X-Two': '2' });
+  assert.deepEqual(collectHeaders(['--header-b', 'X-User: b', '--header', 'X-User: a'], '--header'), { 'X-User': 'a' });
+  assert.throws(() => collectHeaders(['--header-b', 'nocolonSECRET'], '--header-b'), (e: Error) => /--header-b must look like/.test(e.message) && !e.message.includes('SECRET'));
+  assert.throws(() => collectHeaders(['--header', 'nocolon'], '--header'), /--header must look like/);
+});
+
+test('sameIdentityWarning: warns only when credentials are shared by both actors', () => {
+  assert.equal(sameIdentityWarning({}, undefined), undefined, 'anonymous visitors are the normal case');
+  assert.match(sameIdentityWarning({ storageState: 'a.json' }, undefined)!, /same identity.*ONE account/);
+  assert.match(sameIdentityWarning({ headers: { 'X-U': '1' } }, {})!, /same identity/);
+  assert.match(sameIdentityWarning({ storageState: 'a.json' }, { storageState: 'a.json' })!, /same identity/);
+  assert.match(sameIdentityWarning({ login: () => undefined }, undefined)!, /same identity/);
+  assert.equal(sameIdentityWarning({ storageState: 'a.json' }, { storageState: 'b.json' }), undefined);
+  assert.equal(sameIdentityWarning({ headers: { 'X-U': '1' } }, { headers: { 'x-u': '2' } }), undefined);
+});
+
+test('oneLine strips CR, LF and control characters and caps the length', () => {
+  assert.equal(oneLine('a\r\nb\u0000c d'), 'a  b c d');
+  assert.equal(oneLine('x'.repeat(500), 50).length, 51);
+});
+
+test('applyVerifyFile keeps a page-derived finding title to one capped line, and the rendered markdown neutralises it once', () => {
+  const ledger = { entries: [{ id: '9.1', verdict: 'met', level: 2, tests: [] }], proven: true } as unknown as Ledger;
+  const title = '@someone <img src=x onerror=1> [x](http://e.test) ![i](http://e.test/p.png) `c` | cell\nnew line';
+  const finding = { kind: 'violation', severity: 4, title, detail: '', url: '', step: 0, confirmed: true };
+  const result = { criterionId: '9.1', criterion: 'c', verdict: 'refuted', outcome: 'concluded', findings: [finding], actions: [], screenshots: [], steps: 1, usage: { input: 0, output: 0 } };
+  const file = { issue: '9', title: 't', baseUrl: 'http://x.test', results: [result] } as unknown as VerifyFile;
+  const applied = applyVerifyFile(ledger, file);
+  const ev = applied.entries[0]!.tests[0]!.evidence!;
+  assert.ok(!ev.includes('\n'), 'one line');
+  assert.ok(ev.includes('@someone') && ev.includes('<img'), 'stored as plain text, escaped when rendered');
+  const row = renderLedgerMarkdown({ issue: '9', title: 'T', proven: false, entries: [{ id: '9.1', text: 'c', verdict: 'failed', tests: applied.entries[0]!.tests }] } as unknown as Ledger).split('\n').find((l) => l.startsWith('| 9.1'))!;
+  for (const raw of ['@someone', '<img', '](http', '`c`']) assert.ok(!row.includes(raw), raw);
+  assert.ok(row.includes('&#64;someone') && row.includes('&lt;img') && !row.includes('&amp;lt;'), 'escaped once, not twice');
+  const longFile = { ...file, results: [{ ...result, findings: [{ ...finding, title: 'y'.repeat(5000) }] }] } as unknown as VerifyFile;
+  const long = applyVerifyFile({ entries: [{ id: '9.1', verdict: 'met', tests: [] }], proven: true } as unknown as Ledger, longFile);
+  assert.ok(long.entries[0]!.tests[0]!.evidence!.length < 700);
 });

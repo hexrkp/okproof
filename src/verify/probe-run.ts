@@ -10,10 +10,10 @@ import { prepareAuth } from './auth.js';
 import { criteriaHash } from './ledger.js';
 import type { ModelClient } from './model.js';
 import { matchProbes, probeById, runProbe, type ProbeId, type ProbeResult } from './probes.js';
-import { verifyOne, type VerifyOptions, type VerifyRun } from './run.js';
+import { timedOutResult, verifyOne, type VerifyOptions, type VerifyRun } from './run.js';
 import { hasActors, matchSequences, runTwoActors, sequenceById, wantsIsolation } from './sequences.js';
 import { attachVariants } from './variants.js';
-import { sanitizeBaseUrl } from './safety.js';
+import { deadlineExceeded, sameIdentityWarning, sanitizeBaseUrl } from './safety.js';
 import type { ReproFile, ResultFinding, VerifyFile, VerifyResult } from './types.js';
 
 export interface ProbeVerifyOptions extends Omit<VerifyOptions, 'model'> {
@@ -29,6 +29,8 @@ export interface ProbeVerifyOptions extends Omit<VerifyOptions, 'model'> {
   concurrency?: number;
   /** Test hook: stands in for the browser-driving steps. */
   deps?: { runProbe?: typeof runProbe; verifyOne?: typeof verifyOne };
+  /** Warnings (stderr by default), e.g. both actors sharing one identity. */
+  warn?: (line: string) => void;
 }
 
 export const MAX_CONCURRENCY = 8;
@@ -96,6 +98,10 @@ async function proofFiles(dir: string, issue?: string): Promise<string[]> {
 export async function verifyWithProbes(o: ProbeVerifyOptions): Promise<ProbeVerifyOutcome> {
   const dir = o.dir ?? '.okproof';
   const prepared = await prepareAuth(o);
+  const preparedB = o.authB ? await prepareAuth(o.authB) : undefined;
+  const clock = o.now ?? Date.now;
+  const started = clock();
+  let warnedIdentity = false;
   const doRunProbe = o.deps?.runProbe ?? runProbe;
   const doVerifyOne = o.deps?.verifyOne ?? verifyOne;
   const limit = clampConcurrency(o.concurrency);
@@ -161,10 +167,16 @@ export async function verifyWithProbes(o: ProbeVerifyOptions): Promise<ProbeVeri
             baseUrl: o.baseUrl,
             chrome: o.chrome,
             auth: prepared,
+            authB: preparedB,
             waitUntil: o.waitUntil,
             screenshotDir: join(dir, 'screenshots'),
             strictDetectors: o.strictDetectors,
           };
+          if (id === 'two-actors' && !warnedIdentity) {
+            warnedIdentity = true;
+            const w = sameIdentityWarning(o, o.authB);
+            if (w) (o.warn ?? ((l: string) => console.error(l)))(w);
+          }
           const r = id === 'two-actors' ? await runTwoActors({ ...probeOpts, isolated }) : await doRunProbe((probeById(id) ?? sequenceById(id))!, probeOpts);
           const confirmed = r.findings.filter(counts).length;
           log(`  ${r.error ? `error: ${r.error}` : !r.applicable ? `not applicable${r.note ? ` (${r.note})` : ''}` : confirmed > 0 ? `${confirmed} confirmed finding${confirmed > 1 ? 's' : ''}` : r.findings.length > 0 ? 'unconfirmed or minor findings only' : 'clean'}`);
@@ -179,6 +191,10 @@ export async function verifyWithProbes(o: ProbeVerifyOptions): Promise<ProbeVeri
       const log = logFor(i);
       try {
         stats.criteria++;
+        if (deadlineExceeded(started, clock(), o.timeoutSeconds)) {
+          log(`criterion ${c.id}: not started (overall timeout of ${o.timeoutSeconds}s reached)`);
+          return timedOutResult(c, o.timeoutSeconds!);
+        }
         log(`criterion ${c.id} ${c.text}`);
         const matched = matches[i]!;
         const probeResults: ProbeResult[] = [];
