@@ -1,0 +1,173 @@
+// okproof suggest: for each criterion no test claims, rank the existing, untagged
+// tests whose names share the most key words with it. Advisory only: it prints
+// candidate tags and never edits a test. English-only stemming (see relevance.ts).
+import { join, resolve } from 'node:path';
+import { claimedCriteria, parseProof, readProofFileSafe } from './proof.js';
+import { readdir } from 'node:fs/promises';
+import { bodyWords, criterionKeywords, missingKeywords, stripTags } from './relevance.js';
+import { discoverTestFiles, lintTests, readCapped } from './lint.js';
+import { loadResults, splitResultsSpec } from './results-merge.js';
+const MAX_CANDIDATES_SCANNED = 20_000;
+export function testName(title, file, line) {
+    return { title, ...(file !== undefined ? { file } : {}), ...(line !== undefined ? { line } : {}), words: bodyWords('', [title]) };
+}
+/** Candidate tests for each criterion, best first. A candidate must share at least one key word, and a criterion with no key word gets none. */
+export function rankSuggestions(criteria, tests, max = 3) {
+    const scanned = tests.slice(0, MAX_CANDIDATES_SCANNED);
+    return criteria.map((c) => {
+        const keys = criterionKeywords(c.text);
+        const ranked = [];
+        if (keys.length > 0) {
+            for (const t of scanned) {
+                const missing = missingKeywords(keys, t.words);
+                const shared = keys.filter((k) => !missing.includes(k));
+                if (shared.length === 0)
+                    continue;
+                ranked.push({ title: t.title, ...(t.file !== undefined ? { file: t.file } : {}), ...(t.line !== undefined ? { line: t.line } : {}), score: Math.round((shared.length / keys.length) * 100) / 100, shared, tag: `[okproof:${c.id}]` });
+            }
+        }
+        ranked.sort((x, y) => y.shared.length - x.shared.length || y.score - x.score || (x.title < y.title ? -1 : x.title > y.title ? 1 : 0));
+        return { id: c.id, text: c.text, candidates: ranked.slice(0, max) };
+    });
+}
+const JS_CALLS = ['test(', 'it(', 'test.only(', 'it.only(', 'test.skip(', 'it.skip(', 'test.fixme(', 'it.todo('];
+/** First quoted string in `s` (single, double or backtick), or undefined. No regular expression. */
+function firstLiteral(s) {
+    for (let i = 0; i < s.length; i++) {
+        const q = s[i];
+        if (q === '"' || q === "'" || q === '`') {
+            const end = s.indexOf(q, i + 1);
+            return end === -1 ? undefined : s.slice(i + 1, end);
+        }
+    }
+    return undefined;
+}
+const identBefore = (s, paren) => {
+    let e = paren;
+    while (e > 0 && s[e - 1] === ' ')
+        e--;
+    let b = e;
+    while (b > 0 && /[\w$]/.test(s[b - 1]))
+        b--;
+    return s.slice(b, e);
+};
+/** Test names declared in one source file: JS/TS test( and it(, Python def test_, Go func Test, Java/Kotlin/C# methods after a test attribute. Line scan, linear. */
+export function scanTestNames(src, file) {
+    const out = [];
+    const lines = src.split('\n');
+    let attrAt = -10;
+    for (let i = 0; i < lines.length && out.length < 5000; i++) {
+        const t = lines[i].trim();
+        if (t === '' || stripTags(t) === '')
+            continue;
+        if (JS_CALLS.some((c) => t.startsWith(c))) {
+            const lit = firstLiteral(t.slice(t.indexOf('(')));
+            if (lit)
+                out.push(testName(lit, file, i + 1));
+        }
+        else if (t.startsWith('def test') || t.startsWith('async def test')) {
+            const name = identBefore(t, t.indexOf('('));
+            if (name !== '')
+                out.push(testName(name, file, i + 1));
+        }
+        else if (t.startsWith('func Test')) {
+            const name = identBefore(t, t.indexOf('('));
+            if (name !== '')
+                out.push(testName(name, file, i + 1));
+        }
+        else if (t.startsWith('@Test') || t.startsWith('[Fact') || t.startsWith('[Test') || t.startsWith('[Theory')) {
+            attrAt = i;
+        }
+        else if (i - attrAt <= 3 && t.includes('(') && !t.startsWith('@') && !t.startsWith('[')) {
+            const name = t.includes('`') ? t.slice(t.indexOf('`') + 1, t.lastIndexOf('`')) : identBefore(t, t.indexOf('('));
+            if (name !== '')
+                out.push(testName(name, file, i + 1));
+            attrAt = -10;
+        }
+    }
+    return out;
+}
+async function criteriaOf(dir) {
+    const out = [];
+    let names = [];
+    try {
+        names = (await readdir(dir)).filter((n) => n.endsWith('.md') && !n.startsWith('ledger-')).sort();
+    }
+    catch {
+        return out;
+    }
+    for (const n of names) {
+        try {
+            const r = await readProofFileSafe(join(dir, n));
+            if ('skipped' in r)
+                continue;
+            for (const c of parseProof(r.text).criteria)
+                out.push({ id: c.id, text: c.text });
+        }
+        catch {
+            /* okproof check reports it */
+        }
+    }
+    return out;
+}
+export async function suggestTests(o) {
+    const cwd = resolve(o.cwd ?? '.');
+    const notes = [];
+    const claimed = new Set();
+    const names = [];
+    if (o.results && o.results.length > 0) {
+        const loaded = await loadResults(splitResultsSpec(o.results), { format: o.format, cwd });
+        for (const out of loaded.outcomes) {
+            const ids = claimedCriteria(out.title);
+            for (const id of ids)
+                claimed.add(id);
+            if (ids.length === 0 && out.title !== '')
+                names.push(testName(out.title, out.file));
+        }
+    }
+    const { files, notes: scanNotes } = await discoverTestFiles(cwd, o.tests);
+    notes.push(...scanNotes);
+    const seen = new Set(names.map((n) => n.title));
+    for (const f of files) {
+        let src;
+        try {
+            src = await readCapped(f);
+        }
+        catch {
+            continue;
+        }
+        if (src === undefined)
+            continue;
+        const rel = f.startsWith(cwd) ? f.slice(cwd.length + 1).split('\\').join('/') : f;
+        for (const t of scanTestNames(src, rel)) {
+            if (t.title.includes('[okproof:'))
+                continue;
+            if (!seen.has(t.title) || t.file !== undefined)
+                names.push(t);
+        }
+    }
+    const suggestions = [];
+    for (const dir of o.dirs) {
+        const lint = await lintTests({ dir: cwd, tests: o.tests, proofDir: resolve(cwd, dir) });
+        const untested = lint.untested.filter((c) => !claimed.has(c.id));
+        suggestions.push(...rankSuggestions(untested, names, o.max ?? 3));
+    }
+    if (suggestions.length === 0)
+        notes.push('Every criterion already has a tagged test.');
+    return { suggestions, notes };
+}
+/** Plain-text lines for the CLI and the MCP tool. */
+export function renderSuggestions(r) {
+    const lines = [];
+    for (const s of r.suggestions) {
+        lines.push(`${s.id}  ${s.text}`);
+        if (s.candidates.length === 0)
+            lines.push('  no existing test looks related. Write one and tag it with ' + `[okproof:${s.id}]`);
+        for (const c of s.candidates)
+            lines.push(`  ${c.file ? `${c.file}${c.line ? `:${c.line}` : ''}  ` : ''}"${c.title}" shares ${c.shared.join(', ')} (${Math.round(c.score * 100)}%). Add ${c.tag} to its title if it really covers this criterion.`);
+    }
+    for (const n of r.notes)
+        lines.push(`note: ${n}`);
+    lines.push('okproof suggest is advisory: it never edits a test, and a similar name is not proof. Read the test before tagging it.');
+    return lines;
+}

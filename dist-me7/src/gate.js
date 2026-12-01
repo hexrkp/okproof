@@ -1,0 +1,355 @@
+// The merge gate. The proof files are the source of truth: a ledger is only a
+// record of one test run, so the gate re-reads every proof file and checks the
+// ledger against it. It never trusts a ledger's own `proven` field.
+import { access, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { MAX_PROOF_BYTES, parseProof, readJsonFileSafe, readProofFileSafe } from './proof.js';
+import { parseLedgerText } from './ledger.js';
+import { criteriaHash, readVerifyFile } from './verify/ledger.js';
+import { techniqueFindings } from './techniques.js';
+import { staleTagProblems } from './taghash.js';
+import { ledgerBuildProblem, resolveExpectation, verifyUrlProblem } from './build-identity.js';
+import { criteriaProblems, diffCriteria, weakening } from './criteria-diff.js';
+import { tamperCheck, tamperProblems } from './tamper.js';
+import { DEFAULT_MIN_LEVEL, effectiveLevel, requiredLevel, shortfall } from './evidence.js';
+const exists = (p) => access(p).then(() => true, () => false);
+/** Verifier-file problems for one proof file (stale hash), plus an optional note. */
+/** Names of saved repro scripts for an issue (.okproof/repro/<issue>.*.json), by plain prefix match. */
+async function reproFiles(dir, issue) {
+    try {
+        return (await readdir(join(dir, 'repro'))).filter((n) => n.startsWith(`${issue}.`) && n.endsWith('.json')).sort();
+    }
+    catch {
+        return [];
+    }
+}
+async function verifyCheck(dir, proof, requireVerify) {
+    let file;
+    try {
+        file = await readVerifyFile(dir, proof.issue);
+    }
+    catch (e) {
+        return { problem: `#${proof.issue}: ${e.message}` };
+    }
+    if (file) {
+        if (file.criteriaHash !== criteriaHash(proof)) {
+            return { problem: `#${proof.issue}: verifier results are stale; re-run okproof verify or delete the file (verify-${proof.issue}.json was not written for the current criteria).` };
+        }
+        return {};
+    }
+    // A missing verifier file must not hide a refutation: if a repro exists, the file was deleted (or never committed).
+    const repros = await reproFiles(dir, proof.issue);
+    if (repros.length > 0) {
+        return { problem: `#${proof.issue}: repro file ${repros[0]} exists in ${dir}/repro but verify-${proof.issue}.json is missing, so refutations are not being applied. Restore verify-${proof.issue}.json from git (git checkout -- ${dir}/verify-${proof.issue}.json) or re-run okproof verify.` };
+    }
+    if (requireVerify) {
+        return { problem: `#${proof.issue}: verification is required (${proof.requireVerify ? '{verify} in the proof file heading' : '--require-verify'}) but verify-${proof.issue}.json is missing. Run okproof verify --issue ${proof.issue} and commit the result, or restore the file.` };
+    }
+    return {};
+}
+/**
+ * A committed repro file is a refutation that persists in the tree. In CI it only counts as handled when this job
+ * replayed it (okproof verify --replay-only --json) and the bug no longer reproduces.
+ */
+async function replayProblems(dir, issue, replays, required) {
+    if (!replays && !required)
+        return [];
+    const out = [];
+    for (const name of await reproFiles(dir, issue)) {
+        const how = `Run okproof verify --replay-only --json replays.json and pass --replays replays.json to the gate, or delete ${dir}/repro/${name} once the bug is fixed.`;
+        if (!replays) {
+            out.push(`#${issue}: repro/${name} has no replay result from this job. ${how}`);
+            continue;
+        }
+        const hit = replays.results.find((r) => r.file === name);
+        let sha = '';
+        try {
+            const r = await readJsonFileSafe(join(dir, 'repro', name));
+            if ('text' in r)
+                sha = createHash('sha256').update(r.text).digest('hex');
+        }
+        catch {
+            /* unreadable: the hash will not match */
+        }
+        if (!hit)
+            out.push(`#${issue}: repro/${name} was not replayed in this job. ${how}`);
+        else if (hit.sha256 !== sha)
+            out.push(`#${issue}: the replay result for repro/${name} is for a different version of the file. ${how}`);
+        else if (hit.refused)
+            out.push(`#${issue}: repro/${name} tried to leave the app origin and was refused. Re-record it with okproof verify.`);
+        else if (hit.reproduced)
+            out.push(`#${issue}: repro/${name} still reproduces the bug in this job's replay (${hit.criterionId}).`);
+        else if (hit.aborted)
+            out.push(`#${issue}: the replay of repro/${name} stopped before it finished, so it does not show the bug is gone. Re-record it with okproof verify or delete it if the page changed on purpose.`);
+    }
+    return out;
+}
+const RERUN = 'Re-run your tests (or okproof ingest) to rebuild the ledger.';
+/** Why a ledger no longer describes its proof file, or undefined if it still does. */
+export function staleness(proof, ledger) {
+    const entries = Array.isArray(ledger.entries) ? ledger.entries : [];
+    const have = new Map(entries.map((e) => [e.id, e.text]));
+    const want = new Map(proof.criteria.map((c) => [c.id, c.text]));
+    const added = [...want.keys()].filter((id) => !have.has(id));
+    const removed = [...have.keys()].filter((id) => !want.has(id));
+    const edited = [...want.keys()].filter((id) => have.has(id) && have.get(id) !== want.get(id));
+    if (added.length + removed.length + edited.length === 0 && entries.length === proof.criteria.length)
+        return undefined;
+    const parts = [
+        added.length ? `added ${added.join(', ')}` : '',
+        removed.length ? `removed ${removed.join(', ')}` : '',
+        edited.length ? `edited ${edited.join(', ')}` : '',
+    ].filter(Boolean);
+    return `#${proof.issue} STALE: the proof file changed after the ledger was written (${parts.join('; ') || 'duplicate criteria'}). ${RERUN}`;
+}
+/** Reads the file `okproof verify --replay-only --json <file>` wrote. Throws a plain message when it is not that. */
+export async function readReplays(path) {
+    let doc;
+    try {
+        const r = await readJsonFileSafe(path);
+        if ('skipped' in r)
+            throw new Error(r.skipped);
+        doc = JSON.parse(r.text);
+    }
+    catch {
+        throw new Error(`Could not read replay results from ${path}. Write them with okproof verify --replay-only --json ${path}.`);
+    }
+    const results = doc?.results;
+    if (!Array.isArray(results) || !results.every((r) => r && typeof r.file === 'string' && typeof r.reproduced === 'boolean')) {
+        throw new Error(`${path} is not a replay results file (expected { results: [{ file, sha256, reproduced }] }).`);
+    }
+    return doc;
+}
+/** One verdict everywhere: the proof-file checks that need more than one file, run for every caller that passes the options. */
+export async function evaluateGate(dir, options = {}) {
+    const core = await evaluateGateCore(dir, options);
+    const extra = [];
+    if (options.checkNames)
+        extra.push(...(await proofNameProblems(dir)));
+    if (options.requireIssues && options.requireIssues.length > 0)
+        extra.push(...(await requiredIssueProblems(dir, options.requireIssues)));
+    const notes = [...core.notes];
+    if (options.criteria) {
+        const changes = await diffCriteria(options.criteria.root, options.criteria.dirRel, options.criteria.baseSha, options.minLevel ?? DEFAULT_MIN_LEVEL);
+        if (options.criteria.allow) {
+            const n = weakening(changes).length;
+            if (n > 0)
+                notes.push(`${n} criteria change${n === 1 ? '' : 's'} that weaken the proof, allowed by a reviewer.`);
+        }
+        else
+            extra.push(...criteriaProblems(changes));
+    }
+    if (options.tamper) {
+        const { findings } = tamperCheck(options.tamper.root, options.tamper.baseSha);
+        const errors = findings.filter((f) => f.severity === 'error');
+        for (const w of findings.filter((f) => f.severity === 'warn'))
+            notes.push(`${w.file}: ${w.text}`);
+        if (options.tamper.allow) {
+            if (errors.length > 0)
+                notes.push(`${errors.length} test change${errors.length === 1 ? '' : 's'} that can make a criterion pass without proving it, allowed by a reviewer.`);
+        }
+        else
+            extra.push(...tamperProblems(findings));
+    }
+    if (extra.length === 0)
+        return { ...core, notes };
+    return { ok: false, problems: [...core.problems, ...extra], notes };
+}
+async function proofNames(dir) {
+    try {
+        return (await readdir(dir)).filter((n) => n.endsWith('.md') && !n.startsWith('ledger-')).sort();
+    }
+    catch {
+        return [];
+    }
+}
+/** A proof file must be named for the issue its heading names, or it can stand in for another issue. */
+export async function proofNameProblems(dir) {
+    const problems = [];
+    for (const name of await proofNames(dir)) {
+        let issue;
+        try {
+            const r = await readProofFileSafe(join(dir, name));
+            if ('skipped' in r)
+                continue;
+            issue = parseProof(r.text).issue;
+        }
+        catch {
+            continue;
+        }
+        const stem = name.slice(0, -'.md'.length);
+        if (stem !== issue)
+            problems.push(`${name}: heading says #${issue} but the file is named for #${stem}. Rename the file or fix the heading.`);
+    }
+    return problems;
+}
+/** Parses "142,143" (or "#142, #143") into issue numbers as strings. Throws on anything else. */
+export function parseIssueList(list) {
+    const out = [];
+    for (const part of list.split(',')) {
+        const p = part.trim().replace(/^#/, '');
+        if (p === '')
+            continue;
+        if (!/^[1-9]\d{0,8}$/.test(p))
+            throw new Error(`--require-issues takes issue numbers like 142,143, got "${part.trim()}".`);
+        if (!out.includes(p))
+            out.push(p);
+    }
+    return out;
+}
+/** One problem for each required issue that has no proof file named for it. */
+export async function requiredIssueProblems(dir, issues) {
+    const have = new Set((await proofNames(dir)).map((n) => n.slice(0, -'.md'.length)));
+    return issues
+        .filter((n) => !have.has(n))
+        .map((n) => `#${n} is linked by the pull request but there is no proof file ${join(dir, `${n}.md`).replace(/\\/g, '/')}. Add one (okproof sync --issue ${n}, or sync: write in the Action); renaming another issue's proof file does not count.`);
+}
+async function evaluateGateCore(dir, options = {}) {
+    const problems = [];
+    const notes = [];
+    let names;
+    try {
+        names = await readdir(dir);
+    }
+    catch {
+        names = [];
+    }
+    const only = options.issue;
+    const proofFiles = names.filter((n) => n.endsWith('.md') && !n.startsWith('ledger-') && (!only || n === `${only}.md`)).sort();
+    const ledgerFiles = names.filter((n) => n.startsWith('ledger-') && n.endsWith('.json') && (!only || n === `ledger-${only}.json`)).sort();
+    if (proofFiles.length === 0 && ledgerFiles.length === 0) {
+        if (options.allowEmpty)
+            return { ok: true, problems, notes: [`No proof files in ${dir}; nothing to prove (--allow-empty).`] };
+        return {
+            ok: false,
+            problems: [`No proof files in ${dir}, so there is nothing to prove. Add .okproof/<issue>.md with the acceptance criteria, or pass --allow-empty if this change has none.`],
+            notes,
+        };
+    }
+    const seen = new Set();
+    for (const f of proofFiles) {
+        let proof;
+        try {
+            const r = await readProofFileSafe(join(dir, f));
+            if ('skipped' in r) {
+                problems.push(`${f}: not read, it ${r.skipped}. A proof file must be a regular file of at most ${MAX_PROOF_BYTES} bytes.`);
+                continue;
+            }
+            proof = parseProof(r.text);
+        }
+        catch (e) {
+            problems.push(`${f}: ${e.message}`);
+            continue;
+        }
+        if (seen.has(proof.issue)) {
+            problems.push(`#${proof.issue}: more than one proof file describes this issue (${f}).`);
+            continue;
+        }
+        seen.add(proof.issue);
+        if (proof.placeholder) {
+            problems.push(`#${proof.issue}: ${f} is the placeholder written by okproof init; replace the example criteria with real ones (or run okproof sync --issue ${proof.issue}) and remove {placeholder} from the heading.`);
+            continue;
+        }
+        const v = await verifyCheck(dir, proof, options.requireVerify === true || proof.requireVerify === true);
+        if (v.problem)
+            problems.push(v.problem);
+        if (v.note)
+            notes.push(v.note);
+        problems.push(...(await replayProblems(dir, proof.issue, options.replays, options.requireReplays === true || options.replays !== undefined)));
+        const injected = options.ledgers?.find((l) => l.issue === proof.issue);
+        if (options.ledgers && !injected) {
+            problems.push(`#${proof.issue} has no ledger rebuilt from the test results.`);
+            continue;
+        }
+        let ledger;
+        try {
+            if (injected)
+                ledger = injected;
+            else {
+                const r = await readJsonFileSafe(join(dir, `ledger-${proof.issue}.json`));
+                if ('skipped' in r) {
+                    problems.push(`#${proof.issue}: ledger-${proof.issue}.json was not read, it ${r.skipped}. ${RERUN}`);
+                    continue;
+                }
+                const parsed = parseLedgerText(r.text);
+                if (!parsed.ok) {
+                    const shown = parsed.problems.slice(0, 3).join('; ') + (parsed.problems.length > 3 ? `; and ${parsed.problems.length - 3} more` : '');
+                    problems.push(parsed.invalidJson
+                        ? `#${proof.issue}: ledger-${proof.issue}.json is not valid JSON. ${RERUN}`
+                        : `#${proof.issue}: ledger-${proof.issue}.json is not a valid okproof ledger (${shown}), so it counts for nothing. ${RERUN}`);
+                    continue;
+                }
+                ledger = parsed.ledger;
+            }
+        }
+        catch (e) {
+            const missing = e.code === 'ENOENT';
+            problems.push(missing
+                ? `#${proof.issue} has no ledger. Run your tests with the okproof reporter, or run okproof ingest, first.`
+                : `#${proof.issue}: ledger-${proof.issue}.json is not valid JSON. ${RERUN}`);
+            continue;
+        }
+        const stale = staleness(proof, ledger);
+        if (stale) {
+            problems.push(stale);
+            continue;
+        }
+        const expectation = options.expect ?? resolveExpectation();
+        const wrongBuild = ledgerBuildProblem(proof.issue, ledger, expectation);
+        if (wrongBuild)
+            problems.push(wrongBuild);
+        const urlProblem = await verifyUrlProblem(dir, proof.issue, expectation);
+        if (urlProblem)
+            problems.push(urlProblem);
+        // Verdict from the entries themselves, in the proof file's order.
+        const entries = new Map(ledger.entries.map((e) => [e.id, e]));
+        // The proof file sets the required level, never the ledger. Only a ledger rebuilt in this job
+        // from its results can be credited with E4.
+        const minLevel = options.minLevel ?? DEFAULT_MIN_LEVEL;
+        const unmet = proof.criteria.filter((c) => {
+            const e = entries.get(c.id);
+            if (e?.verdict === 'met' || e?.verdict === 'insufficient')
+                return effectiveLevel(e, injected !== undefined) < requiredLevel(c, minLevel);
+            return true;
+        });
+        if (unmet.length > 0) {
+            for (const c of unmet) {
+                const e = entries.get(c.id);
+                if (e?.verdict === 'met' || e?.verdict === 'insufficient') {
+                    const level = effectiveLevel(e, injected !== undefined);
+                    const required = requiredLevel(c, minLevel);
+                    problems.push(`#${proof.issue} criterion ${c.id} has E${level} evidence but requires E${required}: ${shortfall(c.id, e, level, required)}. ${c.text}`);
+                }
+                else if (e?.verdict === 'unproven') {
+                    problems.push(`#${proof.issue} criterion ${c.id} is UNPROVEN (no assertions): add a real assertion to ${(e.weak ?? []).join(', ') || 'its tagged tests'}. ${c.text}`);
+                }
+                else if (e?.verdict === 'wrong-build') {
+                    if (!wrongBuild)
+                        problems.push(`#${proof.issue} criterion ${c.id} is wrong-build: tested a different build. ${e.reason ?? ''} ${c.text}`.replace(/ +/g, ' '));
+                }
+                else if (e?.verdict === 'partial') {
+                    problems.push(`#${proof.issue} criterion ${c.id} is partial: the test run looks incomplete, so nothing covers it. ${e.reason ?? ''} ${c.text}`.replace(/ +/g, ' '));
+                }
+                else {
+                    problems.push(`#${proof.issue} criterion ${c.id} is ${e?.verdict ?? 'untested'}: ${c.text}`);
+                }
+            }
+        }
+        else {
+            notes.push(`#${proof.issue}: ${proof.criteria.length}/${proof.criteria.length} criteria met`);
+        }
+        // Differential and revert-check results, when present, can fail a criterion the tests call met.
+        for (const f of await techniqueFindings(dir, proof, options))
+            problems.push(f.message);
+        problems.push(...staleTagProblems(proof, ledger));
+    }
+    // A ledger with no proof file means a proof file was deleted.
+    for (const f of options.ledgers ? [] : ledgerFiles) {
+        const issue = f.slice('ledger-'.length, -'.json'.length);
+        if (!seen.has(issue) && !proofFiles.some((p) => p === `${issue}.md`)) {
+            problems.push(`#${issue} has a ledger but no proof file. If the proof file was deleted on purpose, delete ${f} too.`);
+        }
+    }
+    return { ok: problems.length === 0, problems, notes };
+}

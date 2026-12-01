@@ -1,0 +1,89 @@
+import { cleanEnv } from './helpers/clean-env.js';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { resolveCriteriaBaseInfo } from '../src/criteria-diff.js';
+const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+function run(cwd, args) {
+    return spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8', env: cleanEnv({ OKPROOF_NO_COMMENT: '1' }) });
+}
+function git(cwd, ...args) {
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+    return r.stdout;
+}
+/** An origin where main moved on (a criterion was added) after the pr branch was created, and the pr did not touch the proof files. */
+async function originWithMovedBase() {
+    const origin = await mkdtemp(join(tmpdir(), 'okproof-mb-origin-'));
+    git(origin, 'init', '-q', '-b', 'main');
+    git(origin, 'config', 'user.email', 't@example.com');
+    git(origin, 'config', 'user.name', 't');
+    git(origin, 'config', 'commit.gpgsign', 'false');
+    await mkdir(join(origin, '.okproof'));
+    await writeFile(join(origin, '.okproof', '7.md'), '## #7 Pay\n- [ ] {#card} card payment works\n');
+    git(origin, 'add', '-A');
+    git(origin, 'commit', '-qm', 'base');
+    git(origin, 'checkout', '-q', '-b', 'pr');
+    await writeFile(join(origin, 'feature.txt'), 'a feature\n');
+    git(origin, 'add', '-A');
+    git(origin, 'commit', '-qm', 'pr work, no proof change');
+    git(origin, 'checkout', '-q', 'main');
+    await writeFile(join(origin, '.okproof', '7.md'), '## #7 Pay\n- [ ] {#card} card payment works\n- [ ] {#refund} refund works\n');
+    git(origin, 'commit', '-qam', 'main adds a criterion');
+    return origin;
+}
+async function clone(origin, depth) {
+    const dir = await mkdtemp(join(tmpdir(), 'okproof-mb-clone-'));
+    const url = pathToFileURL(origin).href;
+    const d = depth === undefined ? [] : ['--depth', String(depth)];
+    git(dir, 'init', '-q', '-b', 'pr');
+    git(dir, 'config', 'user.email', 't@example.com');
+    git(dir, 'config', 'user.name', 't');
+    git(dir, 'remote', 'add', 'origin', url);
+    git(dir, 'fetch', '-q', '--no-tags', ...d, 'origin', 'pr');
+    git(dir, 'checkout', '-q', 'FETCH_HEAD');
+    git(dir, 'fetch', '-q', '--no-tags', ...d, 'origin', 'main:refs/remotes/origin/main');
+    return dir;
+}
+test('full history: a base branch that moved shows no false weakening, compared with the merge base', async () => {
+    const dir = await clone(await originWithMovedBase(), undefined);
+    const r = run(dir, ['criteria-diff', '--base', 'origin/main', '--json']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const j = JSON.parse(r.stdout);
+    assert.equal(j.ok, true);
+    assert.equal(j.comparedAgainst, 'merge-base');
+    assert.equal(j.note, undefined);
+    assert.deepEqual(j.changes, []);
+    assert.doesNotMatch(r.stderr, /no merge base/);
+});
+test('shallow clone: the comparison falls back to the tip, says so on stderr and in the JSON, and does not fail the gate by itself', async () => {
+    const dir = await clone(await originWithMovedBase(), 1);
+    assert.equal(resolveCriteriaBaseInfo(dir, 'origin/main').comparedAgainst, 'tip');
+    const r = run(dir, ['criteria-diff', '--base', 'origin/main', '--json']);
+    const j = JSON.parse(r.stdout);
+    assert.equal(j.comparedAgainst, 'tip');
+    assert.match(j.note, /no merge base in this clone: comparing with the tip of origin\/main, which may include changes made on that branch; fetch more history \(fetch-depth: 0\)/);
+    assert.match(r.stderr, /no merge base in this clone: comparing with the tip of origin\/main/);
+    // Text mode prints the line too, once.
+    const t = run(dir, ['criteria-diff', '--base', 'origin/main', '--allow-criteria-change']);
+    assert.equal(t.status, 0, t.stdout + t.stderr);
+    assert.equal(t.stderr.split('no merge base in this clone').length - 1, 1);
+});
+test('deepening the shallow clone restores the exact comparison', async () => {
+    const dir = await clone(await originWithMovedBase(), 1);
+    git(dir, 'fetch', '-q', '--no-tags', '--unshallow', 'origin', 'pr', 'main:refs/remotes/origin/main');
+    const r = run(dir, ['criteria-diff', '--base', 'origin/main', '--json']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(JSON.parse(r.stdout).comparedAgainst, 'merge-base');
+});
+test('tamper-check prints the same note in a shallow clone and none with full history', async () => {
+    const origin = await originWithMovedBase();
+    const shallow = run(await clone(origin, 1), ['tamper-check', '--base', 'origin/main']);
+    assert.match(shallow.stderr, /no merge base in this clone/);
+    const full = run(await clone(origin, undefined), ['tamper-check', '--base', 'origin/main']);
+    assert.doesNotMatch(full.stderr, /no merge base/);
+});

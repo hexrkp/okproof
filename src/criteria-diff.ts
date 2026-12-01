@@ -167,8 +167,9 @@ export async function diffProofSideFiles(root: string, dirRel: string, baseSha: 
   // committed symlink is a blob holding its target's text, so nothing is followed and nothing outside the repository is read.
   const namesAt = (rev: string): Set<string> => {
     const names = new Set<string>();
-    const listing = gitOut(root, ['ls-tree', '-r', '--name-only', rev, '--', prefix === '' ? '.' : prefix]);
-    for (const path of listing ? listing.split('\n') : []) if (path !== '') names.add(path);
+    // -z: without it git prints a path with non-ASCII characters quoted ("packages/caf\303\251/..."), which no prefix test matches.
+    const listing = gitOut(root, ['ls-tree', '-r', '--name-only', '-z', rev, '--', prefix === '' ? '.' : prefix]);
+    for (const path of listing ? listing.split('\0') : []) if (path !== '') names.add(path);
     return names;
   };
   const baseNames = namesAt(baseSha);
@@ -249,9 +250,10 @@ export function resolveCriteriaBase(root: string, ref: string): string {
 function readBaseProofs(root: string, dirRel: string, baseSha: string): Map<string, ProofFile> {
   const out = new Map<string, ProofFile>();
   const prefix = dirRel.split(sep).join('/').replace(/^\.\//, '').replace(/\/$/, '');
-  const listing = gitOut(root, ['ls-tree', '-r', '--name-only', baseSha, '--', prefix === '' ? '.' : prefix]);
+  // -z: git quotes a path with non-ASCII characters otherwise, and then no proof file of that folder would be found.
+  const listing = gitOut(root, ['ls-tree', '-r', '--name-only', '-z', baseSha, '--', prefix === '' ? '.' : prefix]);
   if (!listing) return out;
-  for (const path of listing.split('\n')) {
+  for (const path of listing.split('\0')) {
     const name = path.slice(path.lastIndexOf('/') + 1);
     if (!path || !name.endsWith('.md') || name.startsWith('ledger-')) continue;
     if (prefix !== '' && path !== `${prefix}/${name}`) continue; // direct children only
