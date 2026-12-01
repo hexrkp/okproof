@@ -2,7 +2,9 @@
 // issue, which criteria have no linked passing test right now? It reads proof files and test
 // results only and runs nothing. Ledgers are built exactly as the gate and `review` build them
 // (ledgersFromResults); this file only arranges them: unmet criteria first, then the met ones.
-import { access, writeFile } from 'node:fs/promises';
+import { access, readdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { parseProof } from './proof.js';
 import { formatLevel, type EvidenceLevel } from './evidence.js';
 import type { Ledger, LedgerEntry } from './ledger.js';
 import { loadResults, splitResultsSpec } from './results-merge.js';
@@ -47,6 +49,8 @@ export interface Matrix {
   issues: MatrixIssue[];
   warnings: string[];
   notes: string[];
+  /** Proof files that could not be read. Their criteria are missing from the matrix, so any of these makes it not ok. */
+  problems: string[];
 }
 
 export interface MatrixOptions {
@@ -80,7 +84,7 @@ function criterionFor(e: LedgerEntry): MatrixCriterion {
 }
 
 /** Arranges ledgers: stable sort, so unmet verdicts lead (by UNMET_ORDER) and met criteria follow in proof-file order. */
-export function matrixFromLedgers(entries: { dir: string; ledger: Ledger }[], warnings: string[] = [], notes: string[] = []): Matrix {
+export function matrixFromLedgers(entries: { dir: string; ledger: Ledger }[], warnings: string[] = [], notes: string[] = [], problems: string[] = []): Matrix {
   const issues: MatrixIssue[] = entries.map(({ dir, ledger }) => ({
     dir,
     issue: ledger.issue,
@@ -97,7 +101,29 @@ export function matrixFromLedgers(entries: { dir: string; ledger: Ledger }[], wa
       else byVerdict[c.verdict] = (byVerdict[c.verdict] ?? 0) + 1;
     }
   }
-  return { schemaVersion: MATRIX_JSON_VERSION, ok: criteria === met, summary: { criteria, met, unmet: criteria - met, byVerdict }, issues, warnings, notes };
+  return { schemaVersion: MATRIX_JSON_VERSION, ok: criteria === met && problems.length === 0, summary: { criteria, met, unmet: criteria - met, byVerdict }, issues, warnings, notes, problems };
+}
+
+/**
+ * Proof files in a folder that do not parse. The ledger builder skips such a file, so without this its criteria would
+ * simply be missing from the matrix and a repository could look fully proven while a whole issue was dropped.
+ */
+async function unreadableProofFiles(dir: string): Promise<string[]> {
+  const out: string[] = [];
+  let names: string[] = [];
+  try {
+    names = (await readdir(dir)).filter((n) => n.endsWith('.md') && !n.startsWith('ledger-')).sort();
+  } catch {
+    return out;
+  }
+  for (const n of names) {
+    try {
+      parseProof(await readFile(join(dir, n), 'utf8'));
+    } catch (e) {
+      out.push(`${norm(join(dir, n))}: ${(e as Error).message}`);
+    }
+  }
+  return out;
 }
 
 export async function buildMatrix(opts: MatrixOptions): Promise<Matrix> {
@@ -111,12 +137,14 @@ export async function buildMatrix(opts: MatrixOptions): Promise<Matrix> {
   const loaded = await loadResults(splitResultsSpec(opts.results), { format: opts.format });
   const found: { dir: string; ledger: Ledger }[] = [];
   const notes: string[] = [];
+  const problems: string[] = [];
   for (const dir of opts.dirs) {
+    problems.push(...(await unreadableProofFiles(dir)));
     const ledgers = await ledgersFromResults(dir, opts.results, { format: opts.format, lint: {}, loaded, minLevel: opts.minLevel, proofMatchesBase: opts.proofMatchesBase, tagScope: opts.tagScope, allowQuarantined: opts.allowQuarantined, strictAssertions: opts.strictAssertions });
     if (ledgers.length === 0) notes.push(`${dir}: no proof files found.`);
     for (const ledger of ledgers) found.push({ dir, ledger });
   }
-  return matrixFromLedgers(found, [...loaded.warnings], notes);
+  return matrixFromLedgers(found, [...loaded.warnings], notes, problems);
 }
 
 /**
@@ -138,15 +166,17 @@ const levelText = (c: MatrixCriterion): string => (c.level !== undefined && c.re
 
 export function summaryLine(m: Matrix): string {
   const s = m.summary;
-  if (s.criteria === 0) return 'okproof matrix: 0 criteria found.';
+  const broken = m.problems.length > 0 ? ` ${m.problems.length} proof file${m.problems.length === 1 ? '' : 's'} could not be read, so their criteria are missing.` : '';
+  if (s.criteria === 0) return `okproof matrix: 0 criteria found.${broken}`;
   const known = (UNMET_ORDER as readonly string[]).filter((v) => s.byVerdict[v]);
   const other = Object.keys(s.byVerdict).filter((v) => !(UNMET_ORDER as readonly string[]).includes(v));
   const parts = [...known, ...other].map((v) => `${s.byVerdict[v]} ${v}`);
-  return `okproof matrix: ${s.criteria} criteri${s.criteria === 1 ? 'on' : 'a'}, ${s.met} met, ${s.unmet} unmet${parts.length ? ` (${parts.join(', ')})` : ''}.`;
+  return `okproof matrix: ${s.criteria} criteri${s.criteria === 1 ? 'on' : 'a'}, ${s.met} met, ${s.unmet} unmet${parts.length ? ` (${parts.join(', ')})` : ''}.${broken}`;
 }
 
 export function renderMatrixText(m: Matrix): string {
   const lines: string[] = [summaryLine(m)];
+  for (const p of m.problems) lines.push(`PROBLEM ${oneLine(p)}`);
   for (const w of m.warnings) lines.push(oneLine(w));
   for (const n of m.notes) lines.push(oneLine(n));
   for (const i of m.issues) {
@@ -178,7 +208,7 @@ export function renderMatrixHtml(m: Matrix): string {
       .join('');
     return `<section><h2>#${esc(i.issue)} ${esc(i.title)} <span class="mute">${esc(i.dir)}</span></h2><div class="wrap"><table><thead><tr><th>Criterion</th><th>Text</th><th>Verdict</th><th>Level</th><th>Claiming tests</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
   });
-  const extra = [...m.warnings, ...m.notes].map((n) => `<p class="mute">${esc(n)}</p>`).join('');
+  const extra = [...m.problems.map((p) => `<p><strong>Problem:</strong> ${esc(p)}</p>`), ...[...m.warnings, ...m.notes].map((n) => `<p class="mute">${esc(n)}</p>`)].join('');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">

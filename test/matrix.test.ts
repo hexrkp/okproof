@@ -135,3 +135,23 @@ test('control characters in criterion text and test titles never reach the text 
   oneLine((ESC + 'x').repeat(500_000));
   assert.ok(Date.now() - t < 2000, `took ${Date.now() - t} ms`);
 });
+
+test('a proof file that does not parse is a problem: the matrix fails and says which file, instead of dropping its criteria', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'okproof-matrix-bad-'));
+  const proofDir = join(dir, '.okproof');
+  await mkdir(proofDir, { recursive: true });
+  await writeFile(join(proofDir, '1.md'), '## #1 Good\n- [ ] works\n');
+  await writeFile(join(proofDir, '2.md'), 'no heading here at all\n- [ ] orphan\n');
+  await writeFile(join(dir, 'r.xml'), '<testsuite><testcase classname="a" name="works [okproof:1.1]" assertions="1"/></testsuite>');
+  const run = (...a: string[]) => spawnSync(process.execPath, [cli, 'matrix', '--results', 'r.xml', ...a], { cwd: dir, encoding: 'utf8', env: cleanEnv({ OKPROOF_NO_COMMENT: '1' }) });
+  const text = run();
+  assert.equal(text.status, 1, text.stdout + text.stderr);
+  assert.match(text.stdout, /PROBLEM .*2\.md/);
+  assert.match(text.stdout, /1 proof file could not be read/);
+  assert.match(text.stdout, /1\.1/, 'the readable criteria are still listed');
+  const json = JSON.parse(run('--json').stdout);
+  assert.equal(json.ok, false);
+  assert.equal(json.problems.length, 1);
+  assert.equal(run('--report-only').status, 0, '--report-only never fails');
+  assert.match(renderMatrixHtml(matrixFromLedgers([], [], [], ['x/<script>alert(1)</script>.md: bad'])), /Problem:<\/strong> x\/&lt;script&gt;/, 'the problem text is escaped in the page');
+});

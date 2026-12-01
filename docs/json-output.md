@@ -32,6 +32,8 @@ Findings carry `file`, `line`, `ids` (or `id`), `title`. `untested` is `[{ id, t
 
 ## matrix
 
-`{ schemaVersion, command: "matrix", ok, summary: { criteria, met, unmet, byVerdict }, issues: [{ dir, issue, title, criteria: [{ id, text, verdict, met, level?, required?, tests: [{ title, status, file? }], reason? }] }], warnings, notes }`
+`{ schemaVersion, command: "matrix", ok, summary: { criteria, met, unmet, byVerdict }, issues: [{ dir, issue, title, criteria: [{ id, text, verdict, met, level?, required?, tests: [{ title, status, file? }], reason? }] }], problems, warnings, notes }`
+
+`problems` lists proof files that could not be read. Their criteria are missing from the matrix, so any entry makes `ok` false.
 
 `byVerdict` counts only unmet criteria (for example `{ "failed": 2, "untested": 1 }`). Within each issue the unmet criteria come first, in the order failed, flaky, unproven, untested, insufficient, partial, wrong-build, then the met ones. `file` is the source file the test runner reported, when it reported one. Exit code: 0 every criterion met (or `--report-only`), 1 at least one unmet, 2 usage or read error (no document).
