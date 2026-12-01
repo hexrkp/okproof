@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { proofDirs, takeValues } from './args.js';
 import type { EvidenceLevel } from './evidence.js';
 import { formatLevel } from './evidence.js';
-import { verdictLabel, type Ledger, type LedgerEntry } from './ledger.js';
+import { parseLedgerText, verdictLabel, type Ledger, type LedgerEntry } from './ledger.js';
 import { parseProof, readJsonFileSafe, readProofFileSafe, type Criterion, type ProofFile } from './proof.js';
 import type { TagScope } from './tag-scope.js';
 import { ledgersFromResults, type LintRequest } from './trust.js';
@@ -34,8 +34,10 @@ export function whyVerdict(entry: LedgerEntry | undefined, criterion: Pick<Crite
     case 'wrong-build':
     case 'partial':
       return entry.reason ?? String(entry.verdict);
-    default:
-      return String(entry.verdict);
+    default: {
+      const unknownVerdict: never = entry.verdict;
+      return String(unknownVerdict);
+    }
   }
 }
 
@@ -144,8 +146,9 @@ export async function explainCriterion(req: ExplainRequest, opts: ExplainOptions
         try {
           const r = await readJsonFileSafe(join(dir, `ledger-${proof.issue}.json`));
           if ('text' in r) {
-            const l = JSON.parse(r.text) as Ledger;
-            entry = l.entries.find((e) => e.id === id);
+            // A committed ledger that fails validation is treated as no ledger here; okproof gate reports why.
+            const parsed = parseLedgerText(r.text);
+            entry = parsed.ok ? parsed.ledger.entries.find((e) => e.id === id) : undefined;
             source = entry ? 'committed-ledger' : 'none';
           }
         } catch {

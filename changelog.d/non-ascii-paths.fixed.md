@@ -1,0 +1,1 @@
+- Paths with non-ASCII characters: git quotes them unless -z is used, so the criteria guard (the evidence-file check and the base proof listing) and the verify-findings --base scope filter now read NUL-separated paths. A changed quarantine.json or a weakened proof in a folder such as packages/cafe-with-an-accent/.okproof was not seen before.

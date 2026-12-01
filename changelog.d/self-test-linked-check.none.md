@@ -1,0 +1,1 @@
+- The Action self-test no longer applies the linked-issue check to this repository's own pull requests (it tests the Action on a fixture, and a PR that says "Closes #N" would fail it for an unrelated reason).

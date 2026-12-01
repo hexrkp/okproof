@@ -1,6 +1,6 @@
 export { gradeEvidence, readAdversarial, parseLevel, requiredLevel, formatLevel, effectiveLevel, DEFAULT_MIN_LEVEL, LEVEL_TITLES, type EvidenceLevel, type EvidenceGrade, type EvidenceInput, type Adversarial, type CiContext } from './evidence.js';
 export { parseProof, splitCriterionFlags, claimedCriteria, compareToIssueBody, type Criterion, type ProofFile } from './proof.js';
-export { buildLedger, renderLedgerMarkdown, isWeak, verdictLabel, type LedgerOptions, type Ledger, type LedgerEntry, type Verdict, type TestOutcome } from './ledger.js';
+export { buildLedger, renderLedgerMarkdown, validateLedger, parseLedgerText, VERDICTS, LEDGER_SCHEMA_VERSION, isWeak, verdictLabel, type LedgerOptions, type Ledger, type LedgerEntry, type Verdict, type TestOutcome } from './ledger.js';
 export { finalize, type FinalizeOptions, type FinalizeResult } from './finalize.js';
 export { lintTests, type LintOptions, type LintResult, type LintFinding, type RelevanceFinding } from './lint.js';
 export { parseJUnit } from './junit.js';

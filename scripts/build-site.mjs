@@ -483,12 +483,12 @@ function plainSummary(md) {
 
 export function discoverSources(root) {
   const list = [];
-  for (const f of ['README.md', 'WHY.md']) if (existsSync(join(root, f))) list.push(f);
+  for (const f of ['README.md', 'WHY.md']) if (existsSync(join(root, f)) && notLink(join(root, f))) list.push(f);
   const docs = join(root, 'docs');
-  if (existsSync(docs)) {
+  if (existsSync(docs) && notLink(docs)) {
     for (const f of readdirSync(docs).filter((n) => n.endsWith('.md') && notLink(join(docs, n))).sort()) list.push(`docs/${f}`);
   }
-  if (existsSync(join(root, 'CHANGELOG.md'))) list.push('CHANGELOG.md');
+  if (existsSync(join(root, 'CHANGELOG.md')) && notLink(join(root, 'CHANGELOG.md'))) list.push('CHANGELOG.md');
   return list.map((src) => {
     const base = basename(src, '.md').toLowerCase();
     const out = src === 'README.md' ? 'reference.html' : `${base.replace(/[^a-z0-9-]/g, '-')}.html`;
@@ -540,7 +540,7 @@ export function buildSite({ root = process.cwd(), out = join(root, '_site') } = 
 
   // hand-written files: copy, filling in {{version}}
   const siteDir = join(root, 'site');
-  if (existsSync(siteDir)) {
+  if (existsSync(siteDir) && notLink(siteDir)) {
     for (const f of readdirSync(siteDir)) {
       const from = join(siteDir, f);
       if (!notLink(from)) continue;

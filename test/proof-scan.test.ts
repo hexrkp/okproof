@@ -175,8 +175,10 @@ test('parseProof: checkboxes inside code fences are examples, not criteria', () 
 
 test('parseProof: a second issue heading is an error; a plain section title is not', () => {
   assert.throws(() => parseProof('## #7 First\n- [ ] a\n## #8 Second\n- [ ] b\n'), /second issue heading "## #8"/);
-  const p = parseProof('## #7 First\n- [ ] a\n## Notes\n- [ ] b\n');
-  assert.deepEqual(p.criteria.map((c) => c.text), ['a', 'b']);
+  const p = parseProof('## #7 First\n- [ ] a\n## Notes\nplain text\n');
+  assert.deepEqual(p.criteria.map((c) => c.text), ['a']);
+  // checkboxes under a plain second heading are an error (see test/proof-second-heading.test.ts)
+  assert.throws(() => parseProof('## #7 First\n- [ ] a\n## Notes\n- [ ] b\n'), /line 3/);
   // a heading inside a fence is not a heading
   assert.equal(parseProof('## #7 First\n- [ ] a\n```\n## #8 not real\n```\n').criteria.length, 1);
 });

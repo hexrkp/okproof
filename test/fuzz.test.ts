@@ -28,7 +28,7 @@ function neverCrashes<T>(fn: () => T): T | undefined {
   }
 }
 
-const anyText = fc.oneof(fc.string({ maxLength: 400 }), fc.fullUnicodeString({ maxLength: 200 }));
+const anyText = fc.oneof(fc.string({ maxLength: 400 }), fc.string({ unit: 'binary', maxLength: 200 }));
 /** Text biased toward proof-file syntax. */
 const proofish = fc
   .array(fc.oneof(fc.constant('## #12 Title'), fc.constant('- [ ] A criterion'), fc.constant('- [x] {#abc-1} Stable one'), fc.constant('{#}'), fc.constant('{#1} x'), fc.string({ maxLength: 40 })), { maxLength: 12 })
@@ -139,7 +139,7 @@ test('fuzz: lint scanners terminate and stay within their bounds on arbitrary co
 
 test('fuzz: globMatch is total and agrees with literal equality when there is no wildcard', () => {
   fc.assert(
-    fc.property(fc.stringOf(fc.constantFrom('a', 'b', '/', '*', '?', '.'), { maxLength: 40 }), fc.stringOf(fc.constantFrom('a', 'b', '/', '.'), { maxLength: 40 }), (g, p) => {
+    fc.property(fc.string({ unit: fc.constantFrom('a', 'b', '/', '*', '?', '.'), maxLength: 40 }), fc.string({ unit: fc.constantFrom('a', 'b', '/', '.'), maxLength: 40 }), (g, p) => {
       const r = globMatch(g, p);
       assert.equal(typeof r, 'boolean');
       if (!/[*?]/.test(g)) assert.equal(r, g === p);

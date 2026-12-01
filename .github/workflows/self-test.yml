@@ -30,6 +30,10 @@ jobs:
           dir: examples/action-fixture/.okproof
           lint: examples/action-fixture
           comment: 'false'
+          # This job tests the Action on a fixture. This repository's own pull requests close real issues ("Closes #N")
+          # that the fixture has no proof files for, so the linked-issue check would fail them for a reason that has
+          # nothing to do with what is being tested here. That check has its own unit tests.
+          require-linked: 'false'
       - name: Assert the fixture is proven
         env:
           PROVEN: ${{ steps.okproof.outputs.proven }}

@@ -5,19 +5,19 @@
 // memory from this job's test results (`okproof gate --results`) and ignore
 // whatever is committed. This file also holds the checks that stop a proof file
 // from being renamed or swapped for a different issue's.
-import { readFile, readdir } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { evaluateGate, parseIssueList, proofNameProblems, requiredIssueProblems } from './gate.js';
-import { buildLedger, type Ledger, type TestOutcome } from './ledger.js';
+import { buildLedger, parseLedgerText, type Ledger, type TestOutcome } from './ledger.js';
 import { proofDirs } from './args.js';
 import { loadResults, parseResults, runIdentity, sha256Hex, splitResultsSpec, type LoadedResults, type RunIdentity } from './results-merge.js';
 import type { LintResult } from './lint.js';
 import { prepareOutcomes } from './prepare.js';
 import type { TagScope } from './tag-scope.js';
-import { parseProof } from './proof.js';
+import { parseProof, readJsonFileSafe, readProofFileSafe } from './proof.js';
 import { applyVerifyFile, readVerifyFile } from './verify/ledger.js';
 import { assessMetas } from './build-identity.js';
-import { readAdversarial, type EvidenceLevel } from './evidence.js';
+import { readAdversarialDetailed, type EvidenceLevel } from './evidence.js';
 
 export type ResultsFormat = 'junit' | 'ctrf';
 
@@ -78,18 +78,23 @@ export async function ledgersFromResults(dir: string, results: string | string[]
   const assessed = await assessMetas(loaded.metas);
   const ledgers: Ledger[] = [];
   for (const name of await proofNames(dir)) {
-    const source = await readFile(join(dir, name), 'utf8');
+    const read = await readProofFileSafe(join(dir, name));
+    if ('skipped' in read) continue; // a symlink or oversize proof file: evaluateGate reports it
+    const source = read.text;
     let proof;
     try {
       proof = parseProof(source);
     } catch {
       continue; // evaluateGate reports the unparseable file
     }
+    // Adversarial evidence (verify-, diff-, revert-*.json) counts only when this job produced it; say why a file was not used.
+    const adv = await readAdversarialDetailed(dir, proof);
+    for (const note of adv.ignored) opts.report?.(`okproof: ${note}`);
     // Built here from a results file read in this job, so this is the one place E4 can be attested.
     const built = buildLedger(proof, outcomes, {
       strictAssertions: opts.strictAssertions,
       minLevel: opts.minLevel,
-      adversarial: await readAdversarial(dir, proof),
+      adversarial: adv.evidence,
       ci: { resultsBound: true, proofMatchesBase: opts.proofMatchesBase === true },
       run: assessed,
     });
@@ -117,8 +122,14 @@ export async function unboundLedgerWarnings(dir: string): Promise<string[]> {
   }
   for (const n of names.sort()) {
     try {
-      const l = JSON.parse(await readFile(join(dir, n), 'utf8')) as Ledger;
-      if (!l.results_sha256) lines.push(`warning: ${n} records no results_sha256, so it was not written by okproof ingest.`);
+      const read = await readJsonFileSafe(join(dir, n));
+      if ('skipped' in read) {
+        lines.push(`warning: ${n} was not read: it ${read.skipped}.`);
+        continue;
+      }
+      const parsed = parseLedgerText(read.text);
+      if (!parsed.ok) continue; // evaluateGate fails the gate with the reasons
+      if (!parsed.ledger.results_sha256) lines.push(`warning: ${n} records no results_sha256, so it was not written by okproof ingest.`);
     } catch {
       /* evaluateGate reports invalid JSON */
     }

@@ -28,6 +28,10 @@ export interface VerifyResult {
   tokens?: number;
   /** The token limit it was held to (0: none). */
   budgetTokens?: number;
+  /** Assertions that passed live during the run; a 'held' verdict needs at least one. */
+  assertionsPassed?: number;
+  /** Short descriptions of up to ten of those assertions, so a reviewer can see what backed a 'held' verdict. */
+  backedBy?: string[];
   /** Probes that matched this criterion's wording (set when probes ran). */
   probes?: string[];
 }
@@ -38,6 +42,8 @@ export interface VerifyFile {
   baseUrl: string;
   /** Hash of the proof file's criteria (id and text) when this was written. */
   criteriaHash?: string;
+  /** The CI run that wrote this file; the gate ignores a file not produced by its own job (see docs/adversarial-evidence.md). */
+  produced?: { runId: string; runAttempt: string; repository: string; sha: string };
   results: VerifyResult[];
 }
 

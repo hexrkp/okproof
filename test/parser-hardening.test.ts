@@ -37,11 +37,14 @@ test('decodeEntities is linear on a long run of ampersands and still decodes ent
   assert.equal(r.value, s);
   assert.ok(r.ms < 2000, `took ${r.ms} ms`);
   assert.equal(decodeEntities('a&amp;b &#x41;&#65; &lt;&gt;'), 'a&b AA <>');
-  // The ';' may be at most 10 characters after the '&'.
+  // A named entity may have its ';' at most 10 characters after the '&'; a numeric reference may carry leading zeros
+  // (valid XML), so it gets a longer, still bounded window (40).
   assert.equal(decodeEntities('&#x0010FFF;'), '\u{10FFF}'); // exactly 10 away
   assert.equal(decodeEntities('&#00000065;'), 'A'); // exactly 10 away
-  assert.equal(decodeEntities('&#x00010FFF;'), '&#x00010FFF;'); // 11 away: left as written
-  assert.equal(decodeEntities('&#000000065;'), '&#000000065;'); // 12 away
+  assert.equal(decodeEntities('&#x00010FFF;'), '𐿿'); // 11 away: numeric, so still decoded
+  assert.equal(decodeEntities('&ampampamp;'), '&ampampamp;'); // a named entity 10+ away is left as written
+  assert.equal(decodeEntities('&#000000065;'), 'A'); // 12 away: numeric, decoded
+  assert.equal(decodeEntities('&#' + '0'.repeat(60) + '65;'), '&#' + '0'.repeat(60) + '65;'); // beyond the window: left as written
   const r2 = timed(() => parseJUnit(`<testsuite><testcase name="${'&'.repeat(2_000_000)}"/></testsuite>`));
   assert.ok(r2.ms < 2000, `took ${r2.ms} ms`);
 });

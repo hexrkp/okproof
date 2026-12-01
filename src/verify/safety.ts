@@ -26,6 +26,16 @@ export function isSameOriginNavigation(appOrigin: string, url: string): boolean 
   return u.origin === appOrigin && u.username === '' && u.password === '';
 }
 
+/**
+ * The refusal text for a goto from a repro file that would leave the app origin, or undefined when it stays.
+ * One check for every replay path (plain and with actors): a repro is repository data and must not steer the browser to another host.
+ */
+export function gotoOriginRefusal(baseUrl: string, url: string): string | undefined {
+  const appOrigin = new URL(baseUrl).origin;
+  if (isSameOriginNavigation(appOrigin, url)) return undefined;
+  return `goto ${JSON.stringify(url)} refused: it leaves the app origin ${appOrigin}`;
+}
+
 /** Path fragments that suggest a GET changes state. Used to skip links in read-only mode. */
 const STATE_CHANGING_PATHS = ['/logout', '/signout', '/delete', '/remove', '/unsubscribe', '/cancel'];
 

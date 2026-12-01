@@ -138,11 +138,12 @@ test('explain and brief-check skip symlinked and oversize proof files', async (t
   await writeFile(join(dir, '5.md'), PROOF);
   await writeFile(join(dir, 'big.md'), `## #6 Big\n- [ ] huge criterion\n${'x'.repeat(MAX_PROOF_BYTES)}`);
   const linked = await link(t, join(root, 'outside.md'), join(dir, 'x.md'));
-  const crit = await readCriteria(dir);
-  assert.deepEqual(
-    crit.map((c) => c.id),
-    ['5.1'],
-  );
+  // brief-check refuses to run on a folder with a proof file it cannot read (it would silently miss that file's criteria)
+  await assert.rejects(readCriteria(dir), /was not read/);
+  const clean = join(root, 'clean');
+  await mkdir(clean);
+  await writeFile(join(clean, '5.md'), PROOF);
+  assert.deepEqual((await readCriteria(clean)).map((c) => c.id), ['5.1']);
   assert.equal((await explainCriterion({ id: '6.1', dirs: [dir], results: [] })).ok, false);
   if (linked) assert.equal((await explainCriterion({ id: '8.1', dirs: [dir], results: [] })).ok, false);
   assert.equal((await explainCriterion({ id: '5.1', dirs: [dir], results: [] })).ok, true);

@@ -355,8 +355,9 @@ let diffCache: { key: string; files: Set<string> | undefined } | undefined;
 function diffFiles(cwd: string, base: string): Set<string> | undefined {
   const key = `${cwd}\0${base}`;
   if (diffCache?.key === key) return diffCache.files;
-  const r = git(cwd, ['diff', '--name-only', `${base}...HEAD`]);
-  const files = r.ok ? new Set(r.out.split(/\r?\n/).filter(Boolean).map(toPosix)) : undefined;
+  // -z: git prints a path with non-ASCII characters quoted otherwise, and a finding's plain file name would never match it.
+  const r = git(cwd, ['diff', '--name-only', '-z', `${base}...HEAD`]);
+  const files = r.ok ? new Set(r.out.split('\0').filter(Boolean).map(toPosix)) : undefined;
   diffCache = { key, files };
   return files;
 }

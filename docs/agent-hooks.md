@@ -33,7 +33,7 @@ npx okproof init --hooks --yes    # also merges into a settings.json you already
 
 ## Behaviour in detail
 
-**Stop hook.** It runs the pinned release (`npx okproof@<version> gate --json <project>/.okproof`, the version of the
+**Stop hook.** The criterion text it prints is repository text, so it is quoted as data, not given as instructions: a data note comes first, each text is JSON-quoted with control characters removed and cut at 300 characters, and gate messages get the same treatment. It runs the pinned release (`npx okproof@<version> gate --json <project>/.okproof`, the version of the
 okproof that wrote the script). `npx` runs from an empty temporary folder that is removed afterwards, not from
 the project, so a project `.npmrc` or a local `node_modules` cannot change which okproof runs (the gate run uses no
 git, so it does not need the project as its working directory). A user-level `~/.npmrc` and the environment still

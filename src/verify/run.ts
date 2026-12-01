@@ -11,6 +11,7 @@ import { attributeFinding } from './attribution.js';
 import { prepareAuth, type AuthOptions, type PreparedAuth } from './auth.js';
 import { findingKey, REFUTE_SEVERITY } from './detectors.js';
 import { criteriaHash } from './ledger.js';
+import { producedStamp } from '../evidence.js';
 import type { ModelClient } from './model.js';
 import { replay, type ReplayResult } from './replay.js';
 import { deadlineExceeded, sameIdentityWarning, sanitizeBaseUrl, validateBaseUrl } from './safety.js';
@@ -218,6 +219,8 @@ export async function verifyOne(criterion: Criterion, o: VerifyOptions & { dir: 
     usage: agent.usage,
     tokens: agent.usage.input + agent.usage.output,
     budgetTokens: agent.budgetTokens,
+    assertionsPassed: agent.assertionsPassed,
+    backedBy: agent.backedBy,
   };
 }
 
@@ -257,7 +260,7 @@ export async function verify(o: VerifyOptions): Promise<VerifyRun[]> {
       return r;
     });
     const file = join(dir, `verify-${proof.issue}.json`);
-    const body: VerifyFile = { issue: proof.issue, title: proof.title, baseUrl: sanitizeBaseUrl(o.baseUrl).stored, criteriaHash: criteriaHash(proof), results };
+    const body: VerifyFile = { issue: proof.issue, title: proof.title, baseUrl: sanitizeBaseUrl(o.baseUrl).stored, criteriaHash: criteriaHash(proof), produced: producedStamp(), results };
     await writeFile(file, JSON.stringify(body, null, 2));
     runs.push({ issue: proof.issue, file: slash(file), results });
   }

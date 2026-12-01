@@ -10,7 +10,7 @@ import { readFileCapped } from './proof.js';
 import { safeWriteFile } from './safe-write.js';
 import { join } from 'node:path';
 import { MAX_RESULTS_BYTES } from './junit.js';
-import type { Ledger, LedgerEntry } from './ledger.js';
+import { validateLedger, type Ledger, type LedgerEntry } from './ledger.js';
 
 export interface ReportRun {
   /** What to call this run in the history: a file name, a date or a run number. */
@@ -102,11 +102,6 @@ ${sections.join('\n')}
 `;
 }
 
-function isLedger(v: unknown): v is Ledger {
-  const l = v as Ledger | null;
-  return l !== null && typeof l === 'object' && typeof l.issue === 'string' && Array.isArray(l.entries) && l.entries.every((e) => e && typeof e.id === 'string' && typeof e.verdict === 'string');
-}
-
 /** Reads ledger JSON files; a directory contributes its ledger-*.json files, by name. */
 export async function readRuns(inputs: string[]): Promise<ReportRun[]> {
   const files: string[] = [];
@@ -124,8 +119,9 @@ export async function readRuns(inputs: string[]): Promise<ReportRun[]> {
     } catch (e) {
       throw new Error(`${f} is not valid JSON: ${(e as Error).message}`);
     }
-    if (!isLedger(doc)) throw new Error(`${f} is not an okproof ledger (needs issue and entries).`);
-    runs.push({ label: f.split('\\').join('/').split('/').slice(-2).join('/'), ledger: doc });
+    const checked = validateLedger(doc);
+    if (!checked.ok) throw new Error(`${f} is not a valid okproof ledger: ${checked.problems.slice(0, 3).join('; ')}`);
+    runs.push({ label: f.split('\\').join('/').split('/').slice(-2).join('/'), ledger: checked.ledger });
   }
   return runs;
 }

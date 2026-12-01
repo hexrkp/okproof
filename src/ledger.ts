@@ -15,6 +15,13 @@ import { DEFAULT_MIN_LEVEL, formatLevel, gradeEvidence, requiredLevel, type Adve
  */
 export type Verdict = 'met' | 'failed' | 'unproven' | 'untested' | 'insufficient' | 'flaky' | 'partial' | 'wrong-build';
 
+/** Every verdict, derived from a Record so adding a Verdict without listing it here fails to compile. */
+const VERDICT_KEYS: Record<Verdict, true> = { met: true, failed: true, unproven: true, untested: true, insufficient: true, flaky: true, partial: true, 'wrong-build': true };
+export const VERDICTS: readonly Verdict[] = Object.keys(VERDICT_KEYS) as Verdict[];
+
+/** The ledger format okproof writes. */
+export const LEDGER_SCHEMA_VERSION = 1 as const;
+
 export interface TestOutcome {
   title: string;
   /** Runner result status: passed | failed | flaky | timed-out | skipped | ... */
@@ -55,6 +62,8 @@ export interface LedgerEntry {
 }
 
 export interface Ledger {
+  /** Format of this file. Written as 1 by current okproof; absent on older ledgers. A greater value is refused. */
+  schemaVersion?: 1;
   issue: string;
   title: string;
   entries: LedgerEntry[];
@@ -138,6 +147,7 @@ export function buildLedger(proof: ProofFile, outcomes: TestOutcome[], options: 
   });
   const entries = applyRunAssessment(built, options.run);
   return {
+    schemaVersion: LEDGER_SCHEMA_VERSION,
     issue: proof.issue,
     title: proof.title,
     entries,
@@ -216,4 +226,155 @@ export function renderLedgerMarkdown(ledger: Ledger, options: RenderLedgerOption
     'Levels: E0 claimed · E1 a tagged test passed · E2 solid test · E3 survived adversarial verification · E4 proven in CI.',
   ];
   return lines.join('\n') + '\n';
+}
+
+const MAX_ENTRIES = 5_000;
+const MAX_TESTS_PER_ENTRY = 1_000;
+const MAX_STRING = 10_000;
+const MAX_LIST = 1_000;
+const MAX_PROBLEMS = 20;
+
+type Rec = Record<string, unknown>;
+const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * Checks a parsed ledger file field by field, for every field okproof writes, before anything trusts it.
+ * Never throws. `proven` must agree with the entries (true only when every verdict is met): a ledger that
+ * contradicts itself is invalid, not "partly right". A missing schemaVersion (older ledger) is accepted;
+ * a number above the one this build writes is refused.
+ */
+export function validateLedger(value: unknown): { ok: true; ledger: Ledger } | { ok: false; problems: string[] } {
+  const problems: string[] = [];
+  try {
+    check(value, problems);
+  } catch (e) {
+    problems.push(`ledger could not be checked: ${(e as Error).message}`);
+  }
+  if (problems.length > 0) return { ok: false, problems: problems.slice(0, MAX_PROBLEMS) };
+  return { ok: true, ledger: value as Ledger };
+}
+
+function check(value: unknown, problems: string[]): void {
+  if (!isRec(value)) {
+    problems.push(`ledger must be a JSON object, got ${value === null ? 'null' : Array.isArray(value) ? 'an array' : typeof value}`);
+    return;
+  }
+  const str = (v: unknown, where: string): v is string => {
+    if (typeof v !== 'string') {
+      problems.push(`${where} must be a string`);
+      return false;
+    }
+    if (v.length > MAX_STRING) {
+      problems.push(`${where} is longer than ${MAX_STRING} characters`);
+      return false;
+    }
+    return true;
+  };
+  const optStr = (v: unknown, where: string): void => {
+    if (v !== undefined) str(v, where);
+  };
+  const strList = (v: unknown, where: string): void => {
+    if (v === undefined) return;
+    if (!Array.isArray(v)) problems.push(`${where} must be an array of strings`);
+    else if (v.length > MAX_LIST) problems.push(`${where} has more than ${MAX_LIST} items`);
+    else v.forEach((s, i) => str(s, `${where}[${i}]`));
+  };
+
+  if (value.schemaVersion !== undefined) {
+    const v = value.schemaVersion;
+    if (typeof v === 'number' && Number.isInteger(v) && v > LEDGER_SCHEMA_VERSION) problems.push(`ledger schemaVersion ${v} is newer than this okproof understands: upgrade okproof`);
+    else if (v !== LEDGER_SCHEMA_VERSION) problems.push(`ledger schemaVersion must be ${LEDGER_SCHEMA_VERSION}, got ${JSON.stringify(v)?.slice(0, 40)}`);
+  }
+  str(value.issue, 'issue');
+  str(value.title, 'title');
+  if (typeof value.proven !== 'boolean') problems.push('proven must be true or false');
+  optStr(value.results_sha256, 'results_sha256');
+  optStr(value.proof_sha256, 'proof_sha256');
+  if (value.results !== undefined) {
+    if (!Array.isArray(value.results) || value.results.length > MAX_LIST) problems.push(`results must be an array of at most ${MAX_LIST} { path, sha256 }`);
+    else
+      value.results.forEach((r, i) => {
+        if (!isRec(r)) problems.push(`results[${i}] must be an object`);
+        else {
+          str(r.path, `results[${i}].path`);
+          str(r.sha256, `results[${i}].sha256`);
+        }
+      });
+  }
+  if (value.run !== undefined) {
+    if (!isRec(value.run)) problems.push('run must be an object');
+    else for (const k of ['commit', 'run_id', 'at', 'id', 'sha', 'timestamp']) optStr(value.run[k], `run.${k}`);
+  }
+  if (value.build !== undefined && !isRec(value.build)) problems.push('build must be an object');
+  strList(value.incomplete, 'incomplete');
+
+  if (!Array.isArray(value.entries)) {
+    problems.push('entries must be an array');
+    return;
+  }
+  if (value.entries.length > MAX_ENTRIES) {
+    problems.push(`entries has ${value.entries.length} items; the limit is ${MAX_ENTRIES}`);
+    return;
+  }
+  let allMet = true;
+  let firstUnmet: string | undefined;
+  const verdicts = VERDICTS as readonly unknown[];
+  value.entries.forEach((e, i) => {
+    if (problems.length >= MAX_PROBLEMS) return;
+    const at = `entries[${i}]`;
+    if (!isRec(e)) {
+      problems.push(`${at} must be an object`);
+      allMet = false;
+      return;
+    }
+    const idOk = str(e.id, `${at}.id`);
+    const where = idOk ? `entry ${String(e.id).slice(0, 60)}` : at;
+    str(e.text, `${where}.text`);
+    if (typeof e.verdict !== 'string' || !verdicts.includes(e.verdict)) problems.push(`${where}.verdict must be one of ${VERDICTS.join(', ')}`);
+    if (e.verdict !== 'met') {
+      allMet = false;
+      if (firstUnmet === undefined && idOk) firstUnmet = `${String(e.id).slice(0, 60)} is ${typeof e.verdict === 'string' ? e.verdict.slice(0, 40) : 'invalid'}`;
+    }
+    for (const k of ['level', 'required'] as const) {
+      const n = e[k];
+      if (n !== undefined && !(typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 4)) problems.push(`${where}.${k} must be a whole number from 0 to 4 (E0 to E4)`);
+    }
+    optStr(e.reason, `${where}.reason`);
+    strList(e.weak, `${where}.weak`);
+    strList(e.gaps, `${where}.gaps`);
+    if (!Array.isArray(e.tests)) problems.push(`${where}.tests must be an array`);
+    else if (e.tests.length > MAX_TESTS_PER_ENTRY) problems.push(`${where}.tests has ${e.tests.length} items; the limit is ${MAX_TESTS_PER_ENTRY}`);
+    else
+      e.tests.forEach((t, j) => {
+        if (!isRec(t)) return void problems.push(`${where}.tests[${j}] must be an object`);
+        str(t.title, `${where}.tests[${j}].title`);
+        // Runner statuses are open-ended (passed, failed, flaky, skipped, timed-out, interrupted, ...): require a non-empty string.
+        if (str(t.status, `${where}.tests[${j}].status`) && t.status === '') problems.push(`${where}.tests[${j}].status must not be empty`);
+        optStr(t.evidence, `${where}.tests[${j}].evidence`);
+        if (t.assertions !== undefined && !(typeof t.assertions === 'number' && Number.isInteger(t.assertions) && t.assertions >= 0)) problems.push(`${where}.tests[${j}].assertions must be a whole number`);
+      });
+    if (e.quarantined !== undefined) {
+      if (!Array.isArray(e.quarantined) || e.quarantined.length > MAX_LIST) problems.push(`${where}.quarantined must be an array`);
+      else
+        e.quarantined.forEach((q, j) => {
+          if (!isRec(q)) return void problems.push(`${where}.quarantined[${j}] must be an object`);
+          for (const k of ['title', 'owner', 'expires']) str(q[k], `${where}.quarantined[${j}].${k}`);
+        });
+    }
+  });
+  if (typeof value.proven === 'boolean' && value.proven !== allMet) {
+    problems.push(value.proven ? `proven says true but entry ${firstUnmet ?? '(unknown)'}` : 'proven says false but every entry is met');
+  }
+}
+
+/** JSON.parse then validateLedger, for text read from a ledger file. Never throws. */
+export function parseLedgerText(text: string): { ok: true; ledger: Ledger } | { ok: false; problems: string[]; invalidJson: boolean } {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(text);
+  } catch (e) {
+    return { ok: false, problems: [`not valid JSON: ${(e as Error).message}`], invalidJson: true };
+  }
+  const v = validateLedger(doc);
+  return v.ok ? v : { ok: false, problems: v.problems, invalidJson: false };
 }

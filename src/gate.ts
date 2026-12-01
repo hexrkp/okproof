@@ -5,7 +5,7 @@ import { access, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { MAX_PROOF_BYTES, parseProof, readJsonFileSafe, readProofFileSafe, type ProofFile } from './proof.js';
-import type { Ledger } from './ledger.js';
+import { parseLedgerText, type Ledger } from './ledger.js';
 import { criteriaHash, readVerifyFile } from './verify/ledger.js';
 import { techniqueFindings } from './techniques.js';
 import { staleTagProblems } from './taghash.js';
@@ -301,7 +301,17 @@ async function evaluateGateCore(dir: string, options: GateOptions = {}): Promise
           problems.push(`#${proof.issue}: ledger-${proof.issue}.json was not read, it ${r.skipped}. ${RERUN}`);
           continue;
         }
-        ledger = JSON.parse(r.text) as Ledger;
+        const parsed = parseLedgerText(r.text);
+        if (!parsed.ok) {
+          const shown = parsed.problems.slice(0, 3).join('; ') + (parsed.problems.length > 3 ? `; and ${parsed.problems.length - 3} more` : '');
+          problems.push(
+            parsed.invalidJson
+              ? `#${proof.issue}: ledger-${proof.issue}.json is not valid JSON. ${RERUN}`
+              : `#${proof.issue}: ledger-${proof.issue}.json is not a valid okproof ledger (${shown}), so it counts for nothing. ${RERUN}`,
+          );
+          continue;
+        }
+        ledger = parsed.ledger;
       }
     } catch (e) {
       const missing = (e as NodeJS.ErrnoException).code === 'ENOENT';

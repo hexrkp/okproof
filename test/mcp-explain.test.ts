@@ -62,7 +62,7 @@ test('okproof_explain without results says it has no ledger, and reads a committ
   assert.match(none.text, /no ledger/);
   await writeFile(
     join(cwd, '.okproof', 'ledger-142.json'),
-    JSON.stringify({ issue: '142', title: 'Pro upgrade', entries: [{ id: '142.1', text: 'Member can upgrade', verdict: 'met', tests: [{ title: 't [okproof:142.1]', status: 'passed', assertions: 1 }] }], proven: false }),
+    JSON.stringify({ issue: '142', title: 'Pro upgrade', entries: [{ id: '142.1', text: 'Member can upgrade', verdict: 'met', tests: [{ title: 't [okproof:142.1]', status: 'passed', assertions: 1 }] }], proven: true }),
   );
   const some = await call(cwd, { id: '142.1' });
   assert.match(some.text, /committed ledger/);

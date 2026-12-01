@@ -68,7 +68,7 @@ Source: `src/junit.ts`, function `outcomeOf` (the `counted` line).
 
 Only the `assertions` attribute on `<testcase>` is read, and only if its trimmed value is 1 to 9 digits. Checked with `assertions=" 4 "` (read as 4), `assertions="1.5"` (unknown), and `assertions="9"` on the `<testsuite>` (ignored). No other attribute, tag or property supplies a count. When it is absent the count is unknown; strict mode then makes the test weak, lint can then rescue it, and nothing else can.
 
-JUnit does carry flaky information in some runners: `<flakyFailure>`, `<flakyError>`, `<rerunFailure>`, `<rerunError>`, and a `<property name="rerun" ...>` (also `reruns`, `rerun_count`) whose value is not `0`, empty or `false`. A testcase with one of these is `flaky`. Checked with `<flakyFailure>` and a `rerun=1` property: both criteria were `flaky`, with or without strict mode.
+JUnit does carry flaky information in some runners: `<flakyFailure>`, `<flakyError>`, `<rerunFailure>`, `<rerunError>`, and a `<property name="rerun" ...>` (also `reruns`, `rerun_count`) whose value is not `0`, empty or `false`. A testcase with one of these is `flaky`. Some runners write a retried test as several `<testcase>` entries instead (same file, classname, suite and name) in one file. If every failure comes before a pass (fail-pass, fail-fail-pass), the group is one `flaky` outcome that takes its assertion count from the last passing attempt. A failure after a pass (pass-fail, fail-pass-fail) or no pass at all (fail-fail) stays `failed`, skipped attempts are ignored, and the same test in two different results files is not merged. Checked with `<flakyFailure>` and a `rerun=1` property: both criteria were `flaky`, with or without strict mode.
 
 ## The static lint
 

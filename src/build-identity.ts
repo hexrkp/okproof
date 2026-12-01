@@ -91,7 +91,11 @@ export function commitMatches(expected: string[], recorded: string): boolean {
 
 /** The identity a run carries: the results file's own, else the environment's GITHUB_SHA. */
 export function recordedIdentity(meta: ResultsMeta | undefined, env: Record<string, string | undefined> = process.env): BuildIdentity {
-  const envSha = (env.GITHUB_SHA ?? '').trim();
+  // A caller that verified the tested commit another way passes it as OKPROOF_RECORDED_COMMIT: the split-trust gate checks the
+  // pull request head against GitHub's own record of the run it took the results from. It ranks below the results file's own
+  // commit and above GITHUB_SHA, which on a workflow_run job is the default branch's commit, not the tested one.
+  const given = (env.OKPROOF_RECORDED_COMMIT ?? '').trim().toLowerCase();
+  const envSha = isHex(given) ? given : (env.GITHUB_SHA ?? '').trim();
   const commit = meta?.commit ?? (envSha !== '' ? envSha : undefined);
   const source = meta?.commit ? 'results' : envSha !== '' ? 'env' : 'none';
   return { ...(commit ? { commit } : {}), ...(meta?.url ? { url: meta.url } : {}), source };

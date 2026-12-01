@@ -259,10 +259,27 @@ runs:
         match=false
         if [ -n "$BASE_REF" ] && git fetch --no-tags --depth=1 origin "refs/heads/$BASE_REF" >/dev/null 2>&1; then
           echo "sha=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+          # The guards compare with the merge base. A shallow clone (fetch-depth: 1) has none, and the base branch tip
+          # would show changes made on the base branch as if this pull request made them. Deepen the history of HEAD
+          # and of the base branch in growing steps until a merge base exists. Capped: 50+100+200+400+800+1600 commits.
+          # A failed deepen is not an error here; the warning below says what is left. The base fetch runs last in
+          # each round, and the diff below uses base_sha (the exact commit reported as `sha`), not FETCH_HEAD, which a later fetch in this step can move.
+          base_sha="$(git rev-parse FETCH_HEAD)"
+          if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
+            head_sha="$(git rev-parse HEAD)"
+            for n in 50 100 200 400 800 1600; do
+              if git merge-base "$base_sha" "$head_sha" >/dev/null 2>&1; then break; fi
+              git fetch --no-tags --deepen="$n" origin "$head_sha" >/dev/null 2>&1 || true
+              git fetch --no-tags --deepen="$n" origin "refs/heads/$BASE_REF" >/dev/null 2>&1 || true
+            done
+            if ! git merge-base "$base_sha" "$head_sha" >/dev/null 2>&1; then
+              echo "::warning::okproof: no merge base with '$BASE_REF' was found after deepening the fetch, so the criteria and test guards compare with the tip of '$BASE_REF', which may include changes made on that branch and not by this pull request. Use fetch-depth: 0 on the checkout for an exact comparison."
+            fi
+          fi
           match=true
           while IFS= read -r d; do
             [ -n "$d" ] || continue
-            if ! git diff --quiet FETCH_HEAD HEAD -- "$d" 2>/dev/null; then match=false; break; fi
+            if ! git diff --quiet "$base_sha" HEAD -- "$d" 2>/dev/null; then match=false; break; fi
           done <<< "${PROOF_DIRS:-$DIR}"
         fi
         echo "matches=$match" >> "$GITHUB_OUTPUT"

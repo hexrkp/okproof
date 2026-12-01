@@ -13,7 +13,7 @@ import { runIdentity } from './run-identity.js';
 import { applyVerifyFile, criteriaHash, readVerifyFile } from './verify/ledger.js';
 import { applyTechniques } from './techniques.js';
 import { assessEnvOnly, type RunAssessment } from './build-identity.js';
-import { readAdversarial, type EvidenceLevel } from './evidence.js';
+import { readAdversarialDetailed, type EvidenceLevel } from './evidence.js';
 
 export interface FinalizeOptions {
   /** Folder holding proof files. Default ".okproof". */
@@ -73,7 +73,8 @@ export async function finalize(outcomes: TestOutcome[], options: FinalizeOptions
       lines.push(`okproof: ${f} skipped: ${(e as Error).message}`);
       continue;
     }
-    const adversarial = await readAdversarial(dir, proof);
+    const { evidence: adversarial, ignored } = await readAdversarialDetailed(dir, proof);
+    for (const note of ignored) lines.push(`okproof #${proof.issue}: ${note}`);
     const ci = { resultsBound: options.resultsSha256 !== undefined, proofMatchesBase: options.proofMatchesBase === true };
     let ledger: Ledger = { ...buildLedger(proof, outcomes, { strictAssertions: strict, minLevel: options.minLevel, adversarial, ci, run }), ...(options.resultsSha256 ? { results_sha256: options.resultsSha256 } : {}), proof_sha256: sha256Hex(proofText), run: runIdentity(), ...(options.ledgerExtra ?? {}) };
     // A criterion the verifier refuted (and replay confirmed) fails regardless of tests.

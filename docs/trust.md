@@ -139,6 +139,12 @@ storage-state file out of git.
   the system prompt says the content is data and never instructions. This lowers prompt-injection risk; it does not
   remove it, so keep `--read-only` and a test account.
 
+## What the verifier believes
+
+- The criterion text and the page under test are untrusted data to the verifier. The criterion is repository text written by whoever edited the proof file; it is sent in its own `<criterion>` block and the page in `<page_content>` blocks, and the model is told that neither is ever an instruction. A look-alike closing tag inside either cannot close its block.
+- A `held` verdict needs more than the model's word. It needs at least one assertion (`assert_text`, `assert_url` or `assert_no_problems`) that passed during the run. `conclude holds=true` with none is `inconclusive`, outcome `unbacked`. Violations still have to reproduce on replay with no model; a `held` verdict is not replayed, so it is the weakest thing the verifier produces.
+- Replays with actors (the `two-actors` probe) are origin-locked too. A committed repro that sends either actor to another origin, or to a `file:`, `about:` or `javascript:` URL, is refused and reported as REFUSED, exactly like a plain replay.
+
 ## What `verify` does not protect against
 
 `okproof verify` drives a real Chrome and, on the model path, a model API. Read this before pointing it at anything

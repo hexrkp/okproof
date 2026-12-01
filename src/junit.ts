@@ -24,9 +24,11 @@ export function decodeEntities(s: string): string {
   const parts: string[] = [];
   let pos = 0;
   while (at !== -1) {
-    // Probe at most 10 characters past the '&' so the cost stays linear.
+    // Probe a bounded number of characters past the '&' so the cost stays linear: 10 for a named entity or a short
+    // numeric reference, 40 when it is numeric (XML allows any number of leading zeros, as in &#0000000065;).
     let semi = -1;
-    for (let j = at + 1, end = Math.min(at + 10, s.length - 1); j <= end; j++) {
+    const reach = s.charCodeAt(at + 1) === 35 /* # */ ? 40 : 10;
+    for (let j = at + 1, end = Math.min(at + reach, s.length - 1); j <= end; j++) {
       if (s.charCodeAt(j) === 59) { semi = j; break; }
     }
     let rep: string | undefined;
@@ -245,5 +247,50 @@ export function parseJUnit(xml: string): TestOutcome[] {
     }
   }
   finish();
-  return outcomes;
+  return collapseRetries(outcomes);
+}
+
+/**
+ * Some runners write a retried test as several <testcase> entries with the same
+ * identity (file, classname, suite, name). When, inside this one file, every
+ * failure of such a group comes before a pass and at least one attempt passed,
+ * the group is one 'flaky' outcome: it passed only on retry. A failure after a
+ * pass keeps the group as written (failed closed), and so do groups with no
+ * pass. Skipped attempts are left alone. Only duplicates inside this document
+ * count; merging across files is results-merge's job.
+ */
+function collapseRetries(outcomes: TestOutcome[]): TestOutcome[] {
+  const groups = new Map<string, number[]>();
+  for (let i = 0; i < outcomes.length; i++) {
+    const o = outcomes[i];
+    const key = JSON.stringify([o.file ?? '', o.classname ?? '', o.suite ?? '', o.title]);
+    const g = groups.get(key);
+    if (g) g.push(i);
+    else groups.set(key, [i]);
+  }
+  const drop = new Set<number>();
+  const replace = new Map<number, TestOutcome>();
+  for (const idx of groups.values()) {
+    if (idx.length < 2) continue;
+    const live = idx.filter((i) => outcomes[i].status !== 'skipped');
+    let seenPass = false;
+    let failedAfterPass = false;
+    let failures = 0;
+    for (const i of live) {
+      if (outcomes[i].status === 'failed') {
+        failures++;
+        if (seenPass) failedAfterPass = true;
+      } else if (outcomes[i].status === 'passed' || outcomes[i].status === 'flaky') seenPass = true;
+    }
+    if (failures === 0 || failedAfterPass || !seenPass) continue;
+    if (live.some((i) => outcomes[i].status !== 'failed' && outcomes[i].status !== 'passed' && outcomes[i].status !== 'flaky')) continue;
+    // Keep the last passing attempt: its assertion count and evidence are the proof.
+    let keep = -1;
+    for (const i of live) if (outcomes[i].status !== 'failed') keep = i;
+    for (const i of live) if (i !== keep) drop.add(i);
+    const k = outcomes[keep];
+    replace.set(keep, { ...k, status: 'flaky', evidence: `flaky: passed on retry after ${failures} failed attempt${failures === 1 ? '' : 's'} (${k.evidence})` });
+  }
+  if (drop.size === 0 && replace.size === 0) return outcomes;
+  return outcomes.flatMap((o, i) => (drop.has(i) ? [] : [replace.get(i) ?? o]));
 }

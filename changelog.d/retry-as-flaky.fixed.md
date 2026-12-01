@@ -1,0 +1,1 @@
+- A test that a runner writes as several `<testcase>` entries with the same name, where every failure comes before a pass in one JUnit file, is now `flaky` instead of `failed` (issue #44). A failure after a pass, or no pass at all, stays `failed`; the same test in two different files is not merged.

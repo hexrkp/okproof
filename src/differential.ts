@@ -7,6 +7,7 @@ import { join, relative, resolve } from 'node:path';
 import { claimedCriteria, parseProof, type ProofFile } from './proof.js';
 import type { TestOutcome } from './ledger.js';
 import { criteriaHash } from './verify/ledger.js';
+import { producedStamp } from './evidence.js';
 import {
   currentTestFiles,
   lastLines,
@@ -147,7 +148,7 @@ export async function runDifferential(opts: DiffOptions): Promise<DiffResult> {
       criteria,
     };
     const path = join(dirAbs, `diff-${proof.issue}.json`);
-    await writeFile(path, JSON.stringify(file, null, 2) + '\n');
+    await writeFile(path, JSON.stringify({ ...file, produced: producedStamp() }, null, 2) + '\n');
     written.push(file);
     files.push(path);
     say(`#${proof.issue} ${proof.title}`);
