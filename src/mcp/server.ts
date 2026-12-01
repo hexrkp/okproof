@@ -20,7 +20,7 @@ export const MAX_LINE_CHARS = 1024 * 1024;
 export const MAX_PENDING = 64;
 
 /** Runs tasks one at a time, at most `max` waiting or running; `submit` returns false (and runs nothing) when full. */
-export function createQueue(max: number, log: (message: string) => void): { submit(task: () => Promise<void>): boolean; idle(): Promise<void>; pending(): number } {
+export function createQueue(max: number, log: (message: string) => void): { submit(task: () => Promise<void>): boolean; idle(): Promise<void>; depth(): number } {
   let chain: Promise<void> = Promise.resolve();
   let pending = 0;
   return {
@@ -36,7 +36,7 @@ export function createQueue(max: number, log: (message: string) => void): { subm
       return true;
     },
     idle: () => chain,
-    pending: () => pending,
+    depth: () => pending,
   };
 }
 

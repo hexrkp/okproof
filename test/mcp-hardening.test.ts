@@ -219,11 +219,11 @@ test('server queue: bounded, extra work is refused, accepted work runs in order'
   assert.equal(q.submit(async () => { await gate; order.push(1); }), true);
   assert.equal(q.submit(async () => { order.push(2); }), true);
   assert.equal(q.submit(async () => { order.push(3); }), false);
-  assert.equal(q.pending(), 2);
+  assert.equal(q.depth(), 2);
   release();
   await q.idle();
   assert.deepEqual(order, [1, 2]);
-  assert.equal(q.pending(), 0);
+  assert.equal(q.depth(), 0);
   assert.equal(q.submit(async () => { order.push(4); }), true);
   await q.idle();
   assert.deepEqual(order, [1, 2, 4]);

@@ -2,6 +2,7 @@
 // the files that teach coding agents the okproof loop. Never overwrites existing files.
 import { mkdir, readFile, lstat } from 'node:fs/promises';
 import { assertNoSymlinkDirs, assertWritableLeaf, safeWriteFile } from './safe-write.js';
+import { readRegularFileCapped } from './proof.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { okproofActionRef, packageVersion, pinnedNpx, type ActionRef } from './release-info.js';
@@ -321,10 +322,10 @@ function withoutVersionPin(text: string): string {
 async function isForeignHook(cwd: string, script: string, bundled: string): Promise<boolean> {
   const abs = join(cwd, script);
   try {
-    const st = await lstat(abs);
-    if (!st.isFile()) return false; // a link or folder: the write step reports it
+    const read = await readRegularFileCapped(abs, 1024 * 1024);
+    if ('skipped' in read) return false; // a link, folder or oversize file: the write step reports it
     const norm = (text: string): string => withoutVersionPin(text.replaceAll(String.fromCharCode(13), ''));
-    return norm(await readFile(abs, 'utf8')) !== norm(bundled);
+    return norm(read.text) !== norm(bundled);
   } catch {
     return false;
   }

@@ -51,14 +51,40 @@ export interface SafeWriteOptions {
   exclusive?: boolean;
 }
 
-/** Create or overwrite a regular file, never through a symbolic link at the leaf (or below `root`). */
+/**
+ * Create or overwrite a regular file, never through a symbolic link at the leaf (or below `root`). The file is opened once
+ * (O_NOFOLLOW where the platform has it, no truncation), checked on the open handle, and only then truncated and written, so
+ * nothing is decided about the path and then done to a different file. Without O_NOFOLLOW the handle's identity is compared
+ * with lstat's before anything is truncated.
+ */
 export async function safeWriteFile(path: string, data: string, options: SafeWriteOptions = {}): Promise<void> {
   if (options.root !== undefined) await assertNoSymlinkDirs(options.root, path);
-  await assertWritableLeaf(path);
   const nofollow = (constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
-  const flags = constants.O_WRONLY | constants.O_CREAT | nofollow | (options.exclusive ? constants.O_EXCL : constants.O_TRUNC);
-  const fh = await open(path, flags, 0o644);
+  const flags = constants.O_WRONLY | constants.O_CREAT | nofollow | (options.exclusive ? constants.O_EXCL : 0);
+  let fh;
   try {
+    fh = await open(path, flags, 0o644);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'ELOOP' || code === 'EEXIST') {
+      // Explain the refusal: a link planted at the leaf, or a plain existing file when an exclusive create was asked for.
+      let planted = false;
+      try {
+        planted = (await lstat(path)).isSymbolicLink();
+      } catch {
+        /* gone again: report the original error */
+      }
+      if (planted) throw new Error(`Refusing to write ${path}: it is a symbolic link. Remove it and run again.`);
+    }
+    throw e;
+  }
+  try {
+    const st = await fh.stat();
+    if (!st.isFile()) throw new Error(`Refusing to write ${path}: it is not a regular file.`);
+    const named = await lstat(path);
+    if (named.isSymbolicLink()) throw new Error(`Refusing to write ${path}: it is a symbolic link. Remove it and run again.`);
+    if (named.ino !== 0 && st.ino !== 0 && (named.ino !== st.ino || named.dev !== st.dev)) throw new Error(`Refusing to write ${path}: it changed while it was being opened.`);
+    if (!options.exclusive) await fh.truncate(0);
     await fh.writeFile(data, 'utf8');
   } finally {
     await fh.close();
