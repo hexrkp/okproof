@@ -110,7 +110,7 @@ repeats this list.
 - [ ] No new runtime dependency, no `RegExp` built from input, no secrets or
       tokens in code, tests or logs.
 - [ ] Docs are updated: the README or `docs/` for user-visible changes, and an
-      entry under "Unreleased" in [CHANGELOG.md](CHANGELOG.md).
+      fragment in [changelog.d/](changelog.d/README.md) (do not edit CHANGELOG.md; it is assembled at release time).
 - [ ] The required checks are green (below) and every review conversation is
       resolved.
 

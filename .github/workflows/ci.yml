@@ -34,6 +34,8 @@ jobs:
       # The browser and verifier tests need Node 22 (global WebSocket); on Node 20 they skip themselves, so this leg covers everything else.
       - run: npm test
       - run: node dist/src/cli.js check
+      - name: Changelog fragments are well-formed
+        run: node scripts/changelog.mjs --check
       # Informational: Node's built-in coverage report, printed to the log. No threshold, so it can never block a merge.
       - name: Coverage report (informational)
         if: matrix.node == 22 && matrix.os == 'ubuntu-latest'
