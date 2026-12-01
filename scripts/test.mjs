@@ -28,7 +28,13 @@ const reporters = retry
 const first = spawnSync(process.execPath, ['--test', ...coverage, ...reporters, ...files], { stdio: 'inherit', env: { ...process.env, OKPROOF_FAILED_FILES: failedList } });
 let status = first.status ?? 1;
 
-if (status !== 0 && retry) {
+if (first.signal || first.status === null) {
+  // Killed (a timeout, out of memory, a signal): the suite did not finish, so a pass on retry of the files recorded so
+  // far would hide the tests that never ran. Never retry an incomplete run.
+  console.error(`
+The test run was stopped by ${first.signal ?? 'a signal'} before it finished, so it is not retried.`);
+  status = 1;
+} else if (status !== 0 && retry) {
   const failed = [...new Set(readFileSync(failedList, 'utf8').split('\n').map((l) => l.trim()).filter(Boolean))];
   if (failed.length === 0) {
     console.error('\nThe run failed but no failing test file was recorded, so nothing is retried.');
