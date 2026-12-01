@@ -231,3 +231,15 @@ test('stop script allows when every criterion is proven, when there is no .okpro
   const broken = runScript(join(failing, HOOK_STOP_SCRIPT), failing, input, { OKPROOF_CLI: join(failing, 'missing-cli.js') });
   assert.equal(broken.status, 0, 'a gate that cannot run (node exits 1 on a missing file) must not block');
 });
+
+test('a different command that merely mentions the script path is not taken for okproof\'s hook', async () => {
+  const cwd = await tmp();
+  await mkdir(join(cwd, '.claude'), { recursive: true });
+  const foreign = { hooks: { Stop: [{ hooks: [{ type: 'command', command: `echo skipped ${HOOK_STOP_SCRIPT}` }] }] } };
+  await writeFile(join(cwd, HOOK_SETTINGS), JSON.stringify(foreign));
+  await runInit({ cwd, hooks: true, yes: true });
+  const merged = JSON.parse(await read(cwd, HOOK_SETTINGS));
+  const commands = merged.hooks.Stop.flatMap((g: { hooks: { command: string }[] }) => g.hooks.map((h) => h.command));
+  assert.equal(commands.length, 2, 'the foreign entry stays and okproof adds its own');
+  assert.ok(commands.some((c: string) => c.startsWith('node "$CLAUDE_PROJECT_DIR/')));
+});

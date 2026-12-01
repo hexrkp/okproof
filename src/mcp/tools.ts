@@ -266,7 +266,7 @@ const okproof_status: ToolDefinition = {
     if (resultsArg !== undefined) {
       const resultsAbs = resolveInside(ctx.cwd, resultsArg, 'results');
       try {
-        rebuilt = await ledgersFromResults(abs, resultsAbs, { format: optString(args, 'format') });
+        rebuilt = await ledgersFromResults(abs, resultsAbs, { format: optString(args, 'format'), strictAssertions: process.env.OKPROOF_STRICT_ASSERTIONS === '1' });
       } catch (e) {
         throw new ToolFailure(`Cannot read test results from "${resultsArg}": ${(e as Error).message}`);
       }
@@ -576,7 +576,7 @@ const okproof_explain: ToolDefinition = {
     }
     const list = raw === undefined || raw === null ? [] : Array.isArray(raw) ? (raw as string[]) : [raw];
     const results = list.map((r) => resolveInside(ctx.cwd, r, 'results'));
-    const out = await explainCriterion({ id, dirs: [abs], results, shownDirs: [shown] }, { format: optString(args, 'format') });
+    const out = await explainCriterion({ id, dirs: [abs], results, shownDirs: [shown] }, { format: optString(args, 'format'), strictAssertions: process.env.OKPROOF_STRICT_ASSERTIONS === '1' });
     if (!out.ok) throw new ToolFailure(out.error);
     return [EXPLAIN_NOTE, '', ...out.lines].join('\n');
   },

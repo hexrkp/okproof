@@ -288,9 +288,9 @@ function hookEntries(): { event: 'Stop' | 'PreToolUse'; script: string; group: O
   ];
 }
 
-/** True when a hook group already runs this script. Matching on the script path keeps a second run a no-op. */
-function runsScript(groups: unknown[], script: string): boolean {
-  return groups.some((g) => isObj(g) && Array.isArray(g.hooks) && g.hooks.some((h) => isObj(h) && typeof h.command === 'string' && h.command.includes(script)));
+/** True when a hook group already runs this exact command. Matching the exact command keeps a second run a no-op, and a different command that merely mentions the script path is not mistaken for ours. */
+function runsCommand(groups: unknown[], command: string): boolean {
+  return groups.some((g) => isObj(g) && Array.isArray(g.hooks) && g.hooks.some((h) => isObj(h) && typeof h.command === 'string' && h.command === command));
 }
 
 /** Reads the settings and works out what to add, without writing. Throws (changing nothing) when the file cannot be merged safely. */
@@ -315,7 +315,7 @@ async function planHooks(cwd: string): Promise<HookPlan> {
   for (const { event, script, group } of hookEntries()) {
     const current = hooks[event];
     if (current !== undefined && !Array.isArray(current)) throw new Error(`"hooks.${event}" in ${HOOK_SETTINGS} is not a list, so okproof left the file alone and wrote nothing. Add the hooks by hand: see https://github.com/okproof/okproof/blob/main/docs/agent-hooks.md.`);
-    if (current !== undefined && runsScript(current, script)) continue;
+    if (current !== undefined && runsCommand(current, (group.hooks as Obj[])[0]!.command as string)) continue;
     next[event] = [...(current ?? []), group];
     const matcher = typeof group.matcher === 'string' ? ` (matcher ${group.matcher})` : '';
     additions.push(`hooks.${event}${matcher}: ${(group.hooks as Obj[])[0]!.command as string}`);
