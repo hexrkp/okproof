@@ -34,6 +34,10 @@ inputs:
     description: 'Write the reviewer table to the job summary: each criterion with what the pull request changed in it, its result and evidence level, the tests that claim it (file and line, and whether that file changed in this pull request) and any flags. Reads files only. Needs the results input. "true" (default) or "false".'
     required: false
     default: 'true'
+  tamper-guard:
+    description: 'Fail the gate when the pull request changes the tests in ways that can make a criterion pass without proving it: a test deleted, .skip or .only added, a snapshot rewritten, or an exit(0) shortcut added. A reviewer approves such a change by adding the label okproof-test-change. "true" (default) or "false". Needs the base branch (base-ref), like criteria-guard.'
+    required: false
+    default: 'true'
   allow-quarantined:
     description: 'Let flaky tests listed (with an owner and an unexpired date) in the proof folder quarantine.json stop blocking. They never count as evidence. Protect that file with CODEOWNERS. "true" or "false".'
     required: false
@@ -371,6 +375,8 @@ runs:
         BASE_REF: ${{ inputs.base-ref }}
         CRITERIA_GUARD: ${{ inputs.criteria-guard }}
         CRITERIA_OK: ${{ contains(github.event.pull_request.labels.*.name, 'okproof-criteria-change') }}
+        TAMPER_GUARD: ${{ inputs.tamper-guard }}
+        TAMPER_OK: ${{ contains(github.event.pull_request.labels.*.name, 'okproof-test-change') }}
         PROOF_DIRS: ${{ inputs.proof-dirs }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
         OKPROOF_CHECKS: ${{ inputs.checks == 'true' && '1' || '0' }}
@@ -390,13 +396,17 @@ runs:
           [ -n "$REPLAYS" ] && extra+=(--replays "$REPLAYS")
           [ "$OKPROOF_ALLOW_EMPTY" = "1" ] && extra+=(--allow-empty)
           [ "$OKPROOF_REQUIRE_VERIFY" = "1" ] && extra+=(--require-verify)
-          if [ "$CRITERIA_GUARD" = "true" ] && [ -n "$BASE_REF" ] && [ -z "$BASE_SHA" ]; then
-            echo "::error::okproof: criteria-guard is on and base-ref is '$BASE_REF', but that branch could not be fetched, so the criteria were not compared with it. Fix base-ref or fetch access, or set criteria-guard: false."
+          guarded=false; { [ "$CRITERIA_GUARD" = "true" ] || [ "$TAMPER_GUARD" = "true" ]; } && guarded=true
+          if [ "$guarded" = "true" ] && [ -n "$BASE_REF" ] && [ -z "$BASE_SHA" ]; then
+            echo "::error::okproof: a guard (criteria-guard or tamper-guard) is on and base-ref is '$BASE_REF', but that branch could not be fetched, so the pull request was not compared with it. Fix base-ref or fetch access, or set both guards to false."
             exit 1
           fi
-          if [ "$CRITERIA_GUARD" = "true" ] && [ -n "$BASE_SHA" ]; then
+          if [ "$guarded" = "true" ] && [ -n "$BASE_SHA" ]; then
             extra+=(--base "$BASE_SHA")
+            [ "$CRITERIA_GUARD" = "true" ] || extra+=(--skip-criteria-check)
+            [ "$TAMPER_GUARD" = "true" ] || extra+=(--skip-tamper-check)
             [ "$CRITERIA_OK" = "true" ] && extra+=(--allow-criteria-change)
+            [ "$TAMPER_OK" = "true" ] && extra+=(--allow-test-change)
           fi
           if [ -n "$RESULTS" ]; then
             [ "$BASE_MATCH" = "true" ] && extra+=(--proof-matches-base)

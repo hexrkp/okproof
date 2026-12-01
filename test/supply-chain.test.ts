@@ -235,7 +235,7 @@ test('action.yml: the criteria guard fails closed when the base cannot be fetche
   const yml = await readFile(join(root, 'action.yml'), 'utf8');
   assert.match(yml, /BASE_REF: \$\{\{ inputs\.base-ref \}\}/);
   assert.match(yml, /\[ -z "\$BASE_SHA" \]/);
-  assert.match(yml, /::error::okproof: criteria-guard is on/);
+  assert.match(yml, /::error::okproof: a guard \(criteria-guard or tamper-guard\) is on/);
   assert.match(yml, /::warning::okproof: could not fetch the base branch/);
   const table = yml.indexOf('name: Reviewer table');
   const step = yml.slice(table, yml.indexOf('name: Gate'));
