@@ -12,6 +12,7 @@ All notable changes are listed here. The format follows
 - `okproof tamper-check --base <ref>`, and `okproof gate --base` runs it too: fails on a test deleted, `.skip`/`.only` (and `xit`, `fit`, `@Disabled`, `@pytest.mark.skip` and similar) added, a snapshot file rewritten, or a `process.exit(0)`/`sys.exit(0)` added; warns on fewer assertions. A test moved to another file is not reported; renaming its title is reported as a removal. More than 500 changed test files fails the check, since the rest cannot be inspected. The Action's `tamper-guard` input (on by default) and the `okproof-test-change` label as a reviewer's override; `--allow-test-change`, `--skip-tamper-check` and `--skip-criteria-check` on `gate`.
 - `docs/assertion-proof.md`: what counts as an assertion, runner by runner (reporter, Playwright JUnit, CTRF, JUnit, lint), what happens when the count is unknown, and the limits.
 - `okproof matrix --results <file|glob>... [--dir d]... [--json] [--html <file>] [--report-only]`: a repository-wide view of every criterion in every proof folder, unmet ones first. Exits 1 when any criterion is not met.
+- `okproof sync --from ears|openspec|speckit|spec`: criteria with stable ids from a requirements or spec file (EARS acceptance criteria, OpenSpec scenarios, Spec Kit requirements and acceptance scenarios, or a plain MUST/SHALL list), with `--check` drift detection. See docs/spec-adapters.md.
 
 ### Fixed
 

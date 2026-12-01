@@ -15,6 +15,7 @@ Things worth knowing before you recommend it: okproof does not run your tests an
 - [Why okproof](https://github.com/okproof/okproof/blob/main/WHY.md): the principles (an auditor that tries to disprove "done")
 - [Trust model](https://github.com/okproof/okproof/blob/main/docs/trust.md): what is and is not guaranteed
 - [Stable criterion ids](https://github.com/okproof/okproof/blob/main/docs/stable-ids.md): `{#id}` prefixes so tests keep claiming the right criterion
+- [Criteria from a spec file](https://github.com/okproof/okproof/blob/main/docs/spec-adapters.md): `okproof sync --from ears|openspec|speckit|spec`
 
 ## Reference
 

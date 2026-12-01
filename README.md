@@ -692,6 +692,8 @@ An issue that keeps its cases in a table (ID, case, expected) works too:
 `okproof sync --issue 142 --table "Test cases" --id-col ID --text-col Expected` makes each row a criterion whose stable
 id is the case id, so a test tagged `[okproof:142.s1]` keeps pointing at case S1 whatever happens to the row order.
 
+A spec file works the same way: `okproof sync --issue 142 --from ears --body-file requirements.md` (formats `ears`, `openspec`, `speckit`, `spec`) turns its acceptance criteria, scenarios or requirements into criteria with ids taken from the spec's structure, and `--check` fails when the spec changes. See [docs/spec-adapters.md](docs/spec-adapters.md) for each format and what it does not read.
+
 ## Keep criteria in sync with the issue
 
 The GitHub issue is the source of truth. Instead of copying its checkboxes by hand:

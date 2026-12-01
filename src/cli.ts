@@ -55,6 +55,8 @@ import { runTamperCheck } from './tamper-cli.js';
 import { runReviewCommand } from './review-cli.js';
 import { runMatrixCommand } from './matrix-cli.js';
 import { tableCriteriaBody } from './issue-table.js';
+import { SPEC_FORMATS, specCriteria, specCriteriaBody } from './specs/index.js';
+import { norm as specNorm } from './specs/common.js';
 import { lintTests } from './lint.js';
 import { runInit, RUNNERS, type Runner } from './init.js';
 import { runDiffCommand, runRevertCommand } from './techcli.js';
@@ -68,7 +70,7 @@ import { runTagHash } from './taghash.js';
 import { runVerifyFindingsCli } from './findings-cli.js';
 import { runBriefCheckCli } from './brief-cli.js';
 
-const USAGE = 'Usage: okproof check [dir] [--dir d]... [--json] [--issue-body <file> [--issue N]] | okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--table <heading> [--id-col ID] [--text-col Expected]] [--check | --push] [dir] | okproof tag-hash <id> [dir] | okproof ingest <junit.xml|ctrf.json|glob> [dir] | --results <file|glob>... [--dir d]... [--format junit|ctrf] [--lint [path|glob]] [--allow-quarantined] [--tag-scope suite] | okproof review --results <file|glob>... [--base <ref>] [--dir d]... [--json] | okproof criteria-diff --base <ref> [--json] [--allow-criteria-change] [dir] | okproof tamper-check --base <ref> [--json] [--allow-test-change] | okproof gate [dir] [--results <junit.xml|ctrf.json> [--format junit|ctrf]] [--base <ref>] [--allow-criteria-change] [--allow-test-change] [--skip-criteria-check] [--skip-tamper-check] [--require-issues 142,143] [--allow-empty] [--allow-survivors] [--lint [path|glob]] [--json] [--allow-quarantined] [--checks] | okproof lint [--tests <path|glob>] [--strict-relevance] [--max-claims N] [--json] [dir] | okproof explain <id> [--results <file|glob>...] [--json] | okproof suggest [--results <file|glob>...] [--tests <path>] [--json] | okproof init [--issue N --title T] [--runner playwright|junit|ctrf|vitest|jest|pytest] [--agents] [--workflow] [--hooks] [--yes] | okproof diff --base <ref> --test "<command>" --results <file> [--format junit|ctrf] [--timeout s] [--allow-preexisting] [dir] | okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [--mutate [--max-mutants n] [--allow-survivors]] [dir] | okproof verify-findings <file> [--base <ref>] [--allow-commands] [--blocking-severity high] | okproof brief-check <brief.md> [dir] [--strict] | okproof doctor [--repo owner/name] [--dir .okproof] [--check <job name>] [--no-network] | okproof report [--out file.html] <ledger.json|dir>... | okproof attestation verify <ledger.json> --repo owner/name | okproof matrix --results <file|glob>... [--dir d]... [--json] [--html <file>] [--report-only] | okproof mcp [--allow-commands] | okproof verify --url <baseUrl> [--probes-only | --no-probes] [--no-variants] [--no-sequences] [--wait-until load|domcontentloaded|networkidle] [--max-steps n] [--budget-tokens n] [--model id] [--dry-run] [--read-only | --allow-destructive] [--allow-external-navigation] [--confirm 2of3] [--concurrency n] [--check-links] [--replay-only [--json [file]] [--variants]] [options]. okproof gate also takes --replays <file> and --require-replays. Any command that builds or checks ledgers also takes --min-level E0..E4 (default E2), --expect-commit <sha[,sha]>, --expect-url <origin> and --baseline <n|results file>; ingest and gate --results take --proof-matches-base';
+const USAGE = 'Usage: okproof check [dir] [--dir d]... [--json] [--issue-body <file> [--issue N]] | okproof sync --issue <n> [--repo owner/name] [--body-file f] [--title t] [--table <heading> [--id-col ID] [--text-col Expected] | --from ears|openspec|speckit|spec] [--check | --push] [dir] | okproof tag-hash <id> [dir] | okproof ingest <junit.xml|ctrf.json|glob> [dir] | --results <file|glob>... [--dir d]... [--format junit|ctrf] [--lint [path|glob]] [--allow-quarantined] [--tag-scope suite] | okproof review --results <file|glob>... [--base <ref>] [--dir d]... [--json] | okproof criteria-diff --base <ref> [--json] [--allow-criteria-change] [dir] | okproof tamper-check --base <ref> [--json] [--allow-test-change] | okproof gate [dir] [--results <junit.xml|ctrf.json> [--format junit|ctrf]] [--base <ref>] [--allow-criteria-change] [--allow-test-change] [--skip-criteria-check] [--skip-tamper-check] [--require-issues 142,143] [--allow-empty] [--allow-survivors] [--lint [path|glob]] [--json] [--allow-quarantined] [--checks] | okproof lint [--tests <path|glob>] [--strict-relevance] [--max-claims N] [--json] [dir] | okproof explain <id> [--results <file|glob>...] [--json] | okproof suggest [--results <file|glob>...] [--tests <path>] [--json] | okproof init [--issue N --title T] [--runner playwright|junit|ctrf|vitest|jest|pytest] [--agents] [--workflow] [--hooks] [--yes] | okproof diff --base <ref> --test "<command>" --results <file> [--format junit|ctrf] [--timeout s] [--allow-preexisting] [dir] | okproof revert-check --base <ref> --test "<command>" --results <file> [--issue N] [--max-runs n] [--allow-uncovered] [--mutate [--max-mutants n] [--allow-survivors]] [dir] | okproof verify-findings <file> [--base <ref>] [--allow-commands] [--blocking-severity high] | okproof brief-check <brief.md> [dir] [--strict] | okproof doctor [--repo owner/name] [--dir .okproof] [--check <job name>] [--no-network] | okproof report [--out file.html] <ledger.json|dir>... | okproof attestation verify <ledger.json> --repo owner/name | okproof matrix --results <file|glob>... [--dir d]... [--json] [--html <file>] [--report-only] | okproof mcp [--allow-commands] | okproof verify --url <baseUrl> [--probes-only | --no-probes] [--no-variants] [--no-sequences] [--wait-until load|domcontentloaded|networkidle] [--max-steps n] [--budget-tokens n] [--model id] [--dry-run] [--read-only | --allow-destructive] [--allow-external-navigation] [--confirm 2of3] [--concurrency n] [--check-links] [--replay-only [--json [file]] [--variants]] [options]. okproof gate also takes --replays <file> and --require-replays. Any command that builds or checks ledgers also takes --min-level E0..E4 (default E2), --expect-commit <sha[,sha]>, --expect-url <origin> and --baseline <n|results file>; ingest and gate --results take --proof-matches-base';
 const argv = process.argv.slice(2);
 const JSON_COMMANDS = new Set(['check', 'gate', 'lint', 'explain', 'suggest', 'matrix']);
 const lintRequest = (): LintRequest | undefined => (lintFlag === undefined ? undefined : { ...(typeof lintFlag === 'string' ? { tests: lintFlag } : tests !== undefined ? { tests } : {}), strictRelevance, ...(maxClaims !== undefined ? { maxClaims } : {}) });
@@ -297,7 +299,7 @@ function positional(list: string[], valued: string[]): string[] {
 }
 /** okproof sync: parses its own flags because --check is a bare switch. */
 async function runSync(): Promise<number> {
-  const valued = new Set(['issue', 'repo', 'body-file', 'title', 'table', 'id-col', 'text-col']);
+  const valued = new Set(['issue', 'repo', 'body-file', 'title', 'table', 'id-col', 'text-col', 'from']);
   const v = new Map<string, string>();
   let check = false;
   let push = false;
@@ -333,6 +335,19 @@ async function runSync(): Promise<number> {
   // going to be refused must be refused first.
   if (push && (v.has('table') || v.has('id-col') || v.has('text-col'))) {
     console.error(`--table builds criteria from a table, so it cannot be combined with --push. ${USAGE}`);
+    return 2;
+  }
+  const from = v.get('from');
+  if (from !== undefined && !SPEC_FORMATS.includes(from)) {
+    console.error(`--from: unknown format "${from}". Use one of: ${SPEC_FORMATS.join(', ')}. ${USAGE}`);
+    return 2;
+  }
+  if (from !== undefined && (v.has('table') || v.has('id-col') || v.has('text-col'))) {
+    console.error(`--from and --table are two ways to build criteria; use one. ${USAGE}`);
+    return 2;
+  }
+  if (push && from !== undefined) {
+    console.error(`--from builds criteria from a spec, so it cannot be combined with --push. ${USAGE}`);
     return 2;
   }
   if (push && (check || v.has('body-file'))) {
@@ -399,7 +414,38 @@ async function runSync(): Promise<number> {
       return 2;
     }
   }
-  const result = await syncProofFile({ dir, issue, title, body, write: !check, issueUpdatedAt: updatedAt });
+  const idNotes: string[] = [];
+  if (from !== undefined) {
+    try {
+      const list = specCriteria(body, from);
+      body = specCriteriaBody(body, from);
+      // sync keeps the id a proof file already has for a criterion with the same text. Say so when the spec now implies another.
+      let have: Map<string, string> | undefined;
+      try {
+        have = new Map(parseProof(await readFile(join(dir, `${issue}.md`), 'utf8')).criteria.flatMap((c) => (c.stableId ? [[specNorm(c.text), c.stableId] as [string, string]] : [])));
+      } catch {
+        /* no proof file yet, or one that will simply be rewritten */
+      }
+      for (const c of list) {
+        const kept = have?.get(c.text);
+        if (kept !== undefined && kept !== c.id) idNotes.push(`warning: the proof file keeps id "${kept}" for "${c.text.slice(0, 60)}", but the spec now implies "${c.id}". Tests keep using "${kept}". To adopt the spec's ids, delete ${join(dir, `${issue}.md`)}, run okproof sync again and re-tag the tests.`);
+      }
+    } catch (e) {
+      console.error(`--from ${from}: ${(e as Error).message}`);
+      return 2;
+    }
+  }
+  let result;
+  try {
+    result = await syncProofFile({ dir, issue, title, body, write: !check, issueUpdatedAt: updatedAt });
+  } catch (e) {
+    if (from !== undefined && /duplicate criterion id/.test((e as Error).message)) {
+      console.error(`--from ${from}: ${(e as Error).message} The spec's ids shifted (a criterion was inserted or renumbered) while the proof file keeps the ids it already had. Delete ${join(dir, `${issue}.md`)}, run okproof sync again and re-tag the tests.`);
+      return 2;
+    }
+    throw e;
+  }
+  for (const n of idNotes) console.error(n);
   const { lines, warnings } = describeSync(issue, result, !check);
   for (const l of lines) console.log(l);
   for (const w of warnings) console.error(w);
