@@ -43,7 +43,7 @@ export function countEntries(entries: LedgerEntry[]): Counts {
   return { total: entries.length, flaky, verdicts };
 }
 
-const CSS = `
+export const CSS = `
 :root{color-scheme:light dark;--bg:#fff;--fg:#1c1f23;--mute:#5b636d;--line:#d6dae0;--ok:#116329;--bad:#b3261e;--warn:#8a5a00}
 @media (prefers-color-scheme:dark){:root{--bg:#14171a;--fg:#e6e8eb;--mute:#9aa3ad;--line:#2d333b;--ok:#56d364;--bad:#ff7b72;--warn:#e3b341}}
 body{margin:0 auto;max-width:64rem;padding:1.5rem 1rem;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}

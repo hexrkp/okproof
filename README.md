@@ -665,6 +665,11 @@ something to read. None of them runs your tests.
   changed in it, its result and evidence level, the tests that claim it (file and line, and whether that test
   file changed in this pull request) and any weak or quarantined tests. `--json` is available.
 
+- **`okproof matrix --results <junit.xml|ctrf.json> [--dir d]...`** answers a repository-wide question: which criteria, across every issue
+  and every proof folder, have no linked passing test right now? It prints a summary line, then each issue with its unmet
+  criteria first and the met ones after. Exit 1 when any criterion is not met, so a criterion nobody tests cannot slip by;
+  `--report-only` always exits 0 (for dashboards), `--json` prints one document, `--html <file>` writes a static page.
+
 In the Action this is on by default: `criteria-guard` fails the gate on a weakening change, and a reviewer
 approves one by adding the **`okproof-criteria-change`** label to the pull request. The label is read from the
 event, so the workflow must also run when labels change: `on: pull_request: types: [opened, synchronize, reopened, labeled, unlabeled]`
