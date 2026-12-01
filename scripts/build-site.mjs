@@ -440,6 +440,7 @@ const TITLES = {
   'CHANGELOG.md': 'okproof changelog',
   'docs/trust.md': 'okproof trust model: what is and is not checked',
   'docs/stable-ids.md': 'Stable criterion ids in okproof proof files',
+  'docs/assertion-proof.md': 'What counts as an assertion in okproof, runner by runner',
 };
 const DESCRIPTIONS = {
   'README.md':
@@ -451,6 +452,8 @@ const DESCRIPTIONS = {
     'What okproof can and cannot guarantee, and why CODEOWNERS plus required review is the real control for proof files and ledgers.',
   'docs/stable-ids.md':
     'How to give an okproof acceptance criterion a stable id with {#id} so tests keep claiming the right criterion when lines move.',
+  'docs/assertion-proof.md':
+    'How okproof learns that a test made an assertion for Playwright, CTRF, JUnit and lint, what happens when the count is unknown, and the limits.',
 };
 const NAV = [
   ['index.html', 'Home'],
@@ -458,6 +461,7 @@ const NAV = [
   ['why.html', 'Why'],
   ['trust.html', 'Trust model'],
   ['stable-ids.html', 'Stable ids'],
+  ['assertion-proof.html', 'Assertions'],
   ['changelog.html', 'Changelog'],
 ];
 

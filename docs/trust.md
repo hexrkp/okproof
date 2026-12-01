@@ -15,6 +15,10 @@ okproof proves a pull request against its acceptance criteria. That only means
 something if the evidence cannot be written by the author of the pull request.
 This page says what the merge gate believes, and what it does not.
 
+## Assertion counts come from the runner
+
+The gate believes the assertion count a results file carries, and reads test source with a heuristic when it carries none. How each input gets its count, what happens when it is unknown, and what that does not prove: [What counts as an assertion, runner by runner](assertion-proof.md).
+
 ## Ledgers are a cache, not evidence
 
 `okproof ingest` writes `.okproof/ledger-<issue>.json`. A committed ledger is

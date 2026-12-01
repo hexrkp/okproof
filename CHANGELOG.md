@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `docs/assertion-proof.md`: what counts as an assertion, runner by runner (reporter, Playwright JUnit, CTRF, JUnit, lint), what happens when the count is unknown, and the limits.
+
 ### Fixed
 
 - The release workflow's MCP registry job waits until npm shows the new version before it publishes. npm takes a few minutes to show an upload, and the registry checks npm, so publishing straight away failed with "version was not found" (it did on 0.4.0).
