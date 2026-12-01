@@ -24,10 +24,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The whole history, so the job can check that the released commit is on main.
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
+      # The header says "a v* tag on main"; this step makes it true no matter how the npm environment is configured.
+      # Nothing below (tests, build, the publish token) runs for a release that fails it.
+      - name: Release is a vX.Y.Z tag on main
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::Releases are published from a vX.Y.Z tag; this one is $GITHUB_REF"; exit 1 ;;
+          esac
+          printf '%s' "$GITHUB_REF_NAME" | grep -Eq '^v[0-9]+[.][0-9]+[.][0-9]+$' || { echo "::error::Tag $GITHUB_REF_NAME is not of the form vX.Y.Z"; exit 1; }
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::Commit $GITHUB_SHA is not on main, so it is not published"; exit 1; }
       - name: Tag matches package version
         run: |
           tag="${GITHUB_REF_NAME#v}"
@@ -54,8 +67,12 @@ jobs:
         id: attest
         with:
           subject-path: okproof-*.tgz
-      # --ignore-scripts: the prepublishOnly test run must not execute on the stamped tree.
-      - run: npm publish --provenance --access public --ignore-scripts
+      # Publish the tarball that was attested above, not a second pack of the same tree, so the attested bytes are
+      # exactly the published bytes. --ignore-scripts: the prepublishOnly test run must not execute on the stamped tree.
+      - name: Publish the attested tarball
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          npm publish "./okproof-$version.tgz" --provenance --access public --ignore-scripts
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       # Hand the tarball and its attestation bundle to the release-assets job,

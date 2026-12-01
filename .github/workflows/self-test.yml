@@ -2,6 +2,9 @@ name: Action self-test
 
 on:
   pull_request:
+    # labeled/unlabeled: the override labels (okproof-criteria-change, okproof-test-change) are read from the event, so
+    # adding or removing one must run this again. A re-run of an old run would still see the old labels.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}

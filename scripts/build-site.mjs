@@ -8,7 +8,10 @@
 // (default <root>/_site). The markdown converter handles only the subset the
 // docs use and never passes raw HTML through: every character of the source is
 // escaped.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+
+/** True for a regular file or folder, false for a symbolic link: the site is built from files in the repository, never from where a link points. */
+const notLink = (p) => !lstatSync(p).isSymbolicLink();
 import { basename, join, posix, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -483,7 +486,7 @@ export function discoverSources(root) {
   for (const f of ['README.md', 'WHY.md']) if (existsSync(join(root, f))) list.push(f);
   const docs = join(root, 'docs');
   if (existsSync(docs)) {
-    for (const f of readdirSync(docs).filter((n) => n.endsWith('.md')).sort()) list.push(`docs/${f}`);
+    for (const f of readdirSync(docs).filter((n) => n.endsWith('.md') && notLink(join(docs, n))).sort()) list.push(`docs/${f}`);
   }
   if (existsSync(join(root, 'CHANGELOG.md'))) list.push('CHANGELOG.md');
   return list.map((src) => {
@@ -540,6 +543,7 @@ export function buildSite({ root = process.cwd(), out = join(root, '_site') } = 
   if (existsSync(siteDir)) {
     for (const f of readdirSync(siteDir)) {
       const from = join(siteDir, f);
+      if (!notLink(from)) continue;
       if (/\.(html|xml|txt|css|svg)$/.test(f)) {
         const text = readFileSync(from, 'utf8').replace(/\{\{version\}\}/g, pkg.version);
         writeFileSync(join(out, f), text);

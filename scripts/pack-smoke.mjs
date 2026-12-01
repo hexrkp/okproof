@@ -88,9 +88,11 @@ try {
   // Start from a clean environment. Real CI runners set many GITHUB_* variables
   // (GITHUB_OUTPUT makes the Action scripts write to a file, not stdout, and
   // GITHUB_ACTIONS turns on comment publishing), which must not leak into the smoke checks.
-  const env = { ...process.env };
-  for (const key of Object.keys(env)) {
-    if (key.startsWith('GITHUB_') || key.startsWith('OKPROOF_') || key === 'GH_TOKEN' || key === 'CI' || key === 'RUNNER_TEMP') delete env[key];
+  // Only what a plain `node` run needs: nothing that looks like a token or credential is passed on.
+  const KEEP = new Set(['PATH', 'HOME', 'USERPROFILE', 'TMPDIR', 'TEMP', 'TMP', 'SYSTEMROOT', 'COMSPEC', 'PATHEXT', 'LANG', 'LC_ALL', 'APPDATA', 'LOCALAPPDATA']);
+  const env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (KEEP.has(key.toUpperCase()) && value !== undefined) env[key] = value;
   }
   env.OKPROOF_NO_COMMENT = '1';
   const cliRun = (...args) => run(process.execPath, [cli, ...args], { cwd: project, env });
